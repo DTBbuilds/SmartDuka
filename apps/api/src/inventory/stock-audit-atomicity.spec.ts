@@ -310,9 +310,10 @@ describe('P0-2 stock mutation ↔ audit atomicity', () => {
     });
 
     it('different concurrent reductions cannot drive shared stock below zero', async () => {
+      boot();
       const results = await Promise.allSettled([
-        service.updateStock(SHOP, PID, -7, { mutationId: 'sale:race-a', reason: 'sale' }),
-        service.updateStock(SHOP, PID, -7, { mutationId: 'sale:race-b', reason: 'sale' }),
+        inventoryService.updateStock(SHOP, PID, -7, { mutationId: 'sale:race-a', reason: 'sale', actor: USER }),
+        inventoryService.updateStock(SHOP, PID, -7, { mutationId: 'sale:race-b', reason: 'sale', actor: USER }),
       ]);
       expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
       expect(results.filter(r => r.status === 'rejected')).toHaveLength(1);
