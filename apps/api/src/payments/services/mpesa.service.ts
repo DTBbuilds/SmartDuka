@@ -387,38 +387,31 @@ export class MpesaService {
         ResultCode === 0
       ) {
         const lateMetadata = parseCallbackMetadata(CallbackMetadata?.Item);
-        if (
-          lateMetadata.mpesaReceiptNumber &&
-          transaction.mpesaReceiptNumber !== lateMetadata.mpesaReceiptNumber
-        ) {
-          try {
+        try {
+          // The persisted terminal provider record is the authority. A repeated
+          // delivery may repair a missing projection without charging again.
+          if (!transaction.mpesaReceiptNumber && lateMetadata.mpesaReceiptNumber) {
             transaction.mpesaReceiptNumber = lateMetadata.mpesaReceiptNumber;
             await transaction.save();
-
-            await this.paymentTransactionService.createTransaction({
-              shopId: transaction.shopId.toString(),
-              orderId: transaction.orderId.toString(),
-              orderNumber: transaction.orderNumber,
-              cashierId: transaction.cashierId.toString(),
-              cashierName: transaction.cashierName,
-              branchId: transaction.branchId?.toString(),
-              paymentMethod: 'mpesa',
-              amount: transaction.amount,
-              status: 'completed',
-              customerName: transaction.customerName,
-              customerPhone: transaction.phoneNumber,
-              mpesaReceiptNumber: lateMetadata.mpesaReceiptNumber,
-              mpesaTransactionId: CheckoutRequestID,
-              referenceNumber: lateMetadata.mpesaReceiptNumber,
-            });
-            this.logger.log(
-              `Late callback backfilled receipt ${lateMetadata.mpesaReceiptNumber} for transaction ${transaction._id}`,
-            );
-          } catch (error: any) {
-            this.logger.error(
-              `Failed to backfill receipt for ${transaction._id}: ${error?.message}`,
-            );
           }
+          await this.paymentTransactionService.createTransaction({
+            shopId: transaction.shopId.toString(),
+            orderId: transaction.orderId.toString(),
+            orderNumber: transaction.orderNumber,
+            cashierId: transaction.cashierId.toString(),
+            cashierName: transaction.cashierName,
+            branchId: transaction.branchId?.toString(),
+            paymentMethod: 'mpesa',
+            amount: transaction.amount,
+            status: 'completed',
+            customerName: transaction.customerName,
+            customerPhone: transaction.phoneNumber,
+            mpesaReceiptNumber: transaction.mpesaReceiptNumber,
+            mpesaTransactionId: CheckoutRequestID,
+            referenceNumber: transaction.mpesaReceiptNumber,
+          });
+        } catch (error: any) {
+          this.logger.error(`Confirmed payment projection retry failed: ${error?.message}`);
         }
       }
 
