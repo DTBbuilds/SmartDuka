@@ -432,6 +432,7 @@ export class AuthController {
         req.user,
         ipAddress,
         userAgent,
+        isCashierSignup,
       );
 
       if (result.isNewUser) {
@@ -512,7 +513,9 @@ export class AuthController {
       );
       res.redirect(
         `${frontendUrl}/login?error=${encodeURIComponent(
-          'Google sign-in failed. Please try again, or sign in with your email and password.',
+          error instanceof UnauthorizedException && error.message === 'This Google account is linked to an admin account, not a cashier account. Please use the Admin login instead.'
+            ? error.message
+            : 'Google sign-in failed. Please try again, or sign in with your email and password.',
         )}`,
       );
     }

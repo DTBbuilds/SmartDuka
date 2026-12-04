@@ -449,6 +449,15 @@ describe('AUTH-GOOGLE-OTP-HOTFIX1 — Google OAuth OTP ticket lifecycle', () => 
     ).rejects.toThrow(UnauthorizedException);
   });
 
+  it('cashier with a matching local email must still use PIN onboarding', async () => {
+    const deps = buildAuthServiceDeps({ role: 'cashier', googleId: undefined });
+    deps.usersService.findByGoogleId.mockResolvedValue(null);
+    const result = await buildAuthService(deps).googleLoginWithTokens(mockReq().user, undefined, undefined, true);
+    expect(result.isNewUser).toBe(true);
+    expect(deps.usersService.linkGoogleAccount).not.toHaveBeenCalled();
+    expect(deps.tokenService.generateTokenPair).not.toHaveBeenCalled();
+  });
+
   it('onboarding completion proof is browser-bound, purpose-bound and single-use', async () => {
     const profile = mockReq().user;
     const { ticket, bindNonce } = await svc.issueTicket({ googleProfile: profile }, 'shop_registration_complete');
@@ -458,6 +467,27 @@ describe('AUTH-GOOGLE-OTP-HOTFIX1 — Google OAuth OTP ticket lifecycle', () => 
     await expect(svc.redeemTicket(ticket, 'shop_registration_complete', bindNonce)).rejects.toThrow(UnauthorizedException);
     const other = await svc.issueTicket({ googleProfile: profile }, 'shop_registration_complete');
     await expect(svc.redeemTicket(other.ticket, 'shop_registration_complete', 'wrong-browser')).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('callback profile exchange issues a proof that authorizes only its matching onboarding action', async () => {
+    const deps = buildAuthServiceDeps();
+    deps.usersService.findByGoogleId.mockResolvedValue(null);
+    deps.usersService.findByEmail.mockResolvedValue(null);
+    const authService = buildAuthService(deps);
+    const register = jest.spyOn(authService, 'registerShopWithGoogle').mockResolvedValue({ tokens: null } as any);
+    const controller = buildController(authService);
+    const res = mockRes();
+    const req = mockReq();
+    await controller.googleAuthCallback(req, res);
+    const ticket = new URL(res.redirect.mock.calls[0][0]).searchParams.get('google_ticket')!;
+    const cookie = (controller as any).cookieService.setOAuthBindingCookie;
+    const exchanged = await controller.oauthExchange({ ticket }, { ...req, cookies: { oauth_bind: cookie.mock.calls[0][1] } }, res);
+    const proof = exchanged.onboardingProof as string;
+    expect(proof).toMatch(/^[a-f0-9]{64}$/);
+    const completionReq = { ...req, cookies: { oauth_bind: cookie.mock.calls[1][1] } };
+    await controller.registerShopWithGoogle({ onboardingProof: proof, shop: {} } as any, completionReq, res);
+    expect(register).toHaveBeenCalledWith(expect.objectContaining({ googleId: req.user.googleId, emailVerified: true }), {}, req.ip, 'test-agent');
+    await expect(controller.registerShopWithGoogle({ onboardingProof: proof, shop: {} } as any, completionReq, res)).rejects.toThrow(UnauthorizedException);
   });
 
   it('raw browser Google profiles cannot authorize shop registration or cashier linking', async () => {

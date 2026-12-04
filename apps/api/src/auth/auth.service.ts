@@ -687,7 +687,7 @@ export class AuthService {
     avatarUrl?: string;
     emailVerified: boolean;
     emailAuthoritative?: boolean;
-  }, ipAddress?: string, userAgent?: string) {
+  }, ipAddress?: string, userAgent?: string, cashierFlow = false) {
     if (googleUser.emailVerified !== true || !googleUser.googleId || !googleUser.email) {
       throw new UnauthorizedException('Verified Google identity is required');
     }
@@ -698,13 +698,16 @@ export class AuthService {
       // Email alone is not a safe account-linking credential unless Google
       // is authoritative for the address and the local address is verified.
       user = await this.usersService.findByEmail(googleUser.email);
-      if (user && ((user as any).googleId || !(user as any).emailVerified || !googleUser.emailAuthoritative)) {
+      if (user?.role === 'cashier' && !(user as any).googleId && cashierFlow) {
+        // Cashier onboarding always requires the shop-issued PIN.
+        user = null;
+      } else if (user && ((user as any).googleId || !(user as any).emailVerified || !googleUser.emailAuthoritative || user.role === 'cashier')) {
         throw new UnauthorizedException('Use your existing sign-in method to verify and link this account');
       }
     }
     
     if (!user) {
-      if (!googleUser.emailAuthoritative) {
+      if (!googleUser.emailAuthoritative && !cashierFlow) {
         throw new UnauthorizedException('Use email registration to verify this email address');
       }
       // No existing user - return special response for shop registration flow
@@ -727,6 +730,10 @@ export class AuthService {
     // Check if user is active
     if (user.status !== 'active') {
       throw new UnauthorizedException('Account is disabled');
+    }
+
+    if (cashierFlow && user.role !== 'cashier') {
+      throw new UnauthorizedException('This Google account is linked to an admin account, not a cashier account. Please use the Admin login instead.');
     }
 
     // Link Google account if not already linked

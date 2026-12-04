@@ -614,12 +614,22 @@ function RegisterShopContent() {
       return;
     }
 
+    if (searchParams.get('google_ticket') && !isGoogleFlow) {
+      setError('Google verification is not complete. Sign in with Google again.');
+      return;
+    }
+
     // For Google flow, skip OTP (Google already verified email)
     if (isGoogleFlow && googleProfile) {
       setIsLoading(true);
       try {
         if (!onboardingProof) throw new Error('Google verification expired. Sign in with Google again.');
-        await registerShopWithGoogle(onboardingProof, { ...shopData, phone: adminData.phone });
+        await registerShopWithGoogle(onboardingProof, {
+          shopName: shopData.shopName, businessType: shopData.businessType,
+          country: shopData.country, county: shopData.county, city: shopData.city,
+          address: shopData.address, kraPin: shopData.kraPin, description: shopData.description,
+          currency: shopData.currency, phone: adminData.phone,
+        });
         router.push("/onboarding");
       } catch (err: any) {
         setOnboardingProof('');

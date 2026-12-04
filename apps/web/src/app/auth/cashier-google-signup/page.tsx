@@ -2,7 +2,7 @@
 
 import { SmartDukaLogo } from '@/components/brand/smartduka-logo';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Button, Input } from '@smartduka/ui';
 import { ShopSelector } from '@/components/shop-selector';
@@ -43,6 +43,7 @@ export default function CashierGoogleSignupPage() {
   
   const [googleProfile, setGoogleProfile] = useState<GoogleProfile | null>(null);
   const [onboardingProof, setOnboardingProof] = useState('');
+  const exchangedTicket = useRef<string | null>(null);
   const [shops, setShops] = useState<Shop[]>([]);
   const [selectedShopId, setSelectedShopId] = useState('');
   const [preselectedShopName, setPreselectedShopName] = useState('');
@@ -61,6 +62,8 @@ export default function CashierGoogleSignupPage() {
       router.push('/login?error=' + encodeURIComponent('You must be a registered cashier to sign in. Contact your shop admin to create your account.'));
       return;
     }
+    if (exchangedTicket.current === googleTicket) return;
+    exchangedTicket.current = googleTicket;
     (async () => {
       try {
         const res = await fetch(`${config.apiUrl}/auth/oauth/exchange`, {
