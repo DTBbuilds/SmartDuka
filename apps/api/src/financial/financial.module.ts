@@ -6,6 +6,9 @@ import { ReconciliationService } from './reconciliation.service';
 import { ReconciliationController } from './reconciliation.controller';
 import { ExpenseController } from './expense.controller';
 import { ExpenseService } from './expense.service';
+import { CustomerBalancesService } from './customer-balances.service';
+import { CustomerBalancesController } from './customer-balances.controller';
+import { Invoice, InvoiceSchema } from '../sales/schemas/invoice.schema';
 import { OrderSchema } from '../sales/schemas/order.schema';
 import { Shop, ShopSchema } from '../shops/schemas/shop.schema';
 
@@ -16,10 +19,11 @@ import { Shop, ShopSchema } from '../shops/schemas/shop.schema';
       { name: 'Order', schema: OrderSchema },
       { name: Shop.name, schema: ShopSchema },
       { name: Expense.name, schema: ExpenseSchema },
+      { name: Invoice.name, schema: InvoiceSchema },
     ]),
   ],
-  providers: [ReconciliationService, ExpenseService],
-  controllers: [ReconciliationController, ExpenseController],
+  providers: [ReconciliationService, ExpenseService, CustomerBalancesService],
+  controllers: [ReconciliationController, ExpenseController, CustomerBalancesController],
   exports: [ReconciliationService],
 })
 export class FinancialModule {}
