@@ -340,6 +340,7 @@ export class PaymentTransactionService {
         }
         try {
           await this.customersService.updatePurchaseStats(
+            dto.shopId,
             order.customerId.toString(),
             order.total,
           );
