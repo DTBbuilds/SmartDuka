@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ownedRecordFilter, requireShopObjectId } from '../common/shop-record-scope';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Customer, CustomerDocument } from './schemas/customer.schema';
@@ -28,7 +29,7 @@ export class CustomersService {
   async create(shopId: string, dto: CreateCustomerDto): Promise<Customer> {
     const customer = new this.customerModel({
       ...dto,
-      shopId: new Types.ObjectId(shopId),
+      shopId: requireShopObjectId(shopId),
     });
     const saved = await customer.save();
     // Invalidate cache for this shop's customers
@@ -41,7 +42,7 @@ export class CustomersService {
    */
   async findAll(shopId: string): Promise<Customer[]> {
     return this.customerModel
-      .find({ shopId: new Types.ObjectId(shopId) })
+      .find({ shopId: requireShopObjectId(shopId) })
       .sort({ createdAt: -1 })
       .limit(100) // Add safety limit
       .exec();
@@ -57,7 +58,7 @@ export class CustomersService {
     search?: string,
     segment?: string,
   ): Promise<PaginatedResponse<Customer>> {
-    const query: any = { shopId: new Types.ObjectId(shopId) };
+    const query: any = { shopId: requireShopObjectId(shopId) };
 
     if (search) {
       query.$or = [
@@ -86,29 +87,22 @@ export class CustomersService {
     return createPaginatedResponse(data, total, page, limit);
   }
 
-  async findById(id: string): Promise<Customer | null> {
-    return this.customerModel.findById(id).exec();
-  }
-
   async findByIdForShop(shopId: string, id: string): Promise<Customer | null> {
     return this.customerModel
-      .findOne({
-        _id: new Types.ObjectId(id),
-        shopId: new Types.ObjectId(shopId),
-      })
+      .findOne(ownedRecordFilter(shopId, id))
       .exec();
   }
 
   async findByPhone(shopId: string, phone: string): Promise<Customer | null> {
     return this.customerModel
-      .findOne({ shopId: new Types.ObjectId(shopId), phone })
+      .findOne({ shopId: requireShopObjectId(shopId), phone })
       .exec();
   }
 
   async search(shopId: string, query: string): Promise<Customer[]> {
     return this.customerModel
       .find({
-        shopId: new Types.ObjectId(shopId),
+        shopId: requireShopObjectId(shopId),
         $or: [
           { phone: { $regex: query, $options: 'i' } },
           { name: { $regex: query, $options: 'i' } },
@@ -119,21 +113,31 @@ export class CustomersService {
       .exec();
   }
 
-  async update(id: string, dto: UpdateCustomerDto): Promise<Customer | null> {
-    return this.customerModel.findByIdAndUpdate(id, dto, { new: true }).exec();
+  async update(shopId: string, id: string, dto: UpdateCustomerDto): Promise<Customer | null> {
+    const filter = ownedRecordFilter(shopId, id);
+    const fields: Partial<UpdateCustomerDto> = {};
+    for (const key of ['name', 'phone', 'email', 'address', 'notes'] as const) {
+      if (dto[key] !== undefined) fields[key] = dto[key];
+    }
+    const customer = await this.customerModel.findOneAndUpdate(filter, { $set: fields }, { new: true, runValidators: true }).exec();
+    if (customer) this.cacheService.deletePattern(`shop:${shopId}:customers:*`);
+    return customer;
   }
 
-  async delete(id: string): Promise<Customer | null> {
-    return this.customerModel.findByIdAndDelete(id).exec();
+  async delete(shopId: string, id: string): Promise<Customer | null> {
+    const customer = await this.customerModel.findOneAndDelete(ownedRecordFilter(shopId, id)).exec();
+    if (customer) this.cacheService.deletePattern(`shop:${shopId}:customers:*`);
+    return customer;
   }
 
   async updatePurchaseStats(
+    shopId: string,
     id: string,
     amount: number,
   ): Promise<Customer | null> {
     const customer = await this.customerModel
-      .findByIdAndUpdate(
-        id,
+      .findOneAndUpdate(
+        ownedRecordFilter(shopId, id),
         {
           $inc: { totalPurchases: 1, totalSpent: amount },
           $set: { lastPurchaseDate: new Date(), lastVisit: new Date() },
@@ -144,14 +148,16 @@ export class CustomersService {
 
     // Recalculate segment
     if (customer) {
-      await this.updateSegment(id);
+      await this.updateSegment(shopId, id);
+      this.cacheService.deletePattern(`shop:${shopId}:customers:*`);
     }
 
     return customer;
   }
 
-  async updateSegment(customerId: string): Promise<Customer | null> {
-    const customer = await this.customerModel.findById(customerId).exec();
+  async updateSegment(shopId: string, customerId: string): Promise<Customer | null> {
+    const filter = ownedRecordFilter(shopId, customerId);
+    const customer = await this.customerModel.findOne(filter).exec();
     if (!customer) return null;
 
     let segment: 'vip' | 'regular' | 'inactive' = 'regular';
@@ -171,18 +177,18 @@ export class CustomersService {
     }
 
     return this.customerModel
-      .findByIdAndUpdate(customerId, { segment }, { new: true })
+      .findOneAndUpdate(filter, { $set: { segment } }, { new: true })
       .exec();
   }
 
-  async getCustomerInsights(customerId: string): Promise<{
+  async getCustomerInsights(shopId: string, customerId: string): Promise<{
     totalSpent: number;
     purchaseCount: number;
     avgOrderValue: number;
     lastVisit: Date | null;
     segment: string;
   } | null> {
-    const customer = await this.customerModel.findById(customerId).exec();
+    const customer = await this.customerModel.findOne(ownedRecordFilter(shopId, customerId)).exec();
     if (!customer) return null;
 
     return {
@@ -228,13 +234,13 @@ export class CustomersService {
       paymentMethod: string;
     }>;
   } | null> {
-    const customer = await this.customerModel.findById(customerId).exec();
+    const customer = await this.customerModel.findOne(ownedRecordFilter(shopId, customerId)).exec();
     if (!customer) return null;
 
     // Get loyalty account
     const loyaltyAccount = await this.loyaltyAccountModel
       .findOne({
-        shopId: new Types.ObjectId(shopId),
+        shopId: requireShopObjectId(shopId),
         customerId: new Types.ObjectId(customerId),
       })
       .exec();
@@ -243,7 +249,7 @@ export class CustomersService {
     const ordersAggregation = await this.orderModel.aggregate([
       {
         $match: {
-          shopId: new Types.ObjectId(shopId),
+          shopId: requireShopObjectId(shopId),
           customerId: new Types.ObjectId(customerId),
           status: { $in: ['completed', 'paid'] },
         },
@@ -271,7 +277,7 @@ export class CustomersService {
     // Get recent orders
     const recentOrders = await this.orderModel
       .find({
-        shopId: new Types.ObjectId(shopId),
+        shopId: requireShopObjectId(shopId),
         customerId: new Types.ObjectId(customerId),
         status: { $in: ['completed', 'paid'] },
       })
