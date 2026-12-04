@@ -21,7 +21,7 @@ const build = () => {
   const customers = model(), reconciliations = model();
   const cache = { deletePattern: jest.fn() };
   const cs = new CustomersService(customers as any, {} as any, {} as any, cache as any);
-  const rs = new ReconciliationService(reconciliations as any, {} as any);
+  const rs = new ReconciliationService(reconciliations as any, {} as any, {} as any);
   return { customers, reconciliations, cs, rs, cc: new CustomersController(cs), rc: new ReconciliationController(rs), cache };
 };
 describe('SD-INTEGRITY-001 shop-scoped records', () => {

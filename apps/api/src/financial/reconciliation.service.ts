@@ -7,6 +7,8 @@ import {
   ReconciliationDocument,
 } from './reconciliation.schema';
 import { Order, OrderDocument } from '../sales/schemas/order.schema';
+import { Shop } from '../shops/schemas/shop.schema';
+import { readShopTimezone, shopDayForInstant } from '../common/shop-business-day';
 
 @Injectable()
 export class ReconciliationService {
@@ -16,6 +18,7 @@ export class ReconciliationService {
     @InjectModel(Reconciliation.name)
     private reconciliationModel: Model<ReconciliationDocument>,
     @InjectModel(Order.name) private orderModel: Model<OrderDocument>,
+    @InjectModel(Shop.name) private shopModel: Model<Shop>,
   ) {}
 
   async createDailyReconciliation(
@@ -27,16 +30,13 @@ export class ReconciliationService {
   ): Promise<ReconciliationDocument> {
     try {
       // Get start and end of day
-      const startOfDay = new Date(date);
-      startOfDay.setHours(0, 0, 0, 0);
-      const endOfDay = new Date(date);
-      endOfDay.setHours(23, 59, 59, 999);
+      const { start: startOfDay, end: endOfDay } = shopDayForInstant(date, await readShopTimezone(this.shopModel, shopId));
 
       // Get all orders for the day
       const orders = await this.orderModel
         .find({
           shopId: requireShopObjectId(shopId),
-          createdAt: { $gte: startOfDay, $lte: endOfDay },
+          createdAt: { $gte: startOfDay, $lt: endOfDay },
           paymentStatus: { $in: ['paid', 'partial'] },
         })
         .exec();

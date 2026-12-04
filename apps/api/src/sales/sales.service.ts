@@ -26,6 +26,7 @@ import { TransactionService } from '../common/services/transaction.service';
 import { LoyaltyService } from '../loyalty/loyalty.service';
 import { CustomersService } from '../customers/customers.service';
 import { ShiftsService } from '../shifts/shifts.service';
+import { readShopTimezone, shopDayForInstant } from '../common/shop-business-day';
 
 // Default tax rate (Kenya VAT) - used as fallback if shop settings not available
 const DEFAULT_TAX_RATE = 0.16;
@@ -1013,15 +1014,12 @@ export class SalesService {
       revenue: number;
     }>;
   }> {
-    const startOfDay = new Date(date);
-    startOfDay.setHours(0, 0, 0, 0);
-    const endOfDay = new Date(date);
-    endOfDay.setHours(23, 59, 59, 999);
+    const { start: startOfDay, end: endOfDay } = shopDayForInstant(date, await readShopTimezone(this.shopModel, shopId));
 
     const orders = await this.orderModel
       .find({
         shopId: new Types.ObjectId(shopId),
-        createdAt: { $gte: startOfDay, $lte: endOfDay },
+        createdAt: { $gte: startOfDay, $lt: endOfDay },
         status: 'completed',
       })
       .exec();
@@ -1079,16 +1077,13 @@ export class SalesService {
       revenue: number;
     }>;
   }> {
-    const startOfDay = new Date(date);
-    startOfDay.setHours(0, 0, 0, 0);
-    const endOfDay = new Date(date);
-    endOfDay.setHours(23, 59, 59, 999);
+    const { start: startOfDay, end: endOfDay } = shopDayForInstant(date, await readShopTimezone(this.shopModel, shopId));
 
     const orders = await this.orderModel
       .find({
         shopId: new Types.ObjectId(shopId),
         branchId: new Types.ObjectId(branchId),
-        createdAt: { $gte: startOfDay, $lte: endOfDay },
+        createdAt: { $gte: startOfDay, $lt: endOfDay },
         status: 'completed',
       })
       .exec();
@@ -1147,10 +1142,7 @@ export class SalesService {
     todayOrders: number;
     branchId?: string;
   }> {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const endOfToday = new Date();
-    endOfToday.setHours(23, 59, 59, 999);
+    const { start: today, end: endOfToday } = shopDayForInstant(new Date(), await readShopTimezone(this.shopModel, shopId));
 
     // Build base query with optional branch filter
     const baseQuery: any = {
@@ -1171,7 +1163,7 @@ export class SalesService {
     const todayOrders = await this.orderModel
       .find({
         ...baseQuery,
-        createdAt: { $gte: today, $lte: endOfToday },
+        createdAt: { $gte: today, $lt: endOfToday },
       })
       .exec();
 
