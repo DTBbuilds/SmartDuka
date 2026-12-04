@@ -1,6 +1,7 @@
-import { Injectable, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, BadRequestException, Logger, NotFoundException, HttpException } from '@nestjs/common';
+import { ownedRecordFilter, requireShopObjectId } from '../common/shop-record-scope';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { Model } from 'mongoose';
 import {
   Reconciliation,
   ReconciliationDocument,
@@ -34,7 +35,7 @@ export class ReconciliationService {
       // Get all orders for the day
       const orders = await this.orderModel
         .find({
-          shopId: new Types.ObjectId(shopId),
+          shopId: requireShopObjectId(shopId),
           createdAt: { $gte: startOfDay, $lte: endOfDay },
           paymentStatus: { $in: ['paid', 'partial'] },
         })
@@ -67,7 +68,7 @@ export class ReconciliationService {
       }
 
       const reconciliation = new this.reconciliationModel({
-        shopId: new Types.ObjectId(shopId),
+        shopId: requireShopObjectId(shopId),
         reconciliationDate: date,
         expectedCash,
         actualCash,
@@ -87,6 +88,7 @@ export class ReconciliationService {
 
       return reconciliation;
     } catch (error: any) {
+      if (error instanceof HttpException) throw error;
       this.logger.error('Daily reconciliation creation failed', error?.message);
       throw new BadRequestException('Failed to create daily reconciliation');
     }
@@ -98,7 +100,7 @@ export class ReconciliationService {
     endDate?: Date,
   ): Promise<ReconciliationDocument[]> {
     try {
-      const query: any = { shopId: new Types.ObjectId(shopId) };
+      const query: any = { shopId: requireShopObjectId(shopId) };
 
       if (startDate || endDate) {
         query.reconciliationDate = {};
@@ -111,6 +113,7 @@ export class ReconciliationService {
         .sort({ reconciliationDate: -1 })
         .exec();
     } catch (error: any) {
+      if (error instanceof HttpException) throw error;
       this.logger.error('Failed to get reconciliation history', error?.message);
       throw new BadRequestException('Failed to get reconciliation history');
     }
@@ -132,7 +135,7 @@ export class ReconciliationService {
     try {
       const reconciliations = await this.reconciliationModel
         .find({
-          shopId: new Types.ObjectId(shopId),
+          shopId: requireShopObjectId(shopId),
           reconciliationDate: { $gte: startDate, $lte: endDate },
         })
         .exec();
@@ -165,19 +168,21 @@ export class ReconciliationService {
         pendingVariances,
       };
     } catch (error: any) {
+      if (error instanceof HttpException) throw error;
       this.logger.error('Failed to get variance report', error?.message);
       throw new BadRequestException('Failed to get variance report');
     }
   }
 
   async approveReconciliation(
+    shopId: string,
     reconciliationId: string,
     approvedBy: string,
   ): Promise<ReconciliationDocument | null> {
     try {
-      return this.reconciliationModel
-        .findByIdAndUpdate(
-          reconciliationId,
+      const updated = await this.reconciliationModel
+        .findOneAndUpdate(
+          ownedRecordFilter(shopId, reconciliationId),
           {
             approvedBy,
             approvalTime: new Date(),
@@ -186,24 +191,28 @@ export class ReconciliationService {
           { new: true },
         )
         .exec();
+      if (!updated) throw new NotFoundException('Reconciliation not found');
+      return updated;
     } catch (error: any) {
+      if (error instanceof HttpException) throw error;
       this.logger.error('Failed to approve reconciliation', error?.message);
       throw new BadRequestException('Failed to approve reconciliation');
     }
   }
 
   async investigateVariance(
+    shopId: string,
     reconciliationId: string,
     varianceType: string,
     investigationNotes: string,
   ): Promise<ReconciliationDocument | null> {
     try {
       const reconciliation = await this.reconciliationModel
-        .findById(reconciliationId)
+        .findOne(ownedRecordFilter(shopId, reconciliationId))
         .exec();
 
       if (!reconciliation) {
-        throw new BadRequestException('Reconciliation not found');
+        throw new NotFoundException('Reconciliation not found');
       }
 
       if (!reconciliation.variances) {
@@ -239,7 +248,7 @@ export class ReconciliationService {
   }> {
     try {
       const reconciliations = await this.reconciliationModel
-        .find({ shopId: new Types.ObjectId(shopId) })
+        .find({ shopId: requireShopObjectId(shopId) })
         .sort({ reconciliationDate: -1 })
         .exec();
 
@@ -270,6 +279,7 @@ export class ReconciliationService {
         lastReconciliation: reconciliations[0]?.reconciliationDate,
       };
     } catch (error: any) {
+      if (error instanceof HttpException) throw error;
       this.logger.error('Failed to get reconciliation stats', error?.message);
       throw new BadRequestException('Failed to get reconciliation stats');
     }

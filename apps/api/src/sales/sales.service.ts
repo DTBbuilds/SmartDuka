@@ -565,6 +565,7 @@ export class SalesService {
       // Update customer purchase stats
       try {
         await this.customersService.updatePurchaseStats(
+          shopId,
           dto.customerId,
           finalTotal,
         );

@@ -8,6 +8,7 @@ import {
   Put,
   Query,
   UseGuards,
+  NotFoundException,
 } from '@nestjs/common';
 import { CustomersService } from './customers.service';
 import { CreateCustomerDto } from './dto/create-customer.dto';
@@ -75,13 +76,17 @@ export class CustomersController {
   }
 
   @Get(':id')
-  async findById(@Param('id') id: string) {
-    return this.customersService.findById(id);
+  async findById(@Param('id') id: string, @CurrentUser() user: Record<string, any>) {
+    const customer = await this.customersService.findByIdForShop(user.shopId, id);
+    if (!customer) throw new NotFoundException('Customer not found');
+    return customer;
   }
 
   @Get(':id/insights')
-  async getInsights(@Param('id') id: string) {
-    return this.customersService.getCustomerInsights(id);
+  async getInsights(@Param('id') id: string, @CurrentUser() user: Record<string, any>) {
+    const insights = await this.customersService.getCustomerInsights(user.shopId, id);
+    if (!insights) throw new NotFoundException('Customer not found');
+    return insights;
   }
 
   @Get(':id/stats')
@@ -89,17 +94,23 @@ export class CustomersController {
     @Param('id') id: string,
     @CurrentUser() user: Record<string, any>,
   ) {
-    return this.customersService.getCustomerFullStats(id, user.shopId);
+    const stats = await this.customersService.getCustomerFullStats(id, user.shopId);
+    if (!stats) throw new NotFoundException('Customer not found');
+    return stats;
   }
 
   @Put(':id')
-  async update(@Param('id') id: string, @Body() dto: UpdateCustomerDto) {
-    return this.customersService.update(id, dto);
+  async update(@Param('id') id: string, @Body() dto: UpdateCustomerDto, @CurrentUser() user: Record<string, any>) {
+    const customer = await this.customersService.update(user.shopId, id, dto);
+    if (!customer) throw new NotFoundException('Customer not found');
+    return customer;
   }
 
   @Delete(':id')
   @Roles('admin')
-  async delete(@Param('id') id: string) {
-    return this.customersService.delete(id);
+  async delete(@Param('id') id: string, @CurrentUser() user: Record<string, any>) {
+    const customer = await this.customersService.delete(user.shopId, id);
+    if (!customer) throw new NotFoundException('Customer not found');
+    return customer;
   }
 }
