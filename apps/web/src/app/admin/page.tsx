@@ -8,6 +8,7 @@ import { config } from '@/lib/config';
 import { formatMoney } from '@/lib/currency';
 import { AuthGuard } from '@/components/auth-guard';
 import { safeMetric, shouldShowFirstProductOnboarding } from '@/lib/pos-home-logic';
+import { FIRST_PRODUCT_PATH } from '@/lib/first-product-setup';
 import { BranchSelectionModal, useBranchSelectionRequired } from '@/components/branch-selection-modal';
 import {
   POSHomeHero, POSHomeMetric, POSHomeQuickActions,
@@ -181,7 +182,7 @@ function AdminDashboardContent() {
             ? 'Build your catalogue to get ready for checkout. Add a product with a price and stock information.'
             : 'Open your sales workspace to scan products, build a cart and check out.'}
           actionLabel={isNewShop ? 'Add first product' : 'Open POS'}
-          actionHref={isNewShop ? '/admin/products' : '/pos'}
+          actionHref={isNewShop ? FIRST_PRODUCT_PATH : '/pos'}
           icon={isNewShop ? Package : ShoppingCart}
           status={!isNewShop && lastUpdated ? 'Business information last updated ' + lastUpdated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : undefined}
         />

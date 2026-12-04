@@ -15,6 +15,8 @@ import { Plus, Trash2, Edit2, Download, Upload, Eye, Search, ChevronDown, Chevro
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { formatMoney } from '@/lib/currency';
+import { isFirstProductSetup, normalizeQuickAddProduct, productCreationError, firstProductNextAction } from '@/lib/first-product-setup';
+import { useBranchSelectionRequired } from '@/components/branch-selection-modal';
 import { useBranch } from '@/lib/branch-context';
 import { useToast } from '@/lib/use-toast';
 import { config } from '@/lib/config';
@@ -117,6 +119,7 @@ function ProductsContent() {
   const router = useRouter();
   const { user, token, shop } = useAuth();
   const { currentBranch } = useBranch();
+  const branchRequired = useBranchSelectionRequired();
   const { toasts, toast, dismiss } = useToast();
 
   // Initialize from cache for instant UI
@@ -131,6 +134,16 @@ function ProductsContent() {
   const [loading, setLoading] = useState(false);
   const [isCSVImportOpen, setIsCSVImportOpen] = useState(false);
   const [isQuickAddExpanded, setIsQuickAddExpanded] = useState(false);
+  const [firstProductSetup, setFirstProductSetup] = useState(false);
+  const [createdProduct, setCreatedProduct] = useState<{ name: string; stock?: number } | null>(null);
+  const creatingProduct = useRef(false);
+  useEffect(() => {
+    if (isFirstProductSetup(window.location.search)) {
+      setFirstProductSetup(true);
+      setIsQuickAddExpanded(true);
+    }
+  }, []);
+  const nextAction = createdProduct ? firstProductNextAction(createdProduct.stock, shop?.status, !!currentBranch, branchRequired) : null;
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [selectedProducts, setSelectedProducts] = useState<Set<string>>(new Set());
@@ -419,7 +432,7 @@ function ProductsContent() {
             </div>
           </div>
           <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
-            <Button type="button" onClick={() => setIsQuickAddExpanded(!isQuickAddExpanded)}
+            <Button type="button" onClick={() => { setCreatedProduct(null); setIsQuickAddExpanded(!isQuickAddExpanded); }}
               aria-expanded={isQuickAddExpanded} aria-controls="quick-add-product"
               className="col-span-2 min-h-11 gap-2 sm:order-3 sm:col-span-1">
               <Plus aria-hidden="true" className="h-4 w-4" />
@@ -436,6 +449,19 @@ function ProductsContent() {
           </div>
         </div>
 
+        {createdProduct && firstProductSetup && (
+          <Card className="mb-6 border-primary/40" role="status">
+            <CardHeader><CardTitle>Product added</CardTitle><CardDescription>{createdProduct.name} was saved to your catalogue.</CardDescription></CardHeader>
+            <CardContent className="space-y-3">
+              <p className="text-sm text-muted-foreground">{nextAction === 'open-pos' ? 'You can now open the POS and complete a real sale.' : nextAction === 'review-access' ? 'Wait until your shop is approved before accepting sales.' : 'Check available stock and select the correct operating branch before selling.'}</p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" onClick={() => { setCreatedProduct(null); setIsQuickAddExpanded(true); }}>Add another product</Button>
+                {nextAction === 'open-pos' && <Button type="button" onClick={() => router.push('/pos')}>Open POS</Button>}
+                {nextAction === 'review-stock' && <Button type="button" onClick={() => router.push('/admin/branch-inventory')}>Review stock</Button>}
+              </div>
+            </CardContent>
+          </Card>
+        )}
         {/* Quick Add Product Form */}
         {isQuickAddExpanded && (
           <Card id="quick-add-product" className="mb-6 border-primary/40 bg-primary/5">
@@ -455,8 +481,12 @@ function ProductsContent() {
                 categories={categories}
                 token={token || ''}
                 businessTypeConfig={businessTypeConfig}
+                currency={shop?.currency}
+                firstProductSetup={firstProductSetup}
                 onSubmit={async (product: any) => {
-                  if (!token) return;
+                  if (!token) throw new Error('Please sign in again.');
+                  if (creatingProduct.current) throw new Error('A product is already being saved.');
+                  creatingProduct.current = true;
                   try {
                     const base = config.apiUrl;
                     const res = await fetch(`${base}/inventory/products`, {
@@ -465,15 +495,20 @@ function ProductsContent() {
                         'Content-Type': 'application/json',
                         Authorization: `Bearer ${token}`,
                       },
-                      body: JSON.stringify({ ...product, status: 'active' }),
+                      body: JSON.stringify({ ...normalizeQuickAddProduct(product), status: 'active' }),
                     });
-                    if (!res.ok) throw new Error(`Failed (${res.status})`);
+                    const result = await res.json().catch(() => null);
+                    if (!res.ok) throw new Error(productCreationError(res.status, result));
+                    if (!result?._id && !result?.id) throw new Error('Product save could not be confirmed. Check your product list before retrying.');
+                    if (firstProductSetup) setCreatedProduct({ name: result.name || product.name, stock: result.stock });
                     toast({ type: 'success', title: 'Product created', message: `${product.name} added successfully` });
                     clearProductsCache();
                     loadData(true);
                     setIsQuickAddExpanded(false);
                   } catch (err: any) {
                     throw new Error(err?.message || 'Failed to create product');
+                  } finally {
+                    creatingProduct.current = false;
                   }
                 }}
                 onCategoryCreated={(newCategory) => {
