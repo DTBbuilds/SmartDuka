@@ -16,6 +16,9 @@ import { Product, ProductSchema } from '../inventory/schemas/product.schema';
 import { Reconciliation, ReconciliationSchema } from '../financial/reconciliation.schema';
 import { SetupJourneyService } from './services/setup-journey.service';
 import { SetupJourneyController } from './setup-journey.controller';
+import { OwnerActionsController } from './owner-actions.controller';
+import { OwnerActionsService } from './services/owner-actions.service';
+import { Branch, BranchSchema } from '../branches/branch.schema';
 
 @Module({
   imports: [
@@ -29,11 +32,12 @@ import { SetupJourneyController } from './setup-journey.controller';
       { name: Shift.name, schema: ShiftSchema },
       { name: Product.name, schema: ProductSchema },
       { name: Reconciliation.name, schema: ReconciliationSchema },
+      { name: Branch.name, schema: BranchSchema },
     ]),
     forwardRef(() => ShopSettingsModule),
   ],
-  providers: [ShopsService, ReceiptSettingsService, CurrencyPolicyService, SetupJourneyService],
-  controllers: [ShopsController, ReceiptSettingsController, SetupJourneyController],
+  providers: [ShopsService, ReceiptSettingsService, CurrencyPolicyService, SetupJourneyService, OwnerActionsService],
+  controllers: [ShopsController, ReceiptSettingsController, SetupJourneyController, OwnerActionsController],
   exports: [ShopsService, ReceiptSettingsService, CurrencyPolicyService],
 })
 export class ShopsModule {}

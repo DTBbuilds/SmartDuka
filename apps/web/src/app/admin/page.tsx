@@ -11,6 +11,8 @@ import { shouldShowFirstProductOnboarding } from '@/lib/pos-home-logic';
 import { parseOwnerDailySummary, type OwnerDailySummary } from '@/lib/owner-daily-summary';
 import { FIRST_PRODUCT_PATH } from '@/lib/first-product-setup';
 import { BusinessSetupJourney } from '@/components/business-setup-journey';
+import { OwnerActionCentre } from '@/components/owner-action-centre';
+import { parseOwnerActions, type OwnerActions } from '@/lib/owner-actions';
 import { parseSetupJourney, type SetupJourney } from '@/lib/setup-journey';
 import { BranchSelectionModal, useBranchSelectionRequired } from '@/components/branch-selection-modal';
 import {
@@ -80,6 +82,21 @@ function AdminDashboardContent() {
 
   const branchId = currentBranch?._id;
   const retry = useCallback(() => setRefreshKey((key) => key + 1), []);
+  const actionScope = JSON.stringify([shop?.id,branchId]);
+  const [actionSnapshot,setActionSnapshot] = useState<{scope:string;data:OwnerActions}|null>(null);
+  const [actionLoading,setActionLoading] = useState(false);
+  const [actionError,setActionError] = useState(false);
+  useEffect(()=>{
+    setActionSnapshot(null);setActionError(false);
+    if(!token||!shop?.id||shop.status!=='active'||isDemoMode||!isOnline||branchesLoading||branchesError||branchSelectionRequired){setActionLoading(false);return;}
+    const controller=new AbortController();setActionLoading(true);
+    void fetch(config.apiUrl+'/shops/owner-actions'+(branchId?'?branchId='+encodeURIComponent(branchId):''),{headers:{Authorization:'Bearer '+token},cache:'no-store',signal:controller.signal})
+      .then(async response=>{if(!response.ok)throw new Error('Action signals unavailable');return parseOwnerActions(await response.json(),branchId);})
+      .then(data=>{if(!controller.signal.aborted)setActionSnapshot({scope:actionScope,data});})
+      .catch(()=>{if(!controller.signal.aborted)setActionError(true);})
+      .finally(()=>{if(!controller.signal.aborted)setActionLoading(false);});
+    return ()=>controller.abort();
+  },[token,shop?.id,shop?.status,branchId,actionScope,isDemoMode,isOnline,branchesLoading,branchesError,branchSelectionRequired,refreshKey]);
 
   useEffect(() => {
     setLastUpdated(null);
@@ -222,6 +239,8 @@ function AdminDashboardContent() {
           </div>
           {sales && sales.currency === null && <div className="mt-3"><POSHomeNotice title="Monetary figures unavailable" tone="warning">One or more orders have missing, mixed or invalid financial information. Review the order records before relying on monetary totals.</POSHomeNotice></div>}
         </section>
+
+        {!isDemoMode && shop?.status === 'active' && <OwnerActionCentre data={actionSnapshot?.scope===actionScope && !branchesLoading && !branchesError && !branchSelectionRequired ? actionSnapshot.data : null} loading={actionLoading} error={actionError} online={isOnline} branchName={currentBranch?.name || 'All branches'} retry={retry} />}
 
         <section aria-labelledby="admin-actions-title">
           <h2 id="admin-actions-title" className="mb-2 text-base font-bold">Quick actions</h2>

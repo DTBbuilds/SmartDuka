@@ -1132,7 +1132,7 @@ export class SalesService {
    */
   /** Read-only snapshot of the current shop-local order cohort. */
   async getOwnerDailySummary(shopId: string, branchId?: string) {
-    const shop = await this.shopModel.findById(new Types.ObjectId(shopId)).select('status timezone country currency').lean().exec();
+    const shop = await this.shopModel.findById(new Types.ObjectId(shopId)).select('status timezone country currency').lean<{ status?: string; timezone?: string; country?: string; currency?: string } | null>().exec();
     if (!shop || shop.status !== 'active') throw new ForbiddenException('Active shop required');
     const timezone = shopTimezone(shop);
     const asOf = new Date();
