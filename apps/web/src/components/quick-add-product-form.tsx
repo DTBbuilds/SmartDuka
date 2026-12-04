@@ -7,6 +7,7 @@ import { CategorySelectWithCreate } from './category-select-with-create';
 import { BarcodeScannerUnified } from './barcode-scanner-unified';
 import { ProductImageUpload } from './product-image-upload';
 import BusinessTypeProductFields from './inventory/business-type-product-fields';
+import { formatMoney } from '@/lib/currency';
 
 interface Category {
   _id: string;
@@ -31,9 +32,11 @@ interface QuickAddProductFormProps {
   token: string;
   isLoading?: boolean;
   businessTypeConfig?: any;
+  currency?: string;
+  firstProductSetup?: boolean;
 }
 
-export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, token, isLoading = false, businessTypeConfig }: QuickAddProductFormProps) {
+export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, token, isLoading = false, businessTypeConfig, currency, firstProductSetup = false }: QuickAddProductFormProps) {
   const [formData, setFormData] = useState({
     name: '',
     sku: '',
@@ -69,16 +72,16 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
       errors.name = 'Please enter a product name so customers can identify it';
     }
     
-    if (formData.price <= 0) {
+    if (!Number.isFinite(formData.price) || formData.price <= 0) {
       errors.price = 'Please set a selling price greater than zero';
     }
     
-    if (formData.stock < 0) {
+    if (!Number.isFinite(formData.stock) || formData.stock < 0) {
       errors.stock = 'Stock quantity cannot be negative';
     }
     
-    if (!formData.categoryId && categories.length > 0) {
-      errors.categoryId = 'Please select a category to help organize your products';
+    if (!Number.isFinite(formData.cost) || formData.cost < 0) {
+      errors.cost = 'Cost cannot be negative or invalid';
     }
     
     setFieldErrors(errors);
@@ -144,7 +147,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
           Quick Add Product
         </CardTitle>
         <CardDescription>
-          Add a new product in less than 30 seconds
+          {firstProductSetup ? 'Start with a name, price and available stock. Add other details when needed.' : 'Add a product to your catalogue.'}
         </CardDescription>
       </CardHeader>
 
@@ -190,19 +193,59 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
               )}
             </div>
 
-            {/* SKU */}
+            {/* Selling Price */}
             <div className="space-y-2">
-              <Label htmlFor="product-sku" className="text-sm font-medium">
-                SKU (Internal Code)
+              <Label htmlFor="product-price" className="text-sm font-medium">
+                Selling Price{currency ? ` (${currency})` : ''} *
               </Label>
               <Input
-                id="product-sku"
-                placeholder="e.g., SKU-001"
-                value={formData.sku}
-                onChange={(e) => setFormData({ ...formData, sku: e.target.value })}
+                id="product-price"
+                type="number"
+                placeholder="0.00"
+                value={formData.price || ''}
+                onChange={(e) => {
+                  setFormData({ ...formData, price: parseFloat(e.target.value) || 0 });
+                  if (fieldErrors.price) setFieldErrors(prev => ({ ...prev, price: '' }));
+                }}
                 disabled={isSubmitting || isLoading}
-                aria-label="Product SKU"
+                step="0.01"
+                min="0"
+                aria-label="Selling price"
+                className={fieldErrors.price ? 'border-red-500 focus:ring-red-500' : ''}
               />
+              {fieldErrors.price && (
+                <p className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1">
+                  <Info className="h-3 w-3" />
+                  {fieldErrors.price}
+                </p>
+              )}
+            </div>
+
+            {/* Stock Quantity */}
+            <div className="space-y-2">
+              <Label htmlFor="product-stock" className="text-sm font-medium">
+                Stock Quantity *
+              </Label>
+              <Input
+                id="product-stock"
+                type="number"
+                placeholder="0"
+                value={formData.stock || ''}
+                onChange={(e) => {
+                  setFormData({ ...formData, stock: parseInt(e.target.value) || 0 });
+                  if (fieldErrors.stock) setFieldErrors(prev => ({ ...prev, stock: '' }));
+                }}
+                disabled={isSubmitting || isLoading}
+                min="0"
+                aria-label="Stock quantity"
+                className={fieldErrors.stock ? 'border-red-500 focus:ring-red-500' : ''}
+              />
+              {fieldErrors.stock && (
+                <p className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1">
+                  <Info className="h-3 w-3" />
+                  {fieldErrors.stock}
+                </p>
+              )}
             </div>
 
             {/* Barcode with Scan Button */}
@@ -240,38 +283,29 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
               )}
             </div>
 
-            {/* Selling Price */}
+          </div>
+          <details open={!firstProductSetup || !!fieldErrors.categoryId || !!fieldErrors.cost} className="rounded-lg border p-3">
+            <summary className="cursor-pointer font-medium text-sm">Additional product details (optional)</summary>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 mt-4">
+            {/* SKU */}
             <div className="space-y-2">
-              <Label htmlFor="product-price" className="text-sm font-medium">
-                Selling Price (Ksh) *
+              <Label htmlFor="product-sku" className="text-sm font-medium">
+                SKU (Internal Code)
               </Label>
               <Input
-                id="product-price"
-                type="number"
-                placeholder="0.00"
-                value={formData.price || ''}
-                onChange={(e) => {
-                  setFormData({ ...formData, price: parseFloat(e.target.value) || 0 });
-                  if (fieldErrors.price) setFieldErrors(prev => ({ ...prev, price: '' }));
-                }}
+                id="product-sku"
+                placeholder="e.g., SKU-001"
+                value={formData.sku}
+                onChange={(e) => setFormData({ ...formData, sku: e.target.value })}
                 disabled={isSubmitting || isLoading}
-                step="0.01"
-                min="0"
-                aria-label="Selling price"
-                className={fieldErrors.price ? 'border-red-500 focus:ring-red-500' : ''}
+                aria-label="Product SKU"
               />
-              {fieldErrors.price && (
-                <p className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1">
-                  <Info className="h-3 w-3" />
-                  {fieldErrors.price}
-                </p>
-              )}
             </div>
 
             {/* Cost Price */}
             <div className="space-y-2">
               <Label htmlFor="product-cost" className="text-sm font-medium">
-                Cost Price (Ksh)
+                Cost Price{currency ? ` (${currency})` : ''} (optional)
               </Label>
               <Input
                 id="product-cost"
@@ -284,33 +318,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
                 min="0"
                 aria-label="Cost price"
               />
-            </div>
-
-            {/* Stock Quantity */}
-            <div className="space-y-2">
-              <Label htmlFor="product-stock" className="text-sm font-medium">
-                Stock Quantity *
-              </Label>
-              <Input
-                id="product-stock"
-                type="number"
-                placeholder="0"
-                value={formData.stock || ''}
-                onChange={(e) => {
-                  setFormData({ ...formData, stock: parseInt(e.target.value) || 0 });
-                  if (fieldErrors.stock) setFieldErrors(prev => ({ ...prev, stock: '' }));
-                }}
-                disabled={isSubmitting || isLoading}
-                min="0"
-                aria-label="Stock quantity"
-                className={fieldErrors.stock ? 'border-red-500 focus:ring-red-500' : ''}
-              />
-              {fieldErrors.stock && (
-                <p className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1">
-                  <Info className="h-3 w-3" />
-                  {fieldErrors.stock}
-                </p>
-              )}
+              {fieldErrors.cost && <p className="text-xs text-red-600">{fieldErrors.cost}</p>}
             </div>
 
             {/* Product Image */}
@@ -328,7 +336,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
             {/* Category */}
             <div className="space-y-2">
               <Label htmlFor="product-category" className={`text-sm font-medium ${fieldErrors.categoryId ? 'text-red-600' : ''}`}>
-                Category {categories.length > 0 && '*'}
+                Category (optional)
               </Label>
               <div className={fieldErrors.categoryId ? 'ring-1 ring-red-500 rounded-md' : ''}>
                 <CategorySelectWithCreate
@@ -356,7 +364,8 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
                 </p>
               ) : null}
             </div>
-          </div>
+            </div>
+          </details>
 
           {/* Business-Type-Specific Fields */}
           {businessTypeConfig && (
@@ -375,7 +384,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
                 <span className="font-semibold">Profit Margin:</span> {margin}%
                 {' '}
                 <span className="text-xs">
-                  (Ksh {(formData.price - formData.cost).toFixed(2)})
+                  ({formatMoney(formData.price - formData.cost, currency)})
                 </span>
               </p>
             </div>
@@ -393,7 +402,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
 
           {/* Helper text */}
           <p className="text-xs text-gray-600 dark:text-gray-400">
-            * Required fields. Typical entry time: 20-30 seconds
+            * Required fields. Add actual stock before selling.
           </p>
         </form>
 
