@@ -140,7 +140,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
   };
 
   return (
-    <Card className="border-blue-200 bg-blue-50 dark:border-blue-900 dark:bg-blue-950">
+    <Card className="border-primary/30 bg-card">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Plus className="h-5 w-5" />
@@ -401,7 +401,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
           </Button>
 
           {/* Helper text */}
-          <p className="text-xs text-gray-600 dark:text-gray-400">
+          <p className="text-xs text-muted-foreground">
             * Required fields. Add actual stock before selling.
           </p>
         </form>

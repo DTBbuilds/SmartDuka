@@ -118,7 +118,7 @@ type Category = {
 function ProductsContent() {
   const router = useRouter();
   const { user, token, shop } = useAuth();
-  const { currentBranch } = useBranch();
+  const { currentBranch, loading: branchesLoading } = useBranch();
   const branchRequired = useBranchSelectionRequired();
   const { toasts, toast, dismiss } = useToast();
 
@@ -143,7 +143,7 @@ function ProductsContent() {
       setIsQuickAddExpanded(true);
     }
   }, []);
-  const nextAction = createdProduct ? firstProductNextAction(createdProduct.stock, shop?.status, !!currentBranch, branchRequired) : null;
+  const nextAction = createdProduct ? firstProductNextAction(createdProduct.stock, shop?.status, !!currentBranch, branchRequired || branchesLoading) : null;
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [selectedProducts, setSelectedProducts] = useState<Set<string>>(new Set());

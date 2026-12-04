@@ -9,6 +9,8 @@ import { formatMoney } from '@/lib/currency';
 import { AuthGuard } from '@/components/auth-guard';
 import { safeMetric, shouldShowFirstProductOnboarding } from '@/lib/pos-home-logic';
 import { FIRST_PRODUCT_PATH } from '@/lib/first-product-setup';
+import { BusinessSetupJourney } from '@/components/business-setup-journey';
+import { parseSetupJourney, type SetupJourney } from '@/lib/setup-journey';
 import { BranchSelectionModal, useBranchSelectionRequired } from '@/components/branch-selection-modal';
 import {
   POSHomeHero, POSHomeMetric, POSHomeQuickActions,
@@ -37,7 +39,7 @@ type PaymentPause = {
 
 function AdminDashboardContent() {
   const { user, shop, token } = useAuth();
-  const { currentBranch, branches } = useBranch();
+  const { currentBranch, branches, loading: branchesLoading } = useBranch();
   const branchSelectionRequired = useBranchSelectionRequired();
   const [branchModalOpen, setBranchModalOpen] = useState(false);
 
@@ -52,6 +54,22 @@ function AdminDashboardContent() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [isOnline, setIsOnline] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [journey, setJourney] = useState<SetupJourney | null>(null);
+  const [journeyLoading, setJourneyLoading] = useState(true);
+  const [journeyError, setJourneyError] = useState(false);
+  useEffect(() => {
+    setJourney(null);
+    setJourneyError(false);
+    if (!token || !shop?.id || !isOnline) { setJourneyLoading(false); return; }
+    const controller = new AbortController();
+    setJourneyLoading(true);
+    void fetch(`${config.apiUrl}/shops/setup-journey`, { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal, cache: 'no-store' })
+      .then(async response => { if (!response.ok) throw new Error('Setup unavailable'); return parseSetupJourney(await response.json()); })
+      .then(value => { if (!controller.signal.aborted) setJourney(value); })
+      .catch(() => { if (!controller.signal.aborted) setJourneyError(true); })
+      .finally(() => { if (!controller.signal.aborted) setJourneyLoading(false); });
+    return () => controller.abort();
+  }, [token, shop?.id, shop?.status, refreshKey, isOnline]);
 
   useEffect(() => {
     setIsOnline(navigator.onLine);
@@ -186,6 +204,8 @@ function AdminDashboardContent() {
           icon={isNewShop ? Package : ShoppingCart}
           status={!isNewShop && lastUpdated ? 'Business information last updated ' + lastUpdated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : undefined}
         />
+
+        <BusinessSetupJourney key={shop?.id} journey={journey} loading={journeyLoading} error={journeyError} retry={retry} branchReady={!branchesLoading && !branchSelectionRequired} online={isOnline} />
 
         <section aria-labelledby="admin-metrics-title">
           <div className="mb-2 flex items-center justify-between gap-2">
