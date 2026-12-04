@@ -20,7 +20,7 @@ import {
   POSHomeNotice, POSHomeBottomNav,
 } from '@/components/pos-home-ui';
 import {
-  AlertTriangle, BarChart3, Building2, Clock3, MapPin,
+  BarChart3, Building2, Clock3, MapPin,
   Package, ReceiptText, ShoppingCart, Users, WifiOff,
 } from 'lucide-react';
 
@@ -256,13 +256,8 @@ function AdminDashboardContent() {
 
         <section aria-labelledby="admin-operations-title" className="grid gap-3 lg:grid-cols-2">
           <div className="rounded-xl border border-border bg-card p-4">
-            <h2 id="admin-operations-title" className="text-base font-bold">Operations to watch</h2>
+            <h2 id="admin-operations-title" className="text-base font-bold">Business settings and data</h2>
             <div className="mt-3 space-y-3 text-sm">
-              <Link href="/admin/products" className="flex min-h-11 items-center justify-between gap-3 rounded-lg hover:bg-accent/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
-                <span className="flex items-center gap-2"><AlertTriangle aria-hidden="true" className="h-4 w-4 text-amber-500" /> Low stock · shop-wide</span>
-                <span className="font-semibold">{inventoryLoading ? 'Loading' : inventoryError ? '—' : inventory?.lowStockProducts ?? '—'}</span>
-              </Link>
-              <Link href="/admin/reconciliation" className="flex min-h-11 items-center justify-between gap-2 rounded-lg hover:bg-accent/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"><span className="flex items-center gap-2"><ReceiptText aria-hidden="true" className="h-4 w-4" /> Review daily cash · shop-wide</span><span className="text-muted-foreground">Open</span></Link>
               <Link href="/admin/branches" className="flex min-h-11 items-center justify-between gap-2 rounded-lg hover:bg-accent/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
                 <span className="flex items-center gap-2"><Building2 aria-hidden="true" className="h-4 w-4" /> Branch management</span>
                 <span className="text-muted-foreground">Open</span>
