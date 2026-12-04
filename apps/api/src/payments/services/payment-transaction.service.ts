@@ -360,6 +360,7 @@ export class PaymentTransactionService {
             order.customerId.toString(),
             order.total,
             `Purchase: Order #${order.orderNumber}`,
+            order._id.toString(),
           );
         } catch (error: any) {
           this.logger.error(

@@ -30,8 +30,9 @@ export class LoyaltyController {
   async updateProgram(
     @Param('id') id: string,
     @Body() dto: Partial<CreateLoyaltyProgramDto>,
+    @CurrentUser() user: Record<string, any>,
   ) {
-    return this.loyaltyService.updateProgram(id, dto);
+    return this.loyaltyService.updateProgram(user.shopId, id, dto);
   }
 
   @Post('enroll/:customerId')
@@ -44,8 +45,9 @@ export class LoyaltyController {
     return this.loyaltyService.enrollCustomer(user.shopId, customerId, programId);
   }
 
+  // Manual awards are an owner action; ordinary sale earnings are server-driven.
   @Post('earn/:customerId')
-  @Roles('admin', 'cashier')
+  @Roles('admin')
   async earnPoints(
     @Param('customerId') customerId: string,
     @Body() dto: { amount: number; reason?: string },

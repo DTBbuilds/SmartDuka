@@ -566,12 +566,11 @@ export class SalesService {
           dto.customerId,
           finalTotal,
           `Purchase: Order #${orderNumber}`,
+          order._id.toString(),
         );
         if (earnResult) {
-          // Get actual earned points from the loyalty account's latest transaction
-          const lastTxn =
-            earnResult.transactions?.[earnResult.transactions.length - 1];
-          loyaltyPointsEarned = lastTxn?.type === 'earn' ? lastTxn.amount : 0;
+          const award = earnResult.transactions?.find(t => t.type === 'earn' && t.orderId === order._id.toString());
+          loyaltyPointsEarned = award?.amount ?? 0;
           order.loyaltyPointsEarned = loyaltyPointsEarned;
           await order.save();
           this.logger.log(
