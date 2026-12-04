@@ -440,11 +440,8 @@ export class AuthController {
           res.redirect(`${frontendUrl}/register-shop?google_ticket=${regTicket}`);
         }
       } else {
-        // Existing user - verify they have the correct role if this is a cashier flow
-        // AUTH-GOOGLE-OTP-HOTFIX1: on the OTP path `result.user` is null and
-        // the role arrives at `result.role` — read both so a legitimate
-        // cashier requiring OTP is not rejected as an admin.
-        const effectiveRole = result.user?.role ?? result.role;
+        // Existing user - preserve the cashier role restriction.
+        const effectiveRole = result.user?.role;
         if (isCashierSignup && effectiveRole !== 'cashier') {
           // User exists but is not a cashier - reject with clear message
           const errorMsg =
@@ -455,24 +452,8 @@ export class AuthController {
           return;
         }
 
-        // Existing user with valid role - check if OTP verification is required
-        if (result.requiresEmailVerification) {
-          // OAUTH-SEC2: the OTP handoff carries NO personal information
-          // in the URL — the user/shop details live server-side behind
-          // a purpose-bound one-time ticket.
-          const { ticket: otpTicket, bindNonce: otpNonce } =
-            await this.oauthExchangeService.issueTicket(
-              {
-                email: result.email,
-                userName: result.userName,
-                shopName: result.shopName,
-                isGoogleLogin: true,
-              },
-              'otp_verification',
-            );
-          this.cookieService.setOAuthBindingCookie(res, otpNonce);
-          res.redirect(`${frontendUrl}/login?otp=true&otp_ticket=${otpTicket}`);
-        } else if (result.tokens) {
+        // Verified Google identities proceed through the existing secure ticket exchange.
+        if (result.tokens) {
           // OAUTH-SEC1: no credentials in redirect URLs. The token pair
           // is stored server-side against a ~90s single-use ticket; the
           // frontend exchanges it via POST /auth/oauth/exchange.
