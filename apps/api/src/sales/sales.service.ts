@@ -26,7 +26,9 @@ import { TransactionService } from '../common/services/transaction.service';
 import { LoyaltyService } from '../loyalty/loyalty.service';
 import { CustomersService } from '../customers/customers.service';
 import { ShiftsService } from '../shifts/shifts.service';
-import { readShopTimezone, shopDayForInstant } from '../common/shop-business-day';
+import { readShopTimezone, shopDayForInstant, shopTimezone, localYmd } from '../common/shop-business-day';
+import { ownerDailyFacts } from './owner-daily-facts';
+import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
 
 // Default tax rate (Kenya VAT) - used as fallback if shop settings not available
 const DEFAULT_TAX_RATE = 0.16;
@@ -1128,6 +1130,23 @@ export class SalesService {
    * Get overall shop statistics for dashboard
    * Supports optional branchId filter for branch-specific stats
    */
+  /** Read-only snapshot of the current shop-local order cohort. */
+  async getOwnerDailySummary(shopId: string, branchId?: string) {
+    const shop = await this.shopModel.findById(new Types.ObjectId(shopId)).select('status timezone country currency').lean().exec();
+    if (!shop || shop.status !== 'active') throw new ForbiddenException('Active shop required');
+    const timezone = shopTimezone(shop);
+    const asOf = new Date();
+    const { start, end } = shopDayForInstant(asOf, timezone);
+    const orders = await this.orderModel.find({
+      shopId: new Types.ObjectId(shopId),
+      ...(branchId ? { branchId: new Types.ObjectId(branchId) } : {}),
+      createdAt: { $gte: start, $lt: end, $lte: asOf },
+      status: { $in: ['pending', 'completed'] }, transactionType: 'sale', deletedAt: null,
+    }).select('status total currency payments refunds').limit(5001).lean().exec();
+    if (orders.length > 5000) throw new ServiceUnavailableException('Daily summary exceeds supported snapshot size');
+    return { date: localYmd(asOf, timezone), timezone, asOf: asOf.toISOString(), branchId: branchId ?? null, ...ownerDailyFacts(orders, shop.currency) };
+  }
+
   async getShopStats(
     shopId: string,
     branchId?: string,
