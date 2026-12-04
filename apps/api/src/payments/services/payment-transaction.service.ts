@@ -100,8 +100,7 @@ export class PaymentTransactionService {
           // without a receipt (the STK query response carried none); when the
           // callback later delivers the receipt, backfill it instead of
           // silently dropping it.
-          await this.backfillMpesaReceipt(existing, dto.mpesaReceiptNumber);
-          return existing;
+          return this.replayConfirmedTransaction(existing, dto);
         }
       }
 
@@ -113,7 +112,7 @@ export class PaymentTransactionService {
           .findOne({ stripePaymentIntentId: dto.stripePaymentIntentId })
           .exec();
         if (existing) {
-          return existing;
+          return this.replayConfirmedTransaction(existing, dto);
         }
       }
 
@@ -151,19 +150,37 @@ export class PaymentTransactionService {
       // reporting the same provider transaction: the winner already recorded
       // the payment and performed the order convergence. Return the canonical
       // row instead of surfacing an uncontrolled failure.
-      if (error?.code === 11000 && dto.mpesaTransactionId) {
+      if (error?.code === 11000 && (dto.mpesaTransactionId || dto.stripePaymentIntentId)) {
         const winner = await this.paymentTransactionModel
-          .findOne({ mpesaTransactionId: dto.mpesaTransactionId })
+          .findOne(dto.mpesaTransactionId ? { mpesaTransactionId: dto.mpesaTransactionId } : { stripePaymentIntentId: dto.stripePaymentIntentId })
           .exec();
-        if (winner) {
-          await this.backfillMpesaReceipt(winner, dto.mpesaReceiptNumber);
-          return winner;
-        }
+        if (winner) return this.replayConfirmedTransaction(winner, dto);
       }
       throw new InternalServerErrorException(
         `Failed to create payment transaction: ${error?.message || 'Unknown error'}`,
       );
     }
+  }
+
+  /**
+   * Retry only from the durable, already-confirmed payment record. Never
+   * accept a replay as fresh money or let it change the record's ownership.
+   */
+  private async replayConfirmedTransaction(existing: PaymentTransactionDocument, dto: CreatePaymentTransactionDto): Promise<PaymentTransactionDocument> {
+    if (String(existing.shopId) !== dto.shopId || String(existing.orderId) !== dto.orderId || existing.paymentMethod !== dto.paymentMethod || existing.amount !== dto.amount) {
+      throw new BadRequestException('Payment record does not match the confirmed transaction');
+    }
+    if (existing.status !== 'completed' || dto.status !== 'completed') return existing;
+    if (existing.paymentMethod === 'mpesa' && !existing.mpesaReceiptNumber) {
+      await this.backfillMpesaReceipt(existing, dto.mpesaReceiptNumber);
+    }
+    await this.syncOrderOnConfirmedPayment({
+      shopId: String(existing.shopId), orderId: String(existing.orderId), orderNumber: existing.orderNumber,
+      cashierId: String(existing.cashierId), cashierName: existing.cashierName, paymentMethod: existing.paymentMethod,
+      amount: existing.amount, status: 'completed', mpesaTransactionId: existing.mpesaTransactionId,
+      mpesaReceiptNumber: existing.mpesaReceiptNumber, stripePaymentIntentId: existing.stripePaymentIntentId,
+    }, true);
+    return existing;
   }
 
   /**
@@ -176,7 +193,7 @@ export class PaymentTransactionService {
     existing: PaymentTransactionDocument,
     receiptNumber?: string,
   ): Promise<void> {
-    if (!receiptNumber || existing.mpesaReceiptNumber === receiptNumber) {
+    if (!receiptNumber || existing.mpesaReceiptNumber) {
       return;
     }
 
@@ -241,8 +258,12 @@ export class PaymentTransactionService {
    */
   private async syncOrderOnConfirmedPayment(
     dto: CreatePaymentTransactionDto,
+    replay = false,
   ): Promise<void> {
     if (dto.status !== 'completed') return;
+    // Local tender is already embedded in the checkout snapshot. Only an
+    // external confirmation may advance the order here.
+    if (dto.paymentMethod !== 'mpesa' && dto.paymentMethod !== 'stripe') return;
 
     try {
       const order = await this.orderModel
@@ -272,6 +293,13 @@ export class PaymentTransactionService {
         .filter((p) => p.status === 'completed')
         .reduce((sum, p) => sum + (p.amount || 0), 0);
       const confirmedTotal = alreadyConfirmed + (dto.amount || 0);
+      // Replay recovery is intentionally restricted to unambiguous final
+      // settlement: one remaining pending allocation, exact amount, and all
+      // other allocations already confirmed. Partial/legacy mismatches need
+      // reconciliation, not another application of the same payment.
+      const pending = (order.payments ?? []).filter(p => p.status === 'pending');
+      const remaining = pending[0];
+      if (replay && (pending.length !== 1 || !remaining || remaining.method !== dto.paymentMethod || remaining.amount !== dto.amount || !Number.isFinite(dto.amount) || dto.amount <= 0 || confirmedTotal !== order.total || (order.payments ?? []).some(p => p !== remaining && p.status !== 'completed') || (dto.paymentMethod === 'stripe' && (!dto.stripePaymentIntentId || (remaining.stripePaymentIntentId && remaining.stripePaymentIntentId !== dto.stripePaymentIntentId))) || (dto.paymentMethod === 'mpesa' && (!dto.mpesaTransactionId || (remaining.mpesaReceiptNumber && remaining.mpesaReceiptNumber !== dto.mpesaReceiptNumber))))) return;
       const paymentStatus =
         confirmedTotal >= order.total
           ? 'paid'
@@ -286,7 +314,7 @@ export class PaymentTransactionService {
       const isExternalMethod =
         dto.paymentMethod === 'mpesa' || dto.paymentMethod === 'stripe';
       const result = await this.orderModel.updateOne(
-        { _id: order._id, shopId: order.shopId, status: 'pending' },
+        { _id: order._id, shopId: order.shopId, status: 'pending', ...(replay ? { payments: { $elemMatch: { method: dto.paymentMethod, status: 'pending', amount: dto.amount } }, 'voidOperation.status': { $ne: 'in_progress' } } : {}) },
         {
           $set: {
             paymentStatus,
