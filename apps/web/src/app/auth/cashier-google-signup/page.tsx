@@ -42,6 +42,7 @@ export default function CashierGoogleSignupPage() {
   const { setAuthFromTokens } = useAuth();
   
   const [googleProfile, setGoogleProfile] = useState<GoogleProfile | null>(null);
+  const [onboardingProof, setOnboardingProof] = useState('');
   const [shops, setShops] = useState<Shop[]>([]);
   const [selectedShopId, setSelectedShopId] = useState('');
   const [preselectedShopName, setPreselectedShopName] = useState('');
@@ -69,11 +70,12 @@ export default function CashierGoogleSignupPage() {
           body: JSON.stringify({ ticket: googleTicket }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data?.googleProfile) {
+        if (!res.ok || !data?.googleProfile || !data?.onboardingProof) {
           setError('Your Google sign-in session has expired. Please start again.');
           return;
         }
         setGoogleProfile(data.googleProfile as GoogleProfile);
+        setOnboardingProof(data.onboardingProof);
       } catch {
         setError('Could not reach the server. Please start again.');
       }
@@ -130,7 +132,7 @@ export default function CashierGoogleSignupPage() {
       return;
     }
 
-    if (!googleProfile) {
+    if (!googleProfile || !onboardingProof) {
       setError('Google profile not found. Please try again.');
       return;
     }
@@ -143,7 +145,7 @@ export default function CashierGoogleSignupPage() {
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          googleProfile,
+          onboardingProof,
           pin,
           shopId: selectedShopId,
         }),
@@ -152,7 +154,8 @@ export default function CashierGoogleSignupPage() {
       const data = await res.json();
 
       if (!res.ok) {
-        throw new Error(data.message || 'Failed to link Google account');
+        setOnboardingProof('');
+        throw new Error((data.message || 'Failed to link Google account') + ' Please sign in with Google again before retrying.');
       }
 
       // Success! Store tokens and redirect

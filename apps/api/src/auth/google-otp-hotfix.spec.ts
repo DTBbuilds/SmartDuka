@@ -98,7 +98,7 @@ describe('AUTH-GOOGLE-OTP-HOTFIX1 — Google OAuth OTP ticket lifecycle', () => 
 
   it('service, schema and purpose types are synchronized', () => {
     expect([...OAUTH_EXCHANGE_PURPOSES]).toContain('otp_verification');
-    expect(OAUTH_EXCHANGE_PURPOSES).toHaveLength(4);
+    expect(OAUTH_EXCHANGE_PURPOSES).toHaveLength(6);
   });
 
   it('existing Google user requiring OTP receives a valid exchange ticket that persists (exact controller call)', async () => {
@@ -447,6 +447,27 @@ describe('AUTH-GOOGLE-OTP-HOTFIX1 — Google OAuth OTP ticket lifecycle', () => 
     await expect(
       svc.redeemTicket(ticket, 'admin_login', bindNonce),
     ).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('onboarding completion proof is browser-bound, purpose-bound and single-use', async () => {
+    const profile = mockReq().user;
+    const { ticket, bindNonce } = await svc.issueTicket({ googleProfile: profile }, 'shop_registration_complete');
+    await expect(svc.redeemTicket(ticket, undefined, bindNonce)).rejects.toThrow(UnauthorizedException);
+    await expect(svc.redeemTicket(ticket, 'cashier_signup_complete', bindNonce)).rejects.toThrow(UnauthorizedException);
+    expect((await svc.redeemTicket(ticket, 'shop_registration_complete', bindNonce)).googleProfile).toEqual(profile);
+    await expect(svc.redeemTicket(ticket, 'shop_registration_complete', bindNonce)).rejects.toThrow(UnauthorizedException);
+    const other = await svc.issueTicket({ googleProfile: profile }, 'shop_registration_complete');
+    await expect(svc.redeemTicket(other.ticket, 'shop_registration_complete', 'wrong-browser')).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('raw browser Google profiles cannot authorize shop registration or cashier linking', async () => {
+    const authService = { registerShopWithGoogle: jest.fn(), linkGoogleToCashier: jest.fn() };
+    const controller = buildController(authService);
+    const req = mockReq();
+    await expect(controller.registerShopWithGoogle({ googleProfile: req.user, shop: {} } as any, req, mockRes())).rejects.toThrow(UnauthorizedException);
+    await expect(controller.linkGoogleToCashier({ googleProfile: req.user, pin: '1234', shopId: 's1' } as any, req, mockRes())).rejects.toThrow(UnauthorizedException);
+    expect(authService.registerShopWithGoogle).not.toHaveBeenCalled();
+    expect(authService.linkGoogleToCashier).not.toHaveBeenCalled();
   });
 
   it('new-user flows still hand off via cashier_signup / shop_registration tickets', async () => {

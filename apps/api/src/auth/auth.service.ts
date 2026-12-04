@@ -715,6 +715,8 @@ export class AuthService {
           email: googleUser.email,
           name: googleUser.name,
           avatarUrl: googleUser.avatarUrl,
+          emailVerified: googleUser.emailVerified,
+          emailAuthoritative: googleUser.emailAuthoritative,
         },
         tokens: null,
         user: null,
@@ -845,6 +847,10 @@ export class AuthService {
       throw new BadRequestException(phoneCheck.error || 'Please enter a valid phone number');
     }
 
+    // Recheck identity uniqueness after the onboarding form, before writes.
+    if (await this.usersService.findByGoogleId(googleProfile.googleId) || await this.usersService.findByEmail(googleProfile.email)) {
+      throw new BadRequestException('This account already exists. Sign in instead.');
+    }
     // Create shop
     const shopPayload: any = {
       name: shopData.shopName,

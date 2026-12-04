@@ -97,12 +97,12 @@ export class CookieService {
    * the frontend's registrable domain, COOKIE_DOMAIN set): SameSite=Lax
    * is sent by every browser and is strictly safer.
    */
-  setOAuthBindingCookie(res: Response, nonce: string): void {
+  setOAuthBindingCookie(res: Response, nonce: string, maxAge = 120_000): void {
     res.cookie(CookieService.OAUTH_BIND_COOKIE, nonce, {
       httpOnly: true,
       secure: this.isProduction,
       sameSite: this.isCrossOrigin ? 'none' : 'lax',
-      maxAge: 120_000,
+      maxAge,
       path: '/',
       domain: this.cookieDomain,
     });

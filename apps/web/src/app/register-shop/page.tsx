@@ -328,6 +328,8 @@ function RegisterShopContent() {
   const FREE_MODE = true;
   const [step, setStep] = useState(FREE_MODE ? 2 : 1); // 1: Plan selection (disabled), 2: Shop info, 3: Admin info, 4: OTP verification
   const [googleProfile, setGoogleProfile] = useState<GoogleProfile | null>(null);
+  const [onboardingProof, setOnboardingProof] = useState('');
+  const exchangedTicket = useRef<string | null>(null);
   const [isGoogleFlow, setIsGoogleFlow] = useState(false);
   const [googleConfigured, setGoogleConfigured] = useState(true);
   
@@ -432,7 +434,8 @@ function RegisterShopContent() {
   // via a one-time exchange ticket (no profile JSON in the URL).
   useEffect(() => {
     const googleTicket = searchParams.get('google_ticket');
-    if (googleTicket) {
+    if (googleTicket && exchangedTicket.current !== googleTicket) {
+      exchangedTicket.current = googleTicket;
       (async () => {
         try {
           const res = await fetch(`${config.apiUrl}/auth/oauth/exchange`, {
@@ -442,12 +445,13 @@ function RegisterShopContent() {
             body: JSON.stringify({ ticket: googleTicket }),
           });
           const data = await res.json().catch(() => ({}));
-          if (!res.ok || !data?.googleProfile) {
+          if (!res.ok || !data?.googleProfile || !data?.onboardingProof) {
             setError('Your Google sign-in session has expired. Please sign in with Google again.');
             return;
           }
           const profile = data.googleProfile as GoogleProfile;
           setGoogleProfile(profile);
+          setOnboardingProof(data.onboardingProof);
           setIsGoogleFlow(true);
           setAdminData(prev => ({
             ...prev,
@@ -614,15 +618,12 @@ function RegisterShopContent() {
     if (isGoogleFlow && googleProfile) {
       setIsLoading(true);
       try {
-        const shopDataWithPlan = {
-          ...shopData,
-          subscriptionPlanCode: selectedPlan.code,
-          billingCycle: billingCycle,
-        };
-        await registerShopWithGoogle(googleProfile, { ...shopDataWithPlan, phone: adminData.phone });
+        if (!onboardingProof) throw new Error('Google verification expired. Sign in with Google again.');
+        await registerShopWithGoogle(onboardingProof, { ...shopData, phone: adminData.phone });
         router.push("/onboarding");
       } catch (err: any) {
-        setError(err.message || "Registration failed");
+        setOnboardingProof('');
+        setError((err.message || "Registration failed") + ' Please sign in with Google again before retrying.');
       } finally {
         setIsLoading(false);
       }

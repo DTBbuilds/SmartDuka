@@ -34,6 +34,8 @@ export const OAUTH_EXCHANGE_PURPOSES = [
   'cashier_signup',
   'shop_registration',
   'otp_verification',
+  'shop_registration_complete',
+  'cashier_signup_complete',
 ] as const;
 
 export type OAuthExchangePurpose = (typeof OAUTH_EXCHANGE_PURPOSES)[number];
