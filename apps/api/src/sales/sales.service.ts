@@ -26,6 +26,7 @@ import { TransactionService } from '../common/services/transaction.service';
 import { LoyaltyService } from '../loyalty/loyalty.service';
 import { CustomersService } from '../customers/customers.service';
 import { ShiftsService } from '../shifts/shifts.service';
+import { readShopTimezone, shopDayForInstant } from '../common/shop-business-day';
 
 // Default tax rate (Kenya VAT) - used as fallback if shop settings not available
 const DEFAULT_TAX_RATE = 0.16;
@@ -43,6 +44,13 @@ const TENDER_TOLERANCE = 0.01;
  * hints only (see derivePaymentAllocations).
  */
 const EXTERNAL_SETTLEMENT_METHODS = new Set(['mpesa', 'stripe']);
+
+// ObjectId strings are case-insensitive in MongoDB. Keep a single movement
+// identity per product, even when a cart contains multiple receipt lines.
+function canonicalProductId(id: string): string {
+  return /^[0-9a-fA-F]{24}$/.test(id) ? id.toLowerCase() : id;
+}
+
 
 @Injectable()
 export class SalesService {
@@ -113,17 +121,31 @@ export class SalesService {
       }
     }
 
+    const stockItems = new Map<string, { productId: string; name: string; quantity: number }>();
+    for (const item of dto.items) {
+      const productId = canonicalProductId(item.productId);
+      if (!Number.isFinite(item.quantity) || item.quantity < 1) {
+        throw new BadRequestException('Invalid checkout quantity');
+      }
+      const previous = stockItems.get(productId);
+      const quantity = (previous?.quantity ?? 0) + item.quantity;
+      if (!Number.isFinite(quantity) || quantity > Number.MAX_SAFE_INTEGER) {
+        throw new BadRequestException('Invalid combined checkout quantity');
+      }
+      stockItems.set(productId, { productId, name: item.name, quantity });
+    }
+
     // STEP 2: LOAD AUTHORITATIVE PRODUCT DATA (tenant-scoped via JWT shop)
     // Product name/price/cost always come from the server, never the client.
     const productMap = new Map<string, any>();
-    for (const item of dto.items) {
+    for (const item of stockItems.values()) {
       const product = await this.inventoryService.getProductById(
         shopId,
         item.productId,
       );
-      if (!product) {
+      if (!product || product.deletedAt != null || product.status === 'inactive') {
         throw new BadRequestException(
-          `Product not found: ${item.name || item.productId}`,
+          `Product not found or unavailable: ${item.name || item.productId}`,
         );
       }
       productMap.set(item.productId, product);
@@ -133,7 +155,7 @@ export class SalesService {
     // This prevents overselling and ensures multi-tenant isolation
     const stockValidation = await this.validateStockAvailability(
       shopId,
-      dto.items,
+      [...stockItems.values()],
       productMap,
     );
     if (!stockValidation.isValid) {
@@ -165,10 +187,10 @@ export class SalesService {
     // STEP 3a: SERVER-CALCULATED LINE ITEMS (authoritative snapshot)
     const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
     const authoritativeItems = dto.items.map((item) => {
-      const product = productMap.get(item.productId);
+      const product = productMap.get(canonicalProductId(item.productId));
       const unitPrice = round2(product.price ?? 0);
       return {
-        productId: item.productId,
+        productId: canonicalProductId(item.productId),
         name: product.name,
         quantity: item.quantity,
         unitPrice,
@@ -545,12 +567,11 @@ export class SalesService {
           dto.customerId,
           finalTotal,
           `Purchase: Order #${orderNumber}`,
+          order._id.toString(),
         );
         if (earnResult) {
-          // Get actual earned points from the loyalty account's latest transaction
-          const lastTxn =
-            earnResult.transactions?.[earnResult.transactions.length - 1];
-          loyaltyPointsEarned = lastTxn?.type === 'earn' ? lastTxn.amount : 0;
+          const award = earnResult.transactions?.find(t => t.type === 'earn' && t.orderId === order._id.toString());
+          loyaltyPointsEarned = award?.amount ?? 0;
           order.loyaltyPointsEarned = loyaltyPointsEarned;
           await order.save();
           this.logger.log(
@@ -565,6 +586,7 @@ export class SalesService {
       // Update customer purchase stats
       try {
         await this.customersService.updatePurchaseStats(
+          shopId,
           dto.customerId,
           finalTotal,
         );
@@ -606,11 +628,11 @@ export class SalesService {
       );
     }
 
-    // STEP 5: REDUCE INVENTORY FOR EACH ITEM
+    // STEP 5: REDUCE INVENTORY ONCE PER PRODUCT using the combined quantity.
     // If any item fails, we have the order ID for manual reconciliation
     const stockReductionErrors: string[] = [];
 
-    for (const item of dto.items) {
+    for (const item of stockItems.values()) {
       try {
         // P0-2: the decrement carries durable mutation evidence keyed to the
         // canonical order; the StockAdjustment audit projection happens inside
@@ -742,7 +764,7 @@ export class SalesService {
       items: Array<{ productId: string; quantity: number }>,
     ) =>
       [...(items ?? [])]
-        .map((item) => `${item.productId}|${item.quantity}`)
+        .map((item) => `${canonicalProductId(String(item.productId))}|${item.quantity}`)
         .sort()
         .join(';');
 
@@ -992,15 +1014,12 @@ export class SalesService {
       revenue: number;
     }>;
   }> {
-    const startOfDay = new Date(date);
-    startOfDay.setHours(0, 0, 0, 0);
-    const endOfDay = new Date(date);
-    endOfDay.setHours(23, 59, 59, 999);
+    const { start: startOfDay, end: endOfDay } = shopDayForInstant(date, await readShopTimezone(this.shopModel, shopId));
 
     const orders = await this.orderModel
       .find({
         shopId: new Types.ObjectId(shopId),
-        createdAt: { $gte: startOfDay, $lte: endOfDay },
+        createdAt: { $gte: startOfDay, $lt: endOfDay },
         status: 'completed',
       })
       .exec();
@@ -1058,16 +1077,13 @@ export class SalesService {
       revenue: number;
     }>;
   }> {
-    const startOfDay = new Date(date);
-    startOfDay.setHours(0, 0, 0, 0);
-    const endOfDay = new Date(date);
-    endOfDay.setHours(23, 59, 59, 999);
+    const { start: startOfDay, end: endOfDay } = shopDayForInstant(date, await readShopTimezone(this.shopModel, shopId));
 
     const orders = await this.orderModel
       .find({
         shopId: new Types.ObjectId(shopId),
         branchId: new Types.ObjectId(branchId),
-        createdAt: { $gte: startOfDay, $lte: endOfDay },
+        createdAt: { $gte: startOfDay, $lt: endOfDay },
         status: 'completed',
       })
       .exec();
@@ -1126,10 +1142,7 @@ export class SalesService {
     todayOrders: number;
     branchId?: string;
   }> {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const endOfToday = new Date();
-    endOfToday.setHours(23, 59, 59, 999);
+    const { start: today, end: endOfToday } = shopDayForInstant(new Date(), await readShopTimezone(this.shopModel, shopId));
 
     // Build base query with optional branch filter
     const baseQuery: any = {
@@ -1150,7 +1163,7 @@ export class SalesService {
     const todayOrders = await this.orderModel
       .find({
         ...baseQuery,
-        createdAt: { $gte: today, $lte: endOfToday },
+        createdAt: { $gte: today, $lt: endOfToday },
       })
       .exec();
 
