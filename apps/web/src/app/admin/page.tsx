@@ -20,7 +20,7 @@ import {
   POSHomeNotice, POSHomeBottomNav,
 } from '@/components/pos-home-ui';
 import {
-  BarChart3, Building2, Clock3, MapPin,
+  BarChart3, Building2, Clock3, MapPin, Wallet,
   Package, ReceiptText, ShoppingCart, Users, WifiOff,
 } from 'lucide-react';
 
@@ -241,6 +241,8 @@ function AdminDashboardContent() {
         </section>
 
         {!isDemoMode && shop?.status === 'active' && <OwnerActionCentre data={actionSnapshot?.scope===actionScope && !branchesLoading && !branchesError && !branchSelectionRequired ? actionSnapshot.data : null} loading={actionLoading} error={actionError} online={isOnline} branchName={currentBranch?.name || 'All branches'} retry={retry} />}
+
+        {!isDemoMode && shop?.status === 'active' && <Link href="/admin/expenses" className="flex min-h-[72px] items-center gap-3 rounded-xl border border-border bg-card p-4 hover:border-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"><span className="rounded-lg bg-primary/10 p-2 text-primary"><Wallet aria-hidden="true" className="h-5 w-5" /></span><span><span className="block text-sm font-semibold">Business expenses</span><span className="block text-xs text-muted-foreground">Record and review paid operating expenses · shop-wide</span></span></Link>}
 
         <section aria-labelledby="admin-actions-title">
           <h2 id="admin-actions-title" className="mb-2 text-base font-bold">Quick actions</h2>
