@@ -41,7 +41,9 @@ function Expenses(){
  async function submit(event:FormEvent){
    event.preventDefault();if(lock.current||!allowed||(!pending&&(!journal||!journal.currency)))return;
    const draft=pending??{requestId:crypto.randomUUID(),currency:journal!.currency,amount:amount.trim(),description:description.trim(),category,method};
-   if(!/^\d{1,12}(?:\.\d{1,3})?$/.test(draft.amount)||Number(draft.amount)<=0||!draft.description){setError('Enter a positive amount and description.');return;}
+   const currencyConfig=Object.prototype.hasOwnProperty.call(CURRENCIES,draft.currency)?CURRENCIES[draft.currency]:undefined;
+   const fraction=draft.amount.split('.')[1]??'';
+   if(!currencyConfig||!/^\d{1,12}(?:\.\d{1,3})?$/.test(draft.amount)||Number(draft.amount)<=0||fraction.length>currencyConfig.decimals||!draft.description.trim()||draft.description.length>160){setError('Enter a positive amount with the correct currency precision and a description.');return;}
    lock.current=true;setBusy(true);setError('');setMessage('');
    try{
      sessionStorage.setItem(storageKey,JSON.stringify(draft));setPending(draft);
