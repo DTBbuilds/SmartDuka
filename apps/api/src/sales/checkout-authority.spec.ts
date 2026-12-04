@@ -594,6 +594,34 @@ describe('P0-3A checkout server authority', () => {
       expect(inventoryService.createStockAdjustment).toHaveBeenCalledTimes(0);
     });
 
+    it('combines duplicate receipt lines into one witnessed stock movement', async () => {
+      await boot();
+      const order = await service.checkout(SHOP, USER_A, undefined, {
+        items: [{ productId: PRODUCT, name: 'X', quantity: 2, unitPrice: 100 }, { productId: PRODUCT, name: 'X', quantity: 3, unitPrice: 100 }],
+        payments: [{ method: 'cash', amount: 580 }],
+      });
+      expect(order.items).toHaveLength(2);
+      expect(inventoryService.getProductById).toHaveBeenCalledTimes(1);
+      expect(inventoryService.updateStock).toHaveBeenCalledTimes(1);
+      expect(inventoryService.updateStock).toHaveBeenCalledWith(SHOP, PRODUCT, -5, expect.objectContaining({reason:'sale'}));
+    });
+
+    it('rejects a combined quantity greater than available stock before order creation', async () => {
+      await boot();
+      await expect(service.checkout(SHOP, USER_A, undefined, {
+        items: [{ productId: PRODUCT, name: 'X', quantity: 6, unitPrice: 100 }, { productId: PRODUCT, name: 'X', quantity: 6, unitPrice: 100 }],
+        payments: [{method:'cash',amount:1392}],
+      })).rejects.toThrow('Insufficient stock');
+      expect(orderCtorArgs).toHaveLength(0);
+      expect(inventoryService.updateStock).not.toHaveBeenCalled();
+    });
+
+    it('fails closed for an inactive product', async () => {
+      await boot({product:{_id:PRODUCT,name:'X',price:100,cost:40,stock:10,status:'inactive'}});
+      await expect(service.checkout(SHOP, USER_A, undefined, {items:[{productId:PRODUCT,name:'X',quantity:1,unitPrice:100}],payments:[{method:'cash',amount:116}]})).rejects.toThrow('Product not found or unavailable');
+      expect(orderCtorArgs).toHaveLength(0);
+    });
+
     it('fails closed on insufficient stock before order creation', async () => {
       await boot({
         product: {

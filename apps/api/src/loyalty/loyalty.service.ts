@@ -1,4 +1,6 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { ownedRecordFilter, requireShopObjectId } from '../common/shop-record-scope';
+import { Customer, CustomerDocument } from '../customers/schemas/customer.schema';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { nanoid } from 'nanoid';
@@ -13,15 +15,22 @@ export class LoyaltyService {
     private loyaltyProgramModel: Model<LoyaltyProgramDocument>,
     @InjectModel(LoyaltyAccount.name)
     private loyaltyAccountModel: Model<LoyaltyAccountDocument>,
+    @InjectModel(Customer.name)
+    private customerModel: Model<CustomerDocument>,
   ) {}
+
+  private async requireCustomer(shopId: string, customerId: string): Promise<void> {
+    const customer = await this.customerModel.exists(ownedRecordFilter(shopId, customerId)).exec();
+    if (!customer) throw new NotFoundException('Customer not found');
+  }
 
   async createProgram(
     shopId: string,
     dto: CreateLoyaltyProgramDto,
   ): Promise<LoyaltyProgramDocument> {
     const program = new this.loyaltyProgramModel({
-      shopId: new Types.ObjectId(shopId),
       ...dto,
+      shopId: requireShopObjectId(shopId),
     });
 
     return program.save();
@@ -30,19 +39,24 @@ export class LoyaltyService {
   async getProgram(shopId: string): Promise<LoyaltyProgramDocument | null> {
     return this.loyaltyProgramModel
       .findOne({
-        shopId: new Types.ObjectId(shopId),
+        shopId: requireShopObjectId(shopId),
         status: 'active',
       })
       .exec();
   }
 
   async updateProgram(
+    shopId: string,
     id: string,
     dto: Partial<CreateLoyaltyProgramDto>,
-  ): Promise<LoyaltyProgramDocument | null> {
-    return this.loyaltyProgramModel
-      .findByIdAndUpdate(id, dto, { new: true })
-      .exec();
+  ): Promise<LoyaltyProgramDocument> {
+    const fields: Record<string, unknown> = {};
+    for (const key of ['name', 'description', 'pointsPerKsh', 'pointsExpiryDays', 'tiers', 'enableBirthdayBonus', 'birthdayBonusPoints', 'enableReferralBonus', 'referralBonusPoints'] as const) {
+      if (dto[key] !== undefined) fields[key] = dto[key];
+    }
+    const program = await this.loyaltyProgramModel.findOneAndUpdate(ownedRecordFilter(shopId, id), { $set: fields }, { new: true, runValidators: true }).exec();
+    if (!program) throw new NotFoundException('Loyalty program not found');
+    return program;
   }
 
   async enrollCustomer(
@@ -50,10 +64,13 @@ export class LoyaltyService {
     customerId: string,
     programId: string,
   ): Promise<LoyaltyAccountDocument> {
+    await this.requireCustomer(shopId, customerId);
+    const program = await this.loyaltyProgramModel.findOne({ ...ownedRecordFilter(shopId, programId), status: 'active' }).exec();
+    if (!program) throw new NotFoundException('Loyalty program not found');
     // Check if already enrolled
     const existing = await this.loyaltyAccountModel
       .findOne({
-        shopId: new Types.ObjectId(shopId),
+        shopId: requireShopObjectId(shopId),
         customerId: new Types.ObjectId(customerId),
         programId: new Types.ObjectId(programId),
       })
@@ -64,7 +81,7 @@ export class LoyaltyService {
     }
 
     const account = new this.loyaltyAccountModel({
-      shopId: new Types.ObjectId(shopId),
+      shopId: requireShopObjectId(shopId),
       customerId: new Types.ObjectId(customerId),
       programId: new Types.ObjectId(programId),
       tier: 'Bronze',
@@ -80,10 +97,14 @@ export class LoyaltyService {
     customerId: string,
     amount: number,
     reason: string = 'purchase',
+    orderId?: string,
   ): Promise<LoyaltyAccountDocument | null> {
+    if (!Number.isFinite(amount) || amount < 0) throw new BadRequestException('Invalid purchase amount');
+    if (orderId !== undefined && !/^[a-fA-F0-9]{24}$/.test(orderId)) throw new BadRequestException('Invalid order reference');
+    await this.requireCustomer(shopId, customerId);
     let account = await this.loyaltyAccountModel
       .findOne({
-        shopId: new Types.ObjectId(shopId),
+        shopId: requireShopObjectId(shopId),
         customerId: new Types.ObjectId(customerId),
       })
       .exec();
@@ -97,7 +118,7 @@ export class LoyaltyService {
       // Re-fetch to get consistent document type
       account = await this.loyaltyAccountModel
         .findOne({
-          shopId: new Types.ObjectId(shopId),
+          shopId: requireShopObjectId(shopId),
           customerId: new Types.ObjectId(customerId),
         })
         .exec();
@@ -106,33 +127,31 @@ export class LoyaltyService {
       }
     }
 
-    const program = await this.loyaltyProgramModel.findById(account.programId).exec();
-    if (!program) {
-      throw new BadRequestException('Loyalty program not found');
+    // Existing account counters and the reward evidence change in one write.
+    // The compare-and-set retry preserves tier selection under concurrent earns.
+    const filter = { _id: account._id, shopId: requireShopObjectId(shopId), customerId: new Types.ObjectId(customerId) };
+    const canonicalOrderId = orderId?.toLowerCase();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (!account || account.status !== 'active') throw new BadRequestException('Loyalty account unavailable');
+      if (canonicalOrderId && account.transactions?.some(t => t.type === 'earn' && t.orderId === canonicalOrderId)) return account;
+      const program = await this.loyaltyProgramModel.findOne({ ...ownedRecordFilter(shopId, account.programId.toString()), status: 'active' }).exec();
+      if (!program) throw new BadRequestException('Loyalty program not found');
+      const basePoints = Math.floor(amount / (100 / program.pointsPerKsh));
+      const earnedPoints = Math.floor(basePoints * this.getTierMultiplier(program, account.tier));
+      if (!Number.isSafeInteger(earnedPoints) || earnedPoints < 0 || !Number.isSafeInteger(account.totalPoints + earnedPoints)) throw new BadRequestException('Invalid reward calculation');
+      const now = new Date();
+      const updated = await this.loyaltyAccountModel.findOneAndUpdate({
+        ...filter, status: 'active', programId: account.programId, totalPoints: account.totalPoints, tier: account.tier,
+        ...(canonicalOrderId ? { transactions: { $not: { $elemMatch: { type: 'earn', orderId: canonicalOrderId } } } } : {}),
+      }, {
+        $inc: { totalPoints: earnedPoints, availablePoints: earnedPoints },
+        $set: { lastEarnedAt: now, tier: this.calculateTier(program, account.totalPoints + earnedPoints) },
+        $push: { transactions: { type: 'earn', amount: earnedPoints, reason, createdAt: now, ...(canonicalOrderId ? { orderId: canonicalOrderId } : {}) } },
+      }, { new: true, runValidators: true }).exec();
+      if (updated) return updated;
+      account = await this.loyaltyAccountModel.findOne(filter).exec();
     }
-
-    // Calculate points
-    const basePoints = Math.floor(amount / (100 / program.pointsPerKsh));
-    const tierMultiplier = this.getTierMultiplier(program, account.tier);
-    const earnedPoints = Math.floor(basePoints * tierMultiplier);
-
-    // Update account
-    account.totalPoints += earnedPoints;
-    account.availablePoints += earnedPoints;
-    account.lastEarnedAt = new Date();
-
-    // Add transaction
-    account.transactions.push({
-      type: 'earn',
-      amount: earnedPoints,
-      reason,
-      createdAt: new Date(),
-    });
-
-    // Update tier
-    account.tier = this.calculateTier(program, account.totalPoints);
-
-    return account.save();
+    throw new ConflictException('Loyalty balance changed; retry using the same order reference');
   }
 
   async redeemPoints(
@@ -140,33 +159,25 @@ export class LoyaltyService {
     customerId: string,
     points: number,
   ): Promise<LoyaltyAccountDocument | null> {
-    const account = await this.loyaltyAccountModel
-      .findOne({
-        shopId: new Types.ObjectId(shopId),
-        customerId: new Types.ObjectId(customerId),
-      })
-      .exec();
-
-    if (!account) {
-      throw new BadRequestException('Loyalty account not found');
-    }
-
-    if (account.availablePoints < points) {
-      throw new BadRequestException('Insufficient points');
-    }
-
-    account.availablePoints -= points;
-    account.redeemedPoints += points;
-    account.lastRedeemedAt = new Date();
-
-    account.transactions.push({
-      type: 'redeem',
-      amount: points,
-      reason: 'redemption',
-      createdAt: new Date(),
-    });
-
-    return account.save();
+    if (!Number.isSafeInteger(points) || points <= 0) throw new BadRequestException('Invalid redemption points');
+    await this.requireCustomer(shopId, customerId);
+    const account = await this.loyaltyAccountModel.findOne({
+      shopId: requireShopObjectId(shopId), customerId: new Types.ObjectId(customerId), status: 'active',
+    }).exec();
+    if (!account) throw new BadRequestException('Loyalty account not found');
+    const program = await this.loyaltyProgramModel.findOne({ ...ownedRecordFilter(shopId, account.programId.toString()), status: 'active' }).exec();
+    if (!program) throw new BadRequestException('Loyalty program not found');
+    const now = new Date();
+    const updated = await this.loyaltyAccountModel.findOneAndUpdate({
+      _id: account._id, shopId: requireShopObjectId(shopId), customerId: new Types.ObjectId(customerId), programId: account.programId, status: 'active',
+      availablePoints: { $gte: points },
+    }, {
+      $inc: { availablePoints: -points, redeemedPoints: points },
+      $set: { lastRedeemedAt: now },
+      $push: { transactions: { type: 'redeem', amount: points, reason: 'redemption', createdAt: now } },
+    }, { new: true, runValidators: true }).exec();
+    if (!updated) throw new BadRequestException('Insufficient points or loyalty account unavailable');
+    return updated;
   }
 
   async claimBirthdayBonus(
@@ -175,7 +186,7 @@ export class LoyaltyService {
   ): Promise<LoyaltyAccountDocument | null> {
     const account = await this.loyaltyAccountModel
       .findOne({
-        shopId: new Types.ObjectId(shopId),
+        shopId: requireShopObjectId(shopId),
         customerId: new Types.ObjectId(customerId),
       })
       .exec();
@@ -184,7 +195,7 @@ export class LoyaltyService {
       throw new BadRequestException('Loyalty account not found');
     }
 
-    const program = await this.loyaltyProgramModel.findById(account.programId).exec();
+    const program = await this.loyaltyProgramModel.findOne({ ...ownedRecordFilter(shopId, account.programId.toString()), status: 'active' }).exec();
     if (!program || !program.enableBirthdayBonus) {
       throw new BadRequestException('Birthday bonus not available');
     }
@@ -218,7 +229,7 @@ export class LoyaltyService {
   ): Promise<LoyaltyAccountDocument | null> {
     const referrerAccount = await this.loyaltyAccountModel
       .findOne({
-        shopId: new Types.ObjectId(shopId),
+        shopId: requireShopObjectId(shopId),
         referralCode,
       })
       .exec();
@@ -227,7 +238,7 @@ export class LoyaltyService {
       throw new BadRequestException('Invalid referral code');
     }
 
-    const program = await this.loyaltyProgramModel.findById(referrerAccount.programId).exec();
+    const program = await this.loyaltyProgramModel.findOne({ ...ownedRecordFilter(shopId, referrerAccount.programId.toString()), status: 'active' }).exec();
     if (!program || !program.enableReferralBonus) {
       throw new BadRequestException('Referral bonus not available');
     }
@@ -252,7 +263,7 @@ export class LoyaltyService {
   ): Promise<LoyaltyAccountDocument | null> {
     return this.loyaltyAccountModel
       .findOne({
-        shopId: new Types.ObjectId(shopId),
+        shopId: requireShopObjectId(shopId),
         customerId: new Types.ObjectId(customerId),
       })
       .exec();
@@ -260,7 +271,7 @@ export class LoyaltyService {
 
   async getTopCustomers(shopId: string, limit = 10): Promise<LoyaltyAccountDocument[]> {
     return this.loyaltyAccountModel
-      .find({ shopId: new Types.ObjectId(shopId) })
+      .find({ shopId: requireShopObjectId(shopId) })
       .sort({ totalPoints: -1 })
       .limit(limit)
       .exec();
@@ -290,7 +301,7 @@ export class LoyaltyService {
     // Find active loyalty program for this shop
     const program = await this.loyaltyProgramModel
       .findOne({
-        shopId: new Types.ObjectId(shopId),
+        shopId: requireShopObjectId(shopId),
         status: 'active',
       })
       .exec();
@@ -318,7 +329,7 @@ export class LoyaltyService {
   }> {
     const account = await this.loyaltyAccountModel
       .findOne({
-        shopId: new Types.ObjectId(shopId),
+        shopId: requireShopObjectId(shopId),
         customerId: new Types.ObjectId(customerId),
       })
       .exec();
@@ -335,7 +346,7 @@ export class LoyaltyService {
       };
     }
 
-    const program = await this.loyaltyProgramModel.findById(account.programId).exec();
+    const program = await this.loyaltyProgramModel.findOne({ ...ownedRecordFilter(shopId, account.programId.toString()), status: 'active' }).exec();
     if (!program) {
       return {
         pointsToEarn: 0,
@@ -389,7 +400,7 @@ export class LoyaltyService {
   ): Promise<LoyaltyAccountDocument[]> {
     return this.loyaltyAccountModel
       .find({
-        shopId: new Types.ObjectId(shopId),
+        shopId: requireShopObjectId(shopId),
         lastEarnedAt: { $ne: null },
       })
       .sort({ lastEarnedAt: -1 })
@@ -405,7 +416,7 @@ export class LoyaltyService {
     topTier: string;
   }> {
     const accounts = await this.loyaltyAccountModel
-      .find({ shopId: new Types.ObjectId(shopId) })
+      .find({ shopId: requireShopObjectId(shopId) })
       .exec();
 
     const totalPointsIssued = accounts.reduce((sum, a) => sum + a.totalPoints, 0);

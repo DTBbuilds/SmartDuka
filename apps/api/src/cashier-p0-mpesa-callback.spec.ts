@@ -144,7 +144,7 @@ describe('CASHIER-P0 F-08 mpesa callback verification', () => {
     expect(createTransaction).not.toHaveBeenCalled();
   });
 
-  it('duplicate callbacks are idempotent (already-terminal transactions are not reprocessed)', async () => {
+  it('duplicate callbacks retry only the stored confirmed projection (no provider reprocessing)', async () => {
     boot({
       status: MpesaTransactionStatus.COMPLETED,
       mpesaReceiptNumber: 'RECEIPT01',
@@ -159,8 +159,12 @@ describe('CASHIER-P0 F-08 mpesa callback verification', () => {
 
     expect(result.ResultDesc).toBe('Already processed');
     expect(transaction.status).toBe(MpesaTransactionStatus.COMPLETED);
-    // Receipt already present — the duplicate is a pure no-op.
-    expect(createTransaction).not.toHaveBeenCalled();
+    // The record is already confirmed: re-run only the idempotent projection.
+    expect(querySTKStatus).not.toHaveBeenCalled();
+    expect(transaction.save).not.toHaveBeenCalled();
+    expect(markIntentFailed).not.toHaveBeenCalled();
+    expect(createTransaction).toHaveBeenCalledTimes(1);
+    expect(createTransaction).toHaveBeenCalledWith(expect.objectContaining({ shopId: SHOP_A, mpesaTransactionId: CRX, status: 'completed', amount: 1000, mpesaReceiptNumber: 'RECEIPT01' }));
   });
 
   it('CONVERGENCE1: a late callback backfills a missing receipt on an already-completed transaction (bookkeeping only — still one payment record)', async () => {

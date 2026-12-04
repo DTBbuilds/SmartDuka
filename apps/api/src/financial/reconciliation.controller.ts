@@ -61,7 +61,7 @@ export class ReconciliationController {
     @Body() dto: InvestigateVarianceDto,
     @CurrentUser() user: Record<string, any>,
   ) {
-    return this.reconciliationService.investigateVariance(id, dto.varianceType, dto.investigationNotes);
+    return this.reconciliationService.investigateVariance(user.shopId, id, dto.varianceType, dto.investigationNotes);
   }
 
   @Put(':id/approve')
@@ -71,7 +71,7 @@ export class ReconciliationController {
     @Body() dto: ApproveReconciliationDto,
     @CurrentUser() user: Record<string, any>,
   ) {
-    return this.reconciliationService.approveReconciliation(id, user.sub);
+    return this.reconciliationService.approveReconciliation(user.shopId, id, user.sub);
   }
 
   @Get('stats')
