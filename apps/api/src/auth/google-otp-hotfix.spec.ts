@@ -23,9 +23,10 @@ import { AuthService } from './auth.service';
  * hit a schema ValidationError at the ticket write and could not complete
  * authentication (the raw error was then leaked into the /login redirect).
  *
- * Proven here against REAL schemas/services on a disposable MongoDB:
+ * Regression coverage includes the legacy OTP exchange ticket lifecycle
+ * and the current verified Google direct-session callback:
  *   - the OTP ticket persists with purpose `otp_verification`;
- *   - the Google callback redirect carries a redeemable otp ticket;
+ *   - the verified Google callback carries a redeemable session ticket;
  *   - the correct browser redeems it exactly once; expired, reused and
  *     wrong-browser tickets are rejected;
  *   - the user completes OTP verification and receives a valid session;
@@ -97,7 +98,7 @@ describe('AUTH-GOOGLE-OTP-HOTFIX1 — Google OAuth OTP ticket lifecycle', () => 
 
   it('service, schema and purpose types are synchronized', () => {
     expect([...OAUTH_EXCHANGE_PURPOSES]).toContain('otp_verification');
-    expect(OAUTH_EXCHANGE_PURPOSES).toHaveLength(4);
+    expect(OAUTH_EXCHANGE_PURPOSES).toHaveLength(6);
   });
 
   it('existing Google user requiring OTP receives a valid exchange ticket that persists (exact controller call)', async () => {
@@ -229,6 +230,8 @@ describe('AUTH-GOOGLE-OTP-HOTFIX1 — Google OAuth OTP ticket lifecycle', () => 
         email: OTP_PAYLOAD.email,
         name: OTP_PAYLOAD.userName,
         avatarUrl: undefined,
+        emailVerified: true,
+        emailAuthoritative: true,
       },
       ...overrides,
     } as any;
@@ -324,60 +327,74 @@ describe('AUTH-GOOGLE-OTP-HOTFIX1 — Google OAuth OTP ticket lifecycle', () => 
     );
   }
 
-  it('FULL FLOW: existing Google user requiring OTP is redirected with a redeemable otp ticket (was: schema 500)', async () => {
-    const deps = buildAuthServiceDeps({ emailVerified: false });
-    const controller = buildController(buildAuthService(deps));
+  it.each(['admin', 'cashier'])('verified linked %s bypasses redundant OTP even on a new device', async (role) => {
+    const deps = buildAuthServiceDeps({ role, emailVerified: false });
+    const device = {
+      generateFingerprint: jest.fn().mockReturnValue('new-device'),
+      shouldRequireOtp: jest.fn().mockResolvedValue({ required: true, reason: 'new_device' }),
+      recordLoginAttempt: jest.fn().mockResolvedValue({}),
+    };
+    const controller = buildController(buildAuthService(deps, device));
     const res = mockRes();
-
-    await controller.googleAuthCallback(mockReq(), res);
-
-    expect(res.redirect).toHaveBeenCalledTimes(1);
+    await controller.googleAuthCallback(mockReq({
+      oauthStatePurpose: role === 'cashier' ? 'cashier_login' : 'admin_login',
+    }), res);
     const url = res.redirect.mock.calls[0][0] as string;
-    expect(url).toMatch(
-      new RegExp(`^${FRONTEND}/login\\?otp=true&otp_ticket=[0-9a-f]{64}$`),
-    );
-
-    // The ticket in the URL redeems for the correct browser — proving it
-    // PERSISTED (the bug: the write failed with a schema ValidationError).
-    const ticket = new URL(url).searchParams.get('otp_ticket')!;
-    const bindNonce = (controller as any).cookieService.setOAuthBindingCookie
-      .mock.calls[0][1] as string;
-    const payload = (await svc.redeemTicket(
-      ticket,
-      'otp_verification',
-      bindNonce,
-    )) as any;
-    expect(payload.email).toBe(OTP_PAYLOAD.email);
-    expect(payload.userName).toBe(OTP_PAYLOAD.userName);
-    expect(payload.shopName).toBe(OTP_PAYLOAD.shopName);
-    expect(payload.isGoogleLogin).toBe(true);
-    expect(payload.bindNonce).toBeUndefined();
+    expect(url).toMatch(/\/auth\/callback\?success=true&ticket=/);
+    const ticket = new URL(url).searchParams.get('ticket')!;
+    const nonce = (controller as any).cookieService.setOAuthBindingCookie.mock.calls[0][1];
+    const payload = await svc.redeemTicket(ticket, 'admin_login', nonce);
+    expect(payload.accessToken).toBe('at-hotfix');
+    expect((payload.user as any).role).toBe(role);
+    expect(deps.otpService.sendLoginOtp).not.toHaveBeenCalled();
+    expect(device.shouldRequireOtp).not.toHaveBeenCalled();
+    expect(device.recordLoginAttempt).not.toHaveBeenCalled();
   });
 
-  it('FULL FLOW (cashier): cashier requiring OTP is NOT misclassified as an admin and receives the otp ticket', async () => {
-    const deps = buildAuthServiceDeps({
-      role: 'cashier',
-      emailVerified: false,
-    });
+  it('unverified provider identity cannot create a session', async () => {
+    const deps = buildAuthServiceDeps();
     const controller = buildController(buildAuthService(deps));
+    const req = mockReq();
+    req.user.emailVerified = false;
     const res = mockRes();
+    await controller.googleAuthCallback(req, res);
+    expect(res.redirect.mock.calls[0][0]).toMatch(/\/login\?error=/);
+    expect(deps.tokenService.generateTokenPair).not.toHaveBeenCalled();
+  });
 
-    await controller.googleAuthCallback(
-      mockReq({ oauthStatePurpose: 'cashier_login' }),
-      res,
-    );
+  it('non-authoritative email is insufficient for automatic account linking', async () => {
+    const deps = buildAuthServiceDeps({ googleId: undefined });
+    deps.usersService.findByGoogleId.mockResolvedValue(null);
+    const req = mockReq();
+    req.user.emailAuthoritative = false;
+    await expect(buildAuthService(deps).googleLoginWithTokens(req.user))
+      .rejects.toThrow(UnauthorizedException);
+    expect(deps.usersService.linkGoogleAccount).not.toHaveBeenCalled();
+    expect(deps.tokenService.generateTokenPair).not.toHaveBeenCalled();
+  });
 
-    const url = res.redirect.mock.calls[0][0] as string;
-    expect(url).toMatch(/\/login\?otp=true&otp_ticket=/);
-    const ticket = new URL(url).searchParams.get('otp_ticket')!;
-    const bindNonce = (controller as any).cookieService.setOAuthBindingCookie
-      .mock.calls[0][1] as string;
-    const payload = (await svc.redeemTicket(
-      ticket,
-      'otp_verification',
-      bindNonce,
-    )) as any;
-    expect(payload.email).toBe(OTP_PAYLOAD.email);
+  it('an already linked Google subject can sign in without verifying a different local mailbox', async () => {
+    const deps = buildAuthServiceDeps({ emailVerified: false, email: 'local@example.com' });
+    const req = mockReq();
+    req.user.emailAuthoritative = false;
+    const result = await buildAuthService(deps).googleLoginWithTokens(req.user);
+    expect(result.tokens!.accessToken).toBe('at-hotfix');
+    expect(deps.usersService.updateEmailVerified).not.toHaveBeenCalled();
+  });
+
+  it('disabled accounts remain blocked', async () => {
+    const deps = buildAuthServiceDeps({ status: 'disabled' });
+    await expect(buildAuthService(deps).googleLoginWithTokens(mockReq().user))
+      .rejects.toThrow(UnauthorizedException);
+    expect(deps.tokenService.generateTokenPair).not.toHaveBeenCalled();
+  });
+
+  it('suspended shops remain blocked', async () => {
+    const deps = buildAuthServiceDeps();
+    deps.shopsService.findById.mockResolvedValue({ ...deps.shop, status: 'suspended' });
+    await expect(buildAuthService(deps).googleLoginWithTokens(mockReq().user))
+      .rejects.toThrow(UnauthorizedException);
+    expect(deps.tokenService.generateTokenPair).not.toHaveBeenCalled();
   });
 
   it('role restriction: admin account in the cashier flow is still rejected with the clear message', async () => {
@@ -430,6 +447,57 @@ describe('AUTH-GOOGLE-OTP-HOTFIX1 — Google OAuth OTP ticket lifecycle', () => 
     await expect(
       svc.redeemTicket(ticket, 'admin_login', bindNonce),
     ).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('cashier with a matching local email must still use PIN onboarding', async () => {
+    const deps = buildAuthServiceDeps({ role: 'cashier', googleId: undefined });
+    deps.usersService.findByGoogleId.mockResolvedValue(null);
+    const result = await buildAuthService(deps).googleLoginWithTokens(mockReq().user, undefined, undefined, true);
+    expect(result.isNewUser).toBe(true);
+    expect(deps.usersService.linkGoogleAccount).not.toHaveBeenCalled();
+    expect(deps.tokenService.generateTokenPair).not.toHaveBeenCalled();
+  });
+
+  it('onboarding completion proof is browser-bound, purpose-bound and single-use', async () => {
+    const profile = mockReq().user;
+    const { ticket, bindNonce } = await svc.issueTicket({ googleProfile: profile }, 'shop_registration_complete');
+    await expect(svc.redeemTicket(ticket, undefined, bindNonce)).rejects.toThrow(UnauthorizedException);
+    await expect(svc.redeemTicket(ticket, 'cashier_signup_complete', bindNonce)).rejects.toThrow(UnauthorizedException);
+    expect((await svc.redeemTicket(ticket, 'shop_registration_complete', bindNonce)).googleProfile).toEqual(profile);
+    await expect(svc.redeemTicket(ticket, 'shop_registration_complete', bindNonce)).rejects.toThrow(UnauthorizedException);
+    const other = await svc.issueTicket({ googleProfile: profile }, 'shop_registration_complete');
+    await expect(svc.redeemTicket(other.ticket, 'shop_registration_complete', 'wrong-browser')).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('callback profile exchange issues a proof that authorizes only its matching onboarding action', async () => {
+    const deps = buildAuthServiceDeps();
+    deps.usersService.findByGoogleId.mockResolvedValue(null);
+    deps.usersService.findByEmail.mockResolvedValue(null);
+    const authService = buildAuthService(deps);
+    const register = jest.spyOn(authService, 'registerShopWithGoogle').mockResolvedValue({ tokens: null } as any);
+    const controller = buildController(authService);
+    const res = mockRes();
+    const req = mockReq();
+    await controller.googleAuthCallback(req, res);
+    const ticket = new URL(res.redirect.mock.calls[0][0]).searchParams.get('google_ticket')!;
+    const cookie = (controller as any).cookieService.setOAuthBindingCookie;
+    const exchanged = await controller.oauthExchange({ ticket }, { ...req, cookies: { oauth_bind: cookie.mock.calls[0][1] } }, res);
+    const proof = exchanged.onboardingProof as string;
+    expect(proof).toMatch(/^[a-f0-9]{64}$/);
+    const completionReq = { ...req, cookies: { oauth_bind: cookie.mock.calls[1][1] } };
+    await controller.registerShopWithGoogle({ onboardingProof: proof, shop: {} } as any, completionReq, res);
+    expect(register).toHaveBeenCalledWith(expect.objectContaining({ googleId: req.user.googleId, emailVerified: true }), {}, req.ip, 'test-agent');
+    await expect(controller.registerShopWithGoogle({ onboardingProof: proof, shop: {} } as any, completionReq, res)).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('raw browser Google profiles cannot authorize shop registration or cashier linking', async () => {
+    const authService = { registerShopWithGoogle: jest.fn(), linkGoogleToCashier: jest.fn() };
+    const controller = buildController(authService);
+    const req = mockReq();
+    await expect(controller.registerShopWithGoogle({ googleProfile: req.user, shop: {} } as any, req, mockRes())).rejects.toThrow(UnauthorizedException);
+    await expect(controller.linkGoogleToCashier({ googleProfile: req.user, pin: '1234', shopId: 's1' } as any, req, mockRes())).rejects.toThrow(UnauthorizedException);
+    expect(authService.registerShopWithGoogle).not.toHaveBeenCalled();
+    expect(authService.linkGoogleToCashier).not.toHaveBeenCalled();
   });
 
   it('new-user flows still hand off via cashier_signup / shop_registration tickets', async () => {

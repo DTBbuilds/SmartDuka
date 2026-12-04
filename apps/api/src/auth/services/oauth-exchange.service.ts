@@ -23,6 +23,7 @@ import {
 export class OAuthExchangeService {
   private readonly logger = new Logger(OAuthExchangeService.name);
   private static readonly TICKET_TTL_MS = 90_000; // ~90 seconds
+  static readonly ONBOARDING_TTL_MS = 15 * 60_000;
 
   constructor(
     @InjectModel(OAuthExchangeTicket.name)
@@ -104,7 +105,9 @@ export class OAuthExchangeService {
   ): Promise<{ ticket: string; bindNonce: string }> {
     const ticket = crypto.randomBytes(32).toString('hex');
     const bindNonce = crypto.randomBytes(16).toString('hex');
-    const expiresAt = new Date(Date.now() + OAuthExchangeService.TICKET_TTL_MS);
+    const completion = purpose === 'shop_registration_complete' || purpose === 'cashier_signup_complete';
+    const ttl = completion ? OAuthExchangeService.ONBOARDING_TTL_MS : OAuthExchangeService.TICKET_TTL_MS;
+    const expiresAt = new Date(Date.now() + ttl);
     await this.ticketModel.create({
       ticketHash: this.hashTicket(ticket),
       payload: JSON.stringify({ ...payload, bindNonce }),
@@ -141,6 +144,11 @@ export class OAuthExchangeService {
       );
     }
 
+    // Completion proofs are never redeemable at the generic exchange endpoint.
+    const completion = live.purpose === 'shop_registration_complete' || live.purpose === 'cashier_signup_complete';
+    if (completion && expectedPurpose !== live.purpose) {
+      throw new UnauthorizedException('Invalid authentication ticket');
+    }
     if (expectedPurpose && live.purpose !== expectedPurpose) {
       // Transaction mismatch — consume it anyway so it cannot be reused.
       await this.ticketModel
@@ -181,6 +189,9 @@ export class OAuthExchangeService {
     // binding cookie was set on the API domain during the redirect
     // chain). A ticket obtained from URL history in another browser
     // cannot complete the login.
+    if (completion && !parsed.bindNonce) {
+      throw new UnauthorizedException('Invalid authentication ticket');
+    }
     if (parsed.bindNonce) {
       if (!browserNonce || browserNonce !== parsed.bindNonce) {
         throw new UnauthorizedException(

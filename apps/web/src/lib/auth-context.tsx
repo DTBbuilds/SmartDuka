@@ -41,7 +41,7 @@ type AuthContextType = {
   login: (email: string, password: string, role?: 'admin' | 'cashier' | 'super_admin', shopId?: string) => Promise<void>;
   loginWithPin: (pin: string, shopId: string) => Promise<void>;
   loginWithGoogle: () => void;
-  registerShopWithGoogle: (googleProfile: GoogleProfile, shopData: any) => Promise<void>;
+  registerShopWithGoogle: (onboardingProof: string, shopData: any) => Promise<void>;
   setAuthFromTokens: (tokens: { accessToken: string; csrfToken?: string; sessionId?: string; expiresIn?: number }, userData: any, shopData: any) => void;
   logout: () => void;
   registerShop: (shopData: any, adminData: any) => Promise<void>;
@@ -471,12 +471,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   // Register shop with Google profile (for new users coming from Google OAuth)
-  const registerShopWithGoogle = async (googleProfile: GoogleProfile, shopData: any) => {
+  const registerShopWithGoogle = async (onboardingProof: string, shopData: any) => {
     const res = await fetch(`${config.apiUrl}/auth/register-shop-google`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify({ googleProfile, shop: shopData }),
+      body: JSON.stringify({ onboardingProof, shop: shopData }),
     });
 
     const text = await res.text();
