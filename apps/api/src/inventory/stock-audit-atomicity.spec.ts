@@ -102,6 +102,7 @@ describe('P0-2 stock mutation ↔ audit atomicity', () => {
         ) {
           return null;
         }
+        if (filter?.stock?.$gte !== undefined && product.stock < filter.stock.$gte) return null;
         // Honor branch-stock floor guards:
         //   'branchInventory.<id>.stock': { $gte: n }
         for (const key of Object.keys(filter ?? {})) {
@@ -306,6 +307,17 @@ describe('P0-2 stock mutation ↔ audit atomicity', () => {
       expect(product.stock).toBe(7);
       expect(adjustments).toHaveLength(1);
       expect(product.stockMutations ?? []).toHaveLength(0);
+    });
+
+    it('different concurrent reductions cannot drive shared stock below zero', async () => {
+      const results = await Promise.allSettled([
+        service.updateStock(SHOP, PID, -7, { mutationId: 'sale:race-a', reason: 'sale' }),
+        service.updateStock(SHOP, PID, -7, { mutationId: 'sale:race-b', reason: 'sale' }),
+      ]);
+      expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+      expect(results.filter(r => r.status === 'rejected')).toHaveLength(1);
+      expect(product.stock).toBe(3);
+      expect(adjustments).toHaveLength(1);
     });
 
     it('concurrent first executions: exactly one physical mutation', async () => {
