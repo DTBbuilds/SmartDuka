@@ -5,12 +5,16 @@ import { Order } from '../../sales/schemas/order.schema';
 import { PaymentTransaction } from '../../payments/schemas/payment-transaction.schema';
 import { Purchase } from '../../purchases/purchase.schema';
 import { Shift } from '../../shifts/schemas/shift.schema';
+import { Expense } from '../../financial/expense.schema';
+import { Invoice } from '../../sales/schemas/invoice.schema';
 
 export interface CurrencyActivityEvidence {
   orders: boolean;
   paymentTransactions: boolean;
   purchases: boolean;
   shifts: boolean;
+  expenses: boolean;
+  customerInvoices: boolean;
 }
 
 export interface CurrencyActivityStatus {
@@ -53,6 +57,8 @@ export class CurrencyPolicyService {
     private readonly paymentTransactionModel: Model<any>,
     @InjectModel(Purchase.name) private readonly purchaseModel: Model<any>,
     @InjectModel(Shift.name) private readonly shiftModel: Model<any>,
+    @InjectModel(Expense.name) private readonly expenseModel: Model<any>,
+    @InjectModel(Invoice.name) private readonly invoiceModel: Model<any>,
   ) {}
 
   async getCurrencyActivityStatus(
@@ -60,7 +66,7 @@ export class CurrencyPolicyService {
   ): Promise<CurrencyActivityStatus> {
     const shopObjectId = new Types.ObjectId(shopId);
 
-    const [orders, paymentTransactions, purchases, shifts] = await Promise.all([
+    const [orders, paymentTransactions, purchases, shifts, expenses, customerInvoices] = await Promise.all([
       this.orderModel.exists({ shopId: shopObjectId }),
       this.paymentTransactionModel.exists({ shopId: shopObjectId }),
       this.purchaseModel.exists({ shopId: shopObjectId }),
@@ -73,6 +79,8 @@ export class CurrencyPolicyService {
           { transactionCount: { $gt: 0 } },
         ],
       }),
+      this.expenseModel.exists({shopId:shopObjectId}),
+      this.invoiceModel.exists({shopId:shopObjectId}),
     ]);
 
     const evidence: CurrencyActivityEvidence = {
@@ -80,6 +88,8 @@ export class CurrencyPolicyService {
       paymentTransactions: !!paymentTransactions,
       purchases: !!purchases,
       shifts: !!shifts,
+      expenses: !!expenses,
+      customerInvoices: !!customerInvoices,
     };
 
     return {
@@ -113,7 +123,7 @@ export class CurrencyPolicyService {
     );
     throw new BadRequestException(
       'The shop currency can no longer be changed because financial records ' +
-        `(orders, payments, purchases or cash shifts) already exist in ${currentCurrency}. ` +
+        `(orders, payments, purchases, cash shifts, expenses or customer invoices) already exist in ${currentCurrency}. ` +
         'Changing it would silently change the meaning of every recorded amount. ' +
         'To operate in another currency, create a new shop — existing records and reports stay unchanged.',
     );
