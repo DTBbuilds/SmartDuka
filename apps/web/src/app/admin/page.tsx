@@ -7,23 +7,23 @@ import { useBranch } from '@/lib/branch-context';
 import { config } from '@/lib/config';
 import { formatMoney } from '@/lib/currency';
 import { AuthGuard } from '@/components/auth-guard';
-import { safeMetric, shouldShowFirstProductOnboarding } from '@/lib/pos-home-logic';
+import { shouldShowFirstProductOnboarding } from '@/lib/pos-home-logic';
+import { parseOwnerDailySummary, type OwnerDailySummary } from '@/lib/owner-daily-summary';
+import { FIRST_PRODUCT_PATH } from '@/lib/first-product-setup';
+import { BusinessSetupJourney } from '@/components/business-setup-journey';
+import { OwnerActionCentre } from '@/components/owner-action-centre';
+import { parseOwnerActions, type OwnerActions } from '@/lib/owner-actions';
+import { parseSetupJourney, type SetupJourney } from '@/lib/setup-journey';
 import { BranchSelectionModal, useBranchSelectionRequired } from '@/components/branch-selection-modal';
 import {
   POSHomeHero, POSHomeMetric, POSHomeQuickActions,
   POSHomeNotice, POSHomeBottomNav,
 } from '@/components/pos-home-ui';
 import {
-  AlertTriangle, BarChart3, Building2, Clock3, MapPin,
+  BarChart3, Building2, Clock3, MapPin, Wallet,
   Package, ReceiptText, ShoppingCart, Users, WifiOff,
 } from 'lucide-react';
 
-type SalesStats = {
-  todayRevenue: number;
-  todayOrders: number;
-  totalRevenue: number;
-  totalOrders: number;
-};
 type InventoryStats = {
   totalProducts: number;
   lowStockProducts: number;
@@ -35,13 +35,13 @@ type PaymentPause = {
 };
 
 function AdminDashboardContent() {
-  const { user, shop, token } = useAuth();
-  const { currentBranch, branches } = useBranch();
+  const { user, shop, token, isDemoMode } = useAuth();
+  const { currentBranch, branches, loading: branchesLoading, error: branchesError } = useBranch();
   const branchSelectionRequired = useBranchSelectionRequired();
   const [branchModalOpen, setBranchModalOpen] = useState(false);
 
   // Null means unknown/unavailable, never a fabricated business zero.
-  const [sales, setSales] = useState<SalesStats | null>(null);
+  const [sales, setSales] = useState<OwnerDailySummary | null>(null);
   const [inventory, setInventory] = useState<InventoryStats | null>(null);
   const [paymentPause, setPaymentPause] = useState<PaymentPause | null>(null);
   const [salesLoading, setSalesLoading] = useState(true);
@@ -51,6 +51,22 @@ function AdminDashboardContent() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [isOnline, setIsOnline] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [journey, setJourney] = useState<SetupJourney | null>(null);
+  const [journeyLoading, setJourneyLoading] = useState(true);
+  const [journeyError, setJourneyError] = useState(false);
+  useEffect(() => {
+    setJourney(null);
+    setJourneyError(false);
+    if (!token || !shop?.id || !isOnline || isDemoMode) { setJourneyLoading(false); return; }
+    const controller = new AbortController();
+    setJourneyLoading(true);
+    void fetch(`${config.apiUrl}/shops/setup-journey`, { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal, cache: 'no-store' })
+      .then(async response => { if (!response.ok) throw new Error('Setup unavailable'); return parseSetupJourney(await response.json()); })
+      .then(value => { if (!controller.signal.aborted) setJourney(value); })
+      .catch(() => { if (!controller.signal.aborted) setJourneyError(true); })
+      .finally(() => { if (!controller.signal.aborted) setJourneyLoading(false); });
+    return () => controller.abort();
+  }, [token, shop?.id, shop?.status, refreshKey, isOnline, isDemoMode]);
 
   useEffect(() => {
     setIsOnline(navigator.onLine);
@@ -66,9 +82,28 @@ function AdminDashboardContent() {
 
   const branchId = currentBranch?._id;
   const retry = useCallback(() => setRefreshKey((key) => key + 1), []);
+  const actionScope = JSON.stringify([shop?.id,branchId]);
+  const [actionSnapshot,setActionSnapshot] = useState<{scope:string;data:OwnerActions}|null>(null);
+  const [actionLoading,setActionLoading] = useState(false);
+  const [actionError,setActionError] = useState(false);
+  useEffect(()=>{
+    setActionSnapshot(null);setActionError(false);
+    if(!token||!shop?.id||shop.status!=='active'||isDemoMode||!isOnline||branchesLoading||branchesError||branchSelectionRequired){setActionLoading(false);return;}
+    const controller=new AbortController();setActionLoading(true);
+    void fetch(config.apiUrl+'/shops/owner-actions'+(branchId?'?branchId='+encodeURIComponent(branchId):''),{headers:{Authorization:'Bearer '+token},cache:'no-store',signal:controller.signal})
+      .then(async response=>{if(!response.ok)throw new Error('Action signals unavailable');return parseOwnerActions(await response.json(),branchId);})
+      .then(data=>{if(!controller.signal.aborted)setActionSnapshot({scope:actionScope,data});})
+      .catch(()=>{if(!controller.signal.aborted)setActionError(true);})
+      .finally(()=>{if(!controller.signal.aborted)setActionLoading(false);});
+    return ()=>controller.abort();
+  },[token,shop?.id,shop?.status,branchId,actionScope,isDemoMode,isOnline,branchesLoading,branchesError,branchSelectionRequired,refreshKey]);
 
   useEffect(() => {
-    if (!token) {
+    setLastUpdated(null);
+    setPaymentPause(null);
+    if (!token || !shop?.id || isDemoMode || !isOnline || branchesLoading || branchesError) {
+      setSalesError(!!branchesError || !isOnline);
+      setInventoryError(!!branchesError || !isOnline);
       setSales(null);
       setInventory(null);
       setSalesLoading(false);
@@ -91,20 +126,19 @@ function AdminDashboardContent() {
       const response = await fetch(url, {
         headers: authenticated ? headers : undefined,
         signal,
+        cache: 'no-store',
       });
       if (!response.ok) throw new Error(`Dashboard request failed: ${response.status}`);
       return (await response.json()) as T;
     };
 
-    void read<SalesStats>(
-      `${api}/sales/stats${branchId ? `?branchId=${encodeURIComponent(branchId)}` : ''}`,
+    void read<unknown>(
+      `${api}/sales/owner-daily-summary${branchId ? `?branchId=${encodeURIComponent(branchId)}` : ''}`,
     ).then((data) => {
       if (!signal.aborted) {
-        if (!Number.isFinite(data?.todayRevenue) || !Number.isFinite(data?.todayOrders)) {
-          throw new Error('Invalid sales response');
-        }
-        setSales(data);
-        setLastUpdated(new Date());
+        const summary = parseOwnerDailySummary(data, branchId);
+        setSales(summary);
+        setLastUpdated(new Date(summary.asOf));
       }
     }).catch(() => { if (!signal.aborted) setSalesError(true); })
       .finally(() => { if (!signal.aborted) setSalesLoading(false); });
@@ -127,14 +161,13 @@ function AdminDashboardContent() {
       .catch(() => { if (!signal.aborted) setPaymentPause(null); });
 
     return () => controller.abort();
-  }, [token, branchId, refreshKey]);
+  }, [token, shop?.id, branchId, refreshKey, isDemoMode, isOnline, branchesLoading, branchesError]);
 
   const productCount = inventory?.totalProducts;
   const isNewShop = shouldShowFirstProductOnboarding(productCount ?? null);
   const firstName = user?.name?.trim() || user?.email?.split('@')[0] || 'Admin';
-  const currency = shop?.currency;
-  const money = (n: number | undefined): string | null =>
-    safeMetric(n) !== null ? formatMoney(n!, currency) : null;
+  const money = (n: number | null | undefined): string | null =>
+    typeof n === 'number' && Number.isFinite(n) && sales?.currency ? formatMoney(n, sales.currency) : null;
 
   const actions = [
     { label: 'Products', description: 'Manage inventory', href: '/admin/products', icon: Package },
@@ -152,7 +185,7 @@ function AdminDashboardContent() {
               {shop?.name || 'Your shop'} · {currentBranch?.name || 'All branches'}
             </p>
             <h1 className="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">Welcome, {firstName}</h1>
-            <p className="mt-1 text-sm text-muted-foreground">Your retail operations at a glance</p>
+            <p className="mt-1 text-sm text-muted-foreground">Your business command centre</p>
           </div>
           {branches.length > 1 && (
             <button type="button" onClick={() => setBranchModalOpen(true)}
@@ -181,10 +214,12 @@ function AdminDashboardContent() {
             ? 'Build your catalogue to get ready for checkout. Add a product with a price and stock information.'
             : 'Open your sales workspace to scan products, build a cart and check out.'}
           actionLabel={isNewShop ? 'Add first product' : 'Open POS'}
-          actionHref={isNewShop ? '/admin/products' : '/pos'}
+          actionHref={isNewShop ? FIRST_PRODUCT_PATH : '/pos'}
           icon={isNewShop ? Package : ShoppingCart}
           status={!isNewShop && lastUpdated ? 'Business information last updated ' + lastUpdated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : undefined}
         />
+
+        <BusinessSetupJourney key={shop?.id} journey={journey} loading={journeyLoading} error={journeyError} retry={retry} branchReady={!branchesLoading && !branchSelectionRequired} online={isOnline} />
 
         <section aria-labelledby="admin-metrics-title">
           <div className="mb-2 flex items-center justify-between gap-2">
@@ -193,13 +228,24 @@ function AdminDashboardContent() {
               <button type="button" onClick={retry} className="min-h-11 rounded-lg px-2 text-sm font-semibold text-primary underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">Retry data</button>
             )}
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
-            <POSHomeMetric label="Today's sales" value={money(sales?.todayRevenue)} loading={salesLoading} href="/admin/analytics/sales" />
-            <POSHomeMetric label="Today's orders" value={sales?.todayOrders ?? null} loading={salesLoading} href="/admin/analytics/orders" />
-            <div className="hidden sm:block"><POSHomeMetric label="Shop products" description="All branches" value={productCount ?? null} loading={inventoryLoading} href="/admin/products" /></div>
-            <div className="hidden sm:block"><POSHomeMetric label="Total revenue" value={money(sales?.totalRevenue)} loading={salesLoading} href="/admin/analytics/payments" /></div>
+          <p className="mb-3 text-xs text-muted-foreground">{sales ? sales.date + ' · ' + sales.timezone : 'Shop-local business day'} · {currentBranch?.name || 'All branches'}. Figures reflect orders created today, not all payment events occurring today.</p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
+            <POSHomeMetric label="Billed sales" description="Completed orders" value={money(sales?.billed)} loading={salesLoading} href="/admin/analytics/sales" />
+            <POSHomeMetric label="Recorded payments" description="Completed tender on today's orders" value={money(sales?.collected)} loading={salesLoading} href="/admin/analytics/payments" />
+            <POSHomeMetric label="Outstanding" description="Unpaid portion of completed orders" value={money(sales?.outstanding)} loading={salesLoading} href="/orders" />
+            <POSHomeMetric label="Completed orders" value={sales?.completedOrders ?? null} loading={salesLoading} href="/admin/analytics/orders" />
+            <POSHomeMetric label="Pending orders" value={sales?.pendingOrders ?? null} loading={salesLoading} href="/orders" />
+            <POSHomeMetric label="Recorded refunds" description="Completed refunds on today's orders" value={money(sales?.refunds)} loading={salesLoading} href="/orders" />
           </div>
+          {sales && sales.currency === null && <div className="mt-3"><POSHomeNotice title="Monetary figures unavailable" tone="warning">One or more orders have missing, mixed or invalid financial information. Review the order records before relying on monetary totals.</POSHomeNotice></div>}
         </section>
+
+        {!isDemoMode && shop?.status === 'active' && <OwnerActionCentre data={actionSnapshot?.scope===actionScope && !branchesLoading && !branchesError && !branchSelectionRequired ? actionSnapshot.data : null} loading={actionLoading} error={actionError} online={isOnline} branchName={currentBranch?.name || 'All branches'} retry={retry} />}
+
+        {!isDemoMode && shop?.status === 'active' && <Link href="/admin/expenses" className="flex min-h-[72px] items-center gap-3 rounded-xl border border-border bg-card p-4 hover:border-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"><span className="rounded-lg bg-primary/10 p-2 text-primary"><Wallet aria-hidden="true" className="h-5 w-5" /></span><span><span className="block text-sm font-semibold">Business expenses</span><span className="block text-xs text-muted-foreground">Record and review paid operating expenses · shop-wide</span></span></Link>}
+
+        {!isDemoMode && shop?.status === 'active' && <Link href="/admin/customer-balances" className="flex min-h-[72px] items-center gap-3 rounded-xl border border-border bg-card p-4 hover:border-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"><span className="rounded-lg bg-primary/10 p-2 text-primary"><ReceiptText aria-hidden="true" className="h-5 w-5" /></span><span><span className="block text-sm font-semibold">Customer balance review</span><span className="block text-xs text-muted-foreground">Review issued invoices and unresolved order payments · shop-wide</span></span></Link>}
+        {!isDemoMode && shop?.status === 'active' && <Link href="/admin/supplier-purchases" className="flex min-h-[72px] items-center gap-3 rounded-xl border border-border bg-card p-4 hover:border-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"><span className="rounded-lg bg-primary/10 p-2 text-primary"><ReceiptText aria-hidden="true" className="h-5 w-5" /></span><span><span className="block text-sm font-semibold">Supplier purchase review</span><span className="block text-xs text-muted-foreground">Review pending and received purchases · shop-wide</span></span></Link>}
 
         <section aria-labelledby="admin-actions-title">
           <h2 id="admin-actions-title" className="mb-2 text-base font-bold">Quick actions</h2>
@@ -215,12 +261,8 @@ function AdminDashboardContent() {
 
         <section aria-labelledby="admin-operations-title" className="grid gap-3 lg:grid-cols-2">
           <div className="rounded-xl border border-border bg-card p-4">
-            <h2 id="admin-operations-title" className="text-base font-bold">Operations to watch</h2>
+            <h2 id="admin-operations-title" className="text-base font-bold">Business settings and data</h2>
             <div className="mt-3 space-y-3 text-sm">
-              <Link href="/admin/products" className="flex min-h-11 items-center justify-between gap-3 rounded-lg hover:bg-accent/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
-                <span className="flex items-center gap-2"><AlertTriangle aria-hidden="true" className="h-4 w-4 text-amber-500" /> Low stock · shop-wide</span>
-                <span className="font-semibold">{inventoryLoading ? 'Loading' : inventoryError ? '—' : inventory?.lowStockProducts ?? '—'}</span>
-              </Link>
               <Link href="/admin/branches" className="flex min-h-11 items-center justify-between gap-2 rounded-lg hover:bg-accent/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
                 <span className="flex items-center gap-2"><Building2 aria-hidden="true" className="h-4 w-4" /> Branch management</span>
                 <span className="text-muted-foreground">Open</span>

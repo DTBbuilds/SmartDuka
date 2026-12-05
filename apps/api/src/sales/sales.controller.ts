@@ -92,6 +92,15 @@ export class SalesController {
     }
   }
 
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Get('owner-daily-summary')
+  async getOwnerDailySummary(@CurrentUser() user: any, @Query('branchId') branchId?: string) {
+    if (user.role !== 'admin' || !user.shopId) throw new ForbiddenException('Shop admin required');
+    if (branchId !== undefined) await this.assertBranchAccess(user, branchId);
+    return this.salesService.getOwnerDailySummary(user.shopId, branchId);
+  }
+
   // CASHIER-P0 F-16: shop-wide revenue is business-sensitive — staff roles
   // only. Cashiers read their own numbers via GET /sales/cashier-stats.
   @UseGuards(JwtAuthGuard, RolesGuard)
