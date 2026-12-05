@@ -1,0 +1,29 @@
+name: Restock review acceptance
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/api/src/reorder/**'
+      - 'apps/api/src/purchases/**'
+      - 'apps/api/src/inventory/**'
+      - 'apps/api/src/suppliers/**'
+      - '.github/workflows/restock-review-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  restock-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v2
+        with:
+          version: '9'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @smartduka/business-types build
+      - name: Strict restock review tests (unit, query scope, real MongoDB)
+        run: pnpm --filter @smartduka/api exec jest --runInBand --testPathPatterns=restock-review
