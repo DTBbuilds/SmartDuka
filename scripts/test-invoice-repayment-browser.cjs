@@ -38,7 +38,7 @@ async function main(){
    const req=route.request(),url=new URL(req.url());
    if(url.origin===origin)return route.continue();
    if(url.origin!==api)return route.abort();
-   const headers={'access-control-allow-origin':origin,'access-control-allow-credentials':'true','access-control-allow-headers':'*','access-control-allow-methods':'GET, POST, OPTIONS'};
+   const headers={'access-control-allow-origin':origin,'access-control-allow-credentials':'true','access-control-allow-headers':'Authorization, Content-Type, X-CSRF-Token','access-control-allow-methods':'GET, POST, OPTIONS'};
    const send=(json,status=200)=>route.fulfill({status,headers,json});
    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
    if(url.pathname.endsWith('/financial/customer-balances'))return send(snapshot());
@@ -61,6 +61,8 @@ async function main(){
   });
   const open=async()=>{
    const p=await context.newPage();
+   p.on('pageerror',error=>console.log('Browser page error:',error.message));
+   p.on('requestfailed',req=>{if(req.url().startsWith(api))console.log('Fixture request failed:',req.method(),new URL(req.url()).pathname,req.failure()?.errorText);});
    await p.goto(origin+'/admin/customer-balances',{waitUntil:'domcontentloaded'});
    await p.getByRole('heading',{name:'Record customer cash repayment'}).waitFor({timeout:60000});
    await p.getByRole('option',{name:/INV-LEGACY/}).count().then(n=>assert.equal(n,0));
@@ -70,7 +72,7 @@ async function main(){
   const button=p=>form(p).getByRole('button',{name:'Record cash repayment',exact:true});
   const prepare=async(p,amount)=>{
    const select=form(p).getByLabel('Invoice',{exact:true});
-   await select.locator('option[value="'+invoiceId+'"]').waitFor({state:'attached'});
+   try{await select.locator('option[value="'+invoiceId+'"]').waitFor({state:'attached'});}catch(e){console.log('Repayment form diagnostic:',await form(p).innerText().catch(()=> 'form unavailable'));throw e;}
    await select.selectOption(invoiceId);
    await form(p).getByLabel(/Cash amount/).fill(String(amount));
    await form(p).getByRole('checkbox').check();
