@@ -86,6 +86,10 @@ export class InvoicePayment {
   // Unique ID for each payment entry (for approval reference)
   @Prop()
   paymentId?: string;
+
+  // Owner-recorded cash repayment request identity and audit actor.
+  @Prop()
+  recordedBy?: string;
 }
 
 export const InvoicePaymentSchema = SchemaFactory.createForClass(InvoicePayment);
@@ -212,6 +216,13 @@ export class Invoice {
   // Currency
   @Prop({ default: 'KES' })
   currency: string;
+
+  // No default: historical invoices must not acquire false provenance.
+  @Prop({ enum: ['shop_at_creation', 'order_snapshot'] })
+  currencySource?: 'shop_at_creation' | 'order_snapshot';
+
+  @Prop()
+  repaymentRevision?: number;
 
   // Tracking
   @Prop()

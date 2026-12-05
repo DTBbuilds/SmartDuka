@@ -72,7 +72,7 @@ describe('EMAIL-REPORTS-CORE1 financial reporting correctness', () => {
     const shopModel = {
       findById: jest.fn(() => ({
         select: jest.fn(() => ({
-          lean: jest.fn().mockResolvedValue({ currency: 'KES', country: 'KE' }),
+          lean: jest.fn(() => ({ exec: jest.fn().mockResolvedValue({ currency: 'KES', country: 'KE' }) })),
         })),
       })),
     };
@@ -214,7 +214,23 @@ describe('EMAIL-REPORTS-CORE1 financial reporting correctness', () => {
       const sumOfDays = week.dailyBreakdown.reduce((s, d) => s + d.revenue, 0);
       expect(sumOfDays).toBe(week.revenue);
       // ONE range query for the week (no N+1)
-      expect(findCalls.length).toBe(2); // facts + breakdown re-query
+      expect(findCalls.length).toBe(1); // totals and breakdown share one snapshot
+    });
+
+    it('weekly report crosses Sydney spring DST using seven local dates', async () => {
+      const { service, findCalls } = boot([
+        makeOrder({createdAt:new Date('2026-10-03T13:59:59.999Z')}),
+        makeOrder({createdAt:new Date('2026-10-03T14:00:00.000Z')}),
+        makeOrder({createdAt:new Date('2026-10-10T12:59:59.999Z')}),
+        makeOrder({createdAt:new Date('2026-10-10T13:00:00.000Z')}),
+      ]);
+      const week = await service.getWeeklySalesReport(SHOP,new Date('2026-10-04T00:00:00Z'),'Australia/Sydney');
+      expect(week.startDate.toISOString()).toBe('2026-10-03T14:00:00.000Z');
+      expect(week.endDate.toISOString()).toBe('2026-10-10T13:00:00.000Z');
+      expect(week.orders).toBe(2);
+      expect(week.dailyBreakdown.map(d=>d.date)).toEqual(['2026-10-04','2026-10-05','2026-10-06','2026-10-07','2026-10-08','2026-10-09','2026-10-10']);
+      expect(week.dailyBreakdown.reduce((sum,d)=>sum+d.revenue,0)).toBe(week.revenue);
+      expect(findCalls).toHaveLength(1);
     });
 
     it('monthly report covers the shop-local month and splits weeks', async () => {

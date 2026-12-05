@@ -406,6 +406,31 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
     expect(reloaded.payments[0].mpesaReceiptNumber).toBe('SGR51YAB3C');
   });
 
+  it('recovers an interrupted payment projection on repeated confirmed callback', async () => {
+    const shop = await createShopWithMpesa('RECOVERY');
+    const order = await createPendingOrder(shop._id, 'RECOVERY');
+    const { checkoutRequestId: crx } = await initiateFor(shop, order);
+    stageQuery(crx, { resultCode: 0, metadata: receiptMetadata() });
+    const originalUpdate = orderModel.updateOne.bind(orderModel);
+    let interrupted = false;
+    const spy = jest.spyOn(orderModel, 'updateOne').mockImplementation((...args: any[]) => {
+      if (!interrupted && args[1]?.$set?.paymentStatus === 'paid') {
+        interrupted = true;
+        return Promise.reject(new Error('simulated projection interruption'));
+      }
+      return originalUpdate(...args);
+    });
+    try {
+      await mpesaService.processCallback(successCallback(crx));
+      expect(interrupted).toBe(true);
+      expect((await reloadOrder(order._id)).status).toBe('pending');
+      expect(await paymentRecords(crx)).toHaveLength(1);
+      await mpesaService.processCallback(successCallback(crx));
+      expect((await reloadOrder(order._id)).status).toBe('completed');
+      expect(await paymentRecords(crx)).toHaveLength(1);
+    } finally { spy.mockRestore(); }
+  });
+
   it('duplicate callback is idempotent — the same financial transaction cannot be credited twice', async () => {
     const shop = await createShopWithMpesa('C');
     const order = await createPendingOrder(shop._id, 'C');
