@@ -65,6 +65,8 @@ export class ExpiryTrackingService {
       expiryDate: { $exists: true, $ne: null, $lte: ninetyDaysFromNow },
       stock: { $gt: 0 },
       status: 'active',
+      deletedAt: null,
+      isService: { $ne: true },
     }).lean();
 
     const expiringProducts: ExpiringProduct[] = [];
@@ -139,6 +141,8 @@ export class ExpiryTrackingService {
       expiryDate: { $exists: true, $ne: null, $lt: now },
       stock: { $gt: 0 },
       status: 'active',
+      deletedAt: null,
+      isService: { $ne: true },
     }).lean();
 
     return products.map((product) => ({
@@ -173,6 +177,8 @@ export class ExpiryTrackingService {
       expiryDate: { $exists: true, $ne: null, $gte: now, $lte: futureDate },
       stock: { $gt: 0 },
       status: 'active',
+      deletedAt: null,
+      isService: { $ne: true },
     }).lean();
 
     return products.map((product) => {
@@ -247,13 +253,13 @@ export class ExpiryTrackingService {
       let priority: number;
 
       if (product.status === 'expired') {
-        action = 'Dispose immediately - write off inventory';
+        action = 'Verify the physical batch and review the appropriate stock adjustment';
         priority = 1;
       } else if (product.status === 'critical') {
-        action = 'Mark for discount sale or promotion';
+        action = 'Check the recorded date against physical stock and review rotation';
         priority = 2;
       } else if (product.status === 'warning') {
-        action = 'Plan promotion or bundle with faster-moving items';
+        action = 'Verify dates and review inventory rotation';
         priority = 3;
       } else {
         action = 'Monitor and plan inventory rotation';

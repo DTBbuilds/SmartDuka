@@ -102,6 +102,7 @@ describe('P0-2 stock mutation ↔ audit atomicity', () => {
         ) {
           return null;
         }
+        if (filter?.stock?.$gte !== undefined && product.stock < filter.stock.$gte) return null;
         // Honor branch-stock floor guards:
         //   'branchInventory.<id>.stock': { $gte: n }
         for (const key of Object.keys(filter ?? {})) {
@@ -308,6 +309,18 @@ describe('P0-2 stock mutation ↔ audit atomicity', () => {
       expect(product.stockMutations ?? []).toHaveLength(0);
     });
 
+    it('different concurrent reductions cannot drive shared stock below zero', async () => {
+      boot();
+      const results = await Promise.allSettled([
+        inventoryService.updateStock(SHOP, PID, -7, { mutationId: 'sale:race-a', reason: 'sale', actor: USER }),
+        inventoryService.updateStock(SHOP, PID, -7, { mutationId: 'sale:race-b', reason: 'sale', actor: USER }),
+      ]);
+      expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+      expect(results.filter(r => r.status === 'rejected')).toHaveLength(1);
+      expect(product.stock).toBe(3);
+      expect(adjustments).toHaveLength(1);
+    });
+
     it('concurrent first executions: exactly one physical mutation', async () => {
       boot();
       await Promise.all([
@@ -505,38 +518,10 @@ describe('P0-2 stock mutation ↔ audit atomicity', () => {
       expect(product.stock).toBe(15);
     });
 
-    it('reconciliation variance: correction applied once with one audit', async () => {
+    it('rejects an unversioned legacy reconciliation before mutation', async()=>{
       boot();
-      await inventoryService.createStockReconciliation(
-        SHOP,
-        PID,
-        7,
-        new Date(),
-        USER,
-        'stocktake',
-      );
-      expect(product.stock).toBe(7);
-      expect(adjustments).toHaveLength(1);
-      expect(adjustments[0]).toEqual(
-        expect.objectContaining({ quantityChange: -3, reason: 'correction' }),
-      );
-    });
-
-    it('reconciliation to zero is legitimate: physical count 0 on stock 2 applies -2', async () => {
-      boot({ stock: 2 });
-      await inventoryService.createStockReconciliation(
-        SHOP,
-        PID,
-        0,
-        new Date(),
-        USER,
-        'stocktake',
-      );
-      expect(product.stock).toBe(0);
-      expect(adjustments).toHaveLength(1);
-      expect(adjustments[0]).toEqual(
-        expect.objectContaining({ quantityChange: -2, reason: 'correction' }),
-      );
+      await expect(inventoryService.createStockReconciliation(SHOP,PID,7,new Date(),USER,'stocktake')).rejects.toThrow('snapshot request');
+      expect(product.stock).toBe(10);expect(adjustments).toHaveLength(0);
     });
 
     it('branch stock mutation carries durable evidence and audit', async () => {
