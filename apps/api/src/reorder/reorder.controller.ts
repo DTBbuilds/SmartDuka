@@ -1,6 +1,7 @@
 import { Body, Controller, ForbiddenException, Get, Header, Param, Post, Put, UseGuards } from '@nestjs/common';
 import { ReorderService } from './reorder.service';
 import { ReplenishmentReviewService } from './replenishment-review.service';
+import { DemandEvidenceService } from './demand-evidence.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -13,7 +14,16 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
  */
 @Controller('reorder')
 export class ReorderController {
-  constructor(private readonly reorderService: ReorderService,private readonly reviewService: ReplenishmentReviewService) {}
+  constructor(private readonly reorderService: ReorderService,private readonly reviewService: ReplenishmentReviewService,private readonly demandService: DemandEvidenceService) {}
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Get('demand-evidence')
+  @Header('Cache-Control','no-store')
+  demand(@CurrentUser() user:{role?:string;shopId?:string}){
+    if(user.role!=='admin'||!user.shopId)throw new ForbiddenException('Shop admin required');
+    return this.demandService.read(user.shopId);
+  }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')

@@ -35,7 +35,7 @@ function RestockReview(){
  {r.flags.length>0&&<p className="text-xs text-muted-foreground">{r.flags.map(f=>reasons[f]??f).join('; ')}</p>}
  <div className="flex flex-wrap gap-3 text-sm text-primary font-semibold"><Link href={'/inventory/'+encodeURIComponent(r.id)+'/edit'}>Review product</Link>{r.canReviewOrder&&<Link href="/purchases/new">Review new purchase order</Link>}{(r.pendingCount??0)>0&&<Link href="/admin/supplier-purchases">Review existing purchases</Link>}</div>
  </li>)}</ul>}</section>
- <div className="flex flex-wrap gap-4 text-sm font-semibold text-primary"><Link href="/admin/branch-inventory">Branch inventory</Link><Link href="/admin/products">Products</Link><Link href="/admin/supplier-purchases">Supplier purchases</Link></div>
+ <div className="flex flex-wrap gap-4 text-sm font-semibold text-primary"><Link href="/admin/replenishment/demand">Sales movement and stock coverage</Link><Link href="/admin/branch-inventory">Branch inventory</Link><Link href="/admin/products">Products</Link><Link href="/admin/supplier-purchases">Supplier purchases</Link></div>
  </>}
  </div></main>;
 }
