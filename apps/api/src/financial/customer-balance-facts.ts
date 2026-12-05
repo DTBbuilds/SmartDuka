@@ -1,7 +1,7 @@
 import { CURRENCIES } from '../common/currency';
 
 type Payment = { amount?:number; status?:string; approvalStatus?:string; date?:Date; method?:string };
-type RecordLike = { _id:unknown; invoiceNumber?:string; orderNumber?:string; customerName?:string; currency?:string; total?:number; amountPaid?:number; amountDue?:number; payments?:Payment[]; dueDate?:Date; status?:string; paymentStatus?:string; refunds?:{status?:string}[] };
+type RecordLike = { _id:unknown; currencySource?:string; invoiceNumber?:string; orderNumber?:string; customerName?:string; currency?:string; total?:number; amountPaid?:number; amountDue?:number; payments?:Payment[]; dueDate?:Date; status?:string; paymentStatus?:string; refunds?:{status?:string}[] };
 const amount = (v:unknown):v is number => typeof v==='number' && Number.isFinite(v) && v>=0;
 const round = (n:number)=>Math.round((n+Number.EPSILON)*100)/100;
 const currencyValid = (v:unknown):v is string=>typeof v==='string'&&Object.prototype.hasOwnProperty.call(CURRENCIES,v);
@@ -29,6 +29,7 @@ export function reviewBalance(row:RecordLike,kind:'invoice'|'order',shopCurrency
  // Legacy invoice creation has historically defaulted the currency. Even a
  // matching snapshot is a recorded amount, not independently verified cash.
  if(kind==='invoice'&&currency!==shopCurrency)flags.push('invoice_currency_review');
+ if(kind==='invoice'&&row.currencySource!=='shop_at_creation')flags.push('invoice_currency_provenance');
  if(!evidenceValid||total===null||paid===null||!Number.isSafeInteger(Math.round((paid??0)*100))||!Number.isSafeInteger(Math.round((total??0)*100)))flags.push('invalid_payment_evidence');
  if(difference!==null&&difference<0)flags.push('overpayment_review');
  if(kind==='invoice'&&(paid===null||balance===null||!amount(row.amountPaid)||!amount(row.amountDue)||round(row.amountPaid)!==paid||round(row.amountDue)!==balance))flags.push('invoice_balance_mismatch');

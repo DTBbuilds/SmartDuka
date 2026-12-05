@@ -2,7 +2,7 @@ import { reviewBalance } from './customer-balance-facts';
 import { CustomerBalancesService } from './customer-balances.service';
 import { CustomerBalancesController } from './customer-balances.controller';
 const SHOP='507f1f77bcf86cd799439011';
-const invoice={_id:'i1',invoiceNumber:'INV-1',customerName:'Example customer',currency:'AUD',total:100,amountPaid:30,amountDue:70,status:'sent',paymentStatus:'partial',payments:[{amount:30,approvalStatus:'approved'},{amount:20,approvalStatus:'pending'}]};
+const invoice={_id:'i1',invoiceNumber:'INV-1',customerName:'Example customer',currency:'AUD',currencySource:'shop_at_creation',total:100,amountPaid:30,amountDue:70,status:'sent',paymentStatus:'partial',payments:[{amount:30,approvalStatus:'approved'},{amount:20,approvalStatus:'pending'}]};
 describe('customer balance review',()=>{
  it('uses recorded approved amounts and keeps pending receipts separate',()=>{
   expect(reviewBalance(invoice,'invoice','AUD')).toMatchObject({recordedPaid:30,balance:70,flags:[]});
