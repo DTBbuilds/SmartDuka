@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import { localYmd, shopDayRangeUtc, addCalendarDays, readShopTimezone } from '../common/shop-business-day';
 
 /**
  * EMAIL-REPORTS-CORE1 (Phase B) — FINANCIALLY CORRECT REPORTING.
@@ -29,47 +30,6 @@ import { Model, Types } from 'mongoose';
  * (0 with the period's emptiness visible via orders count), never
  * substituted with a fabricated figure.
  */
-
-/** Kenyan business day by default; overridable per shop (IANA name). */
-const DEFAULT_TIMEZONE = 'Africa/Nairobi';
-
-/** Format an instant's Y-M-D in a shop-local timezone (built-in Intl). */
-function localYmd(instant: Date, timeZone: string): string {
-  try {
-    // en-CA gives ISO-like YYYY-MM-DD
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(instant);
-  } catch {
-    return instant.toISOString().split('T')[0];
-  }
-}
-
-/** UTC instants covering [startOfDay, nextDay) for a shop-local Y-M-D. */
-function shopDayRangeUtc(ymd: string, timeZone: string): { start: Date; end: Date } {
-  // Midday trick: noon in the target zone is never near a DST/offset edge,
-  // so formatting back yields the correct offset for that calendar day.
-  const probe = new Date(`${ymd}T12:00:00Z`);
-  const formatter = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hour12: false,
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-  });
-  const parts = formatter.formatToParts(probe);
-  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
-  const asUtc = Date.UTC(
-    get('year'), get('month') - 1, get('day'),
-    get('hour') % 24, get('minute'), get('second'),
-  );
-  const offsetMs = asUtc - probe.getTime();
-  const start = new Date(new Date(`${ymd}T00:00:00Z`).getTime() - offsetMs);
-  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
-  return { start, end };
-}
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -266,20 +226,7 @@ export class ReportsService {
 
   /** The shop's reporting timezone (IANA), defaulting to Nairobi. */
   async getShopTimezone(shopId: string): Promise<string> {
-    try {
-      const shop = (await this.shopModel
-        .findById(new Types.ObjectId(shopId))
-        .select('timezone country')
-        .lean()
-        .exec()) as any;
-      // A shop-level timezone field when present; Kenya shops are EAT.
-      if (shop?.timezone) return shop.timezone;
-      if (shop?.country === 'KE') return 'Africa/Nairobi';
-      if (shop?.country === 'AU') return 'Australia/Sydney';
-      return DEFAULT_TIMEZONE;
-    } catch {
-      return DEFAULT_TIMEZONE;
-    }
+    return readShopTimezone(this.shopModel, shopId);
   }
 
   private async shopCurrency(shopId: string): Promise<string | undefined> {
@@ -346,10 +293,8 @@ export class ReportsService {
     const startYmd = localYmd(startDate, tz);
     const { start } = shopDayRangeUtc(startYmd, tz);
     // Exactly 7 shop-local days: [local midnight, local midnight + 7d).
-    const end = new Date(start.getTime() + 7 * 24 * 60 * 60 * 1000);
-    const endYmd = localYmd(new Date(end.getTime() - 1), tz);
+    const { start: end } = shopDayRangeUtc(addCalendarDays(startYmd, 7), tz);
 
-    const facts = await this.factsForRange(shopId, start, end);
     const currency = await this.shopCurrency(shopId);
 
     // Daily breakdown computed from the SAME single query (no N+1).
@@ -361,6 +306,7 @@ export class ReportsService {
       })
       .lean()
       .exec();
+    const facts = accumulateOrders(orders);
     for (const order of orders) {
       const ymd = localYmd(new Date(order.createdAt), tz);
       if (!dayFacts.has(ymd)) {
@@ -391,9 +337,8 @@ export class ReportsService {
     }
 
     const dailyBreakdown: DailySalesReport[] = [];
-    const cursor = new Date(start);
-    while (cursor < end) {
-      const ymd = localYmd(cursor, tz);
+    for (let day = 0; day < 7; day++) {
+      const ymd = addCalendarDays(startYmd, day);
       const f = dayFacts.get(ymd) || accumulateOrders([]);
       dailyBreakdown.push({
         date: ymd,
@@ -410,7 +355,6 @@ export class ReportsService {
         paymentMethods: Array.from(f.paymentMethods.entries()).map(([method, amount]) => ({ method, amount: round2(amount) })),
         topProducts: topProductsFrom(f.productMap, 5),
       });
-      cursor.setUTCDate(cursor.getUTCDate() + 1);
     }
 
     const weekNumber = Math.ceil(Number(startYmd.slice(8, 10)) / 7);
@@ -453,7 +397,6 @@ export class ReportsService {
     );
     const end = nextStart;
 
-    const facts = await this.factsForRange(shopId, start, end);
     const currency = await this.shopCurrency(shopId);
 
     // Weekly breakdown from the same single query: weeks are 7-day blocks
@@ -465,12 +408,14 @@ export class ReportsService {
       })
       .lean()
       .exec();
+    const facts = accumulateOrders(orders);
 
     const weeklyReports: WeeklySalesReport[] = [];
-    const weekCount = Math.ceil((end.getTime() - start.getTime()) / (7 * 24 * 60 * 60 * 1000));
+    const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const weekCount = Math.ceil(daysInMonth / 7);
     for (let w = 0; w < weekCount; w++) {
-      const wStart = new Date(start.getTime() + w * 7 * 24 * 60 * 60 * 1000);
-      const wEnd = new Date(Math.min(wStart.getTime() + 7 * 24 * 60 * 60 * 1000, end.getTime()));
+      const { start: wStart } = shopDayRangeUtc(addCalendarDays(firstYmd, w * 7), tz);
+      const { start: wEnd } = shopDayRangeUtc(addCalendarDays(firstYmd, Math.min((w + 1) * 7, daysInMonth)), tz);
       const wFacts = accumulateOrders(
         orders.filter((o: any) => o.createdAt >= wStart && o.createdAt < wEnd),
       );

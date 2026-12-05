@@ -1304,6 +1304,7 @@ describe('P0-10 post-sale financial controls', () => {
             ),
           },
           { provide: getModelToken(Order.name), useValue: orderStore },
+          { provide: getModelToken('Shop'), useValue: { findById: () => ({ select: () => ({ lean: () => ({ exec: async () => ({ country: 'KE' }) }) }) }) } },
         ],
       }).compile();
       const recon = module.get(ReconciliationService);
