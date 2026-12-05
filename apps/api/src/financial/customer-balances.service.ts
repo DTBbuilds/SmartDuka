@@ -19,7 +19,7 @@ export class CustomerBalancesService {
   const shop=await this.shops.findOne({_id:tenant}).select('status currency').lean().exec();
   if(!shop||shop.status!=='active')throw new ForbiddenException('Active shop required');
   const [invoices,orders,linkedInvoiceCount]=await Promise.all([
-    this.invoices.find({shopId:tenant,type:'sale',orderId:null,status:{$in:['sent','viewed','overdue']}}).select('invoiceNumber customerName currency currencySource total amountPaid amountDue payments status paymentStatus dueDate').sort({dueDate:1,_id:1}).limit(201).lean().exec(),
+    this.invoices.find({shopId:tenant,type:'sale',orderId:null,status:{$in:['sent','viewed','overdue']}}).select('invoiceNumber customerName type orderId repaymentRevision currency currencySource total amountPaid amountDue payments status paymentStatus dueDate').sort({dueDate:1,_id:1}).limit(201).lean().exec(),
     this.orders.find({shopId:tenant,transactionType:'sale',deletedAt:null,$or:[{status:'pending'},{status:'completed',paymentStatus:{$in:['partial','unpaid']}}]}).select('orderNumber customerName currency total payments refunds status paymentStatus').sort({createdAt:-1,_id:-1}).limit(201).lean().exec(),
     this.invoices.countDocuments({shopId:tenant,type:'sale',orderId:{$exists:true,$ne:null},status:{$in:['sent','viewed','overdue']}}).exec(),
   ]);
