@@ -1073,6 +1073,7 @@ export class InventoryService implements OnModuleInit {
           _id: new Types.ObjectId(productId),
           shopId: new Types.ObjectId(shopId),
           'stockMutations.mutationId': { $ne: mutationId },
+          ...(quantityDelta < 0 ? { stock: { $gte: -quantityDelta } } : {}),
         },
         {
           $inc: { stock: quantityDelta },
@@ -1104,21 +1105,14 @@ export class InventoryService implements OnModuleInit {
           shopId: new Types.ObjectId(shopId),
         })
         .exec();
-      this.assertMutationCompatible(
-        mutationId,
-        quantityDelta,
-        branchId,
-        (canonical?.stockMutations ?? []).find(
-          (m: any) => m.mutationId === mutationId,
-        ),
-        null,
-        productId,
-        reason,
-      );
-      this.logger.log(
-        `Stock mutation ${mutationId} lost an idempotency race - canonical receipt already present`,
-      );
-      return canonical;
+      const receipt = (canonical?.stockMutations ?? []).find((m: any) => m.mutationId === mutationId);
+      const audit = receipt ? null : await this.adjustmentModel.findOne({ shopId: new Types.ObjectId(shopId), mutationId }).exec();
+      this.assertMutationCompatible(mutationId, quantityDelta, branchId, receipt, audit, productId, reason);
+      if (receipt || audit) return canonical;
+      if (!canonical) return null;
+      // A competing sale may have consumed stock between our read and the
+      // conditional write. No witness means our change did not land.
+      throw new BadRequestException('Stock changed before the inventory movement could be applied');
     }
 
     // NOTE: the audit projection is performed by the public entry points
