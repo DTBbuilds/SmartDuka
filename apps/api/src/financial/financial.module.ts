@@ -1,4 +1,11 @@
 import { Expense, ExpenseSchema } from './expense.schema';
+import { SupplierPurchaseReviewService } from './supplier-purchase-review.service';
+import { SupplierPurchaseReviewController } from './supplier-purchase-review.controller';
+import { Purchase, PurchaseSchema } from '../purchases/purchase.schema';
+import { Supplier, SupplierSchema } from '../suppliers/supplier.schema';
+import { PaymentTransaction, PaymentTransactionSchema } from '../payments/schemas/payment-transaction.schema';
+import { CashbookService } from './cashbook.service';
+import { CashbookController } from './cashbook.controller';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { Reconciliation, ReconciliationSchema } from './reconciliation.schema';
@@ -20,10 +27,13 @@ import { Shop, ShopSchema } from '../shops/schemas/shop.schema';
       { name: Shop.name, schema: ShopSchema },
       { name: Expense.name, schema: ExpenseSchema },
       { name: Invoice.name, schema: InvoiceSchema },
+      { name: Purchase.name, schema: PurchaseSchema },
+      { name: Supplier.name, schema: SupplierSchema },
+      { name: PaymentTransaction.name, schema: PaymentTransactionSchema },
     ]),
   ],
-  providers: [ReconciliationService, ExpenseService, CustomerBalancesService],
-  controllers: [ReconciliationController, ExpenseController, CustomerBalancesController],
+  providers: [ReconciliationService, ExpenseService, CustomerBalancesService, SupplierPurchaseReviewService, CashbookService],
+  controllers: [ReconciliationController, ExpenseController, CustomerBalancesController, SupplierPurchaseReviewController, CashbookController],
   exports: [ReconciliationService],
 })
 export class FinancialModule {}
