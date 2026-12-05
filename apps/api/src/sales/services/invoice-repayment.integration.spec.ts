@@ -49,8 +49,8 @@ describe('SD-PRODUCT-001D2B repayment database acceptance', () => {
     await Promise.all([invoices.deleteMany({}), shops.deleteMany({}), orders.deleteMany({})]);
     // Deliberately minimal shop records: only authority fields are used.
     await shops.collection.insertMany([
-      { _id: shop, name: 'Test shop', email: 'one@example.test', shopId: 'TEST-ONE', status: 'active', currency: 'AUD' },
-      { _id: other, name: 'Other shop', email: 'two@example.test', shopId: 'TEST-TWO', status: 'active', currency: 'AUD' },
+      { _id: shop, name: 'Test shop', email: 'one@example.test', phone: '+61400000001', shopId: 'TEST-ONE', status: 'active', currency: 'AUD' },
+      { _id: other, name: 'Other shop', email: 'two@example.test', phone: '+61400000002', shopId: 'TEST-TWO', status: 'active', currency: 'AUD' },
     ]);
   });
 
