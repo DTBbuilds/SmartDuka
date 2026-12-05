@@ -20,7 +20,7 @@ export class ReplenishmentReviewService{
   @InjectModel(Supplier.name) private readonly suppliers:Model<SupplierDocument>,
   @InjectModel(Branch.name) private readonly branches:Model<BranchDocument>,
  ){}
- async read(shopId:string){
+ async read(shopId:string,forPlanning=false){
   const tenant=requireShopObjectId(shopId);
   const shop=await this.shops.findOne({_id:tenant}).select('status').lean().exec();
   if(!shop||shop.status!=='active')throw new ForbiddenException('Active shop required');
@@ -46,11 +46,11 @@ export class ReplenishmentReviewService{
    }
   }catch{this.logger.warn('Pending purchase evidence unavailable');}
   const rows=reviewed.flatMap(p=>{
-   const row=sharedStockReview(p,!!separate,pending?(pending.get(String(p._id))??{count:0,receiving:false,otherScope:false}):null,names.get(String(p.preferredSupplierId))??null);
+   const row=sharedStockReview(p,!!separate,pending?(pending.get(String(p._id))??{count:0,receiving:false,otherScope:false}):null,names.get(String(p.preferredSupplierId))??null,forPlanning);
    return row?[row]:[];
   });
-  const priority:Record<string,number>={out_of_stock:0,reorder_point:1,low_stock:2,review:3};
+  const priority:Record<string,number>={out_of_stock:0,reorder_point:1,low_stock:2,review:3,healthy:4};
   rows.sort((a,b)=>priority[a.state]-priority[b.state]||a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
-  return {scope:'shared-review',asOf:new Date().toISOString(),catalogScanned:reviewed.length,catalogLimited:products.length>LIMIT,resultsLimited:rows.length>200,pendingAvailable:pending!==null,hasSeparateBranches:!!separate,rows:rows.slice(0,200)};
+  return {scope:'shared-review',asOf:new Date().toISOString(),catalogScanned:reviewed.length,catalogLimited:products.length>LIMIT,resultsLimited:rows.length>200,pendingAvailable:pending!==null,hasSeparateBranches:!!separate,rows:forPlanning?rows:rows.slice(0,200)};
  }
 }

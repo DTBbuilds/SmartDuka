@@ -3,6 +3,7 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { ReorderService } from './reorder.service';
 import { ReplenishmentReviewService } from './replenishment-review.service';
 import { DemandEvidenceService } from './demand-evidence.service';
+import { PurchasePlanningService } from './purchase-planning.service';
 import { Order, OrderSchema } from '../sales/schemas/order.schema';
 import { Shop, ShopSchema } from '../shops/schemas/shop.schema';
 import { Supplier, SupplierSchema } from '../suppliers/supplier.schema';
@@ -27,7 +28,7 @@ import { Purchase, PurchaseSchema } from '../purchases/purchase.schema';
       { name: Order.name, schema: OrderSchema },
     ]),
   ],
-  providers: [ReorderService, ReplenishmentReviewService, DemandEvidenceService],
+  providers: [ReorderService, ReplenishmentReviewService, DemandEvidenceService, PurchasePlanningService],
   controllers: [ReorderController],
   exports: [ReorderService],
 })

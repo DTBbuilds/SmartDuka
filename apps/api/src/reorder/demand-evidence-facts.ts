@@ -7,6 +7,7 @@ const id=(x:unknown)=>typeof x==='string'&&/^[a-f0-9]{24}$/i.test(x)?x.toLowerCa
 const date=(x:unknown):x is Date=>x instanceof Date&&Number.isFinite(x.getTime());
 export function demandEvidence(products:ProductEvidence[],orders:SaleEvidence[],period:{start:Date;end:Date;timezone:string;days:number},limited:boolean,separate:boolean){
  const evidence=new Map(products.map(p=>[String(p._id),{units:0,days:new Set<string>(),orders:0,uncertain:false}]));
+ const productUnits=new Map(products.map(p=>[String(p._id),p.unitOfMeasure]));
  let invalidOrders=0,excludedOrders=0;
  for(const order of orders){
   if(!date(order.createdAt)||order.createdAt<period.start||order.createdAt>=period.end||!Array.isArray(order.items)||order.items.length===0||order.items.some(i=>!id(i.productId))){invalidOrders++;continue;}
@@ -16,7 +17,8 @@ export function demandEvidence(products:ProductEvidence[],orders:SaleEvidence[],
   for(const item of order.items){
    const key=id(item.productId)!;
    const e=evidence.get(key);if(!e)continue;
-   if(adjusted||!validQuantity(item.quantity)||item.quantity===0){e.uncertain=true;continue;}
+   const expectedUnit=productUnits.get(key);
+   if(adjusted||!validQuantity(item.quantity)||item.quantity===0||(item.unitOfMeasure!==undefined&&item.unitOfMeasure!==expectedUnit)||(expectedUnit==='piece'&&!Number.isSafeInteger(item.quantity))){e.uncertain=true;continue;}
    const sum=e.units+item.quantity;
    if(!validQuantity(sum)){e.uncertain=true;continue;}
    e.units=sum;e.days.add(day);

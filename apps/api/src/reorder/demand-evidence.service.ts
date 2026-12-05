@@ -12,7 +12,7 @@ const PRODUCT_LIMIT=2000,ORDER_LIMIT=10000,DAYS=30;
 @Injectable()
 export class DemandEvidenceService{
  constructor(@InjectModel(Shop.name) private readonly shops:Model<ShopDocument>,@InjectModel(Product.name) private readonly products:Model<ProductDocument>,@InjectModel(Order.name) private readonly orders:Model<OrderDocument>,@InjectModel(Branch.name) private readonly branches:Model<BranchDocument>){}
- async read(shopId:string){
+ async read(shopId:string,forPlanning=false){
   const tenant=requireShopObjectId(shopId);
   const shop=await this.shops.findOne({_id:tenant}).select('status timezone country').lean().exec();
   if(!shop||shop.status!=='active')throw new ForbiddenException('Active shop required');
@@ -26,6 +26,6 @@ export class DemandEvidenceService{
   ]);
   const facts=demandEvidence(products.slice(0,PRODUCT_LIMIT),orders.slice(0,ORDER_LIMIT),{start,end,timezone,days:DAYS},orders.length>ORDER_LIMIT,!!separate);
   const rows=facts.rows.sort((a,b)=>Number(b.leadTimeRisk)-Number(a.leadTimeRisk)||Number(a.stock!==0)-Number(b.stock!==0)||(a.daysOfStock??Infinity)-(b.daysOfStock??Infinity)||a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
-  return {scope:'shop-observed-sales',from,through,days:DAYS,timezone,asOf:new Date().toISOString(),catalogScanned:Math.min(products.length,PRODUCT_LIMIT),catalogLimited:products.length>PRODUCT_LIMIT,ordersScanned:Math.min(orders.length,ORDER_LIMIT),ordersLimited:orders.length>ORDER_LIMIT,complete:facts.complete,invalidOrders:facts.invalidOrders,excludedOrders:facts.excludedOrders,resultsLimited:rows.length>200,rows:rows.slice(0,200)};
+  return {scope:'shop-observed-sales',from,through,days:DAYS,timezone,asOf:new Date().toISOString(),catalogScanned:Math.min(products.length,PRODUCT_LIMIT),catalogLimited:products.length>PRODUCT_LIMIT,ordersScanned:Math.min(orders.length,ORDER_LIMIT),ordersLimited:orders.length>ORDER_LIMIT,complete:facts.complete,invalidOrders:facts.invalidOrders,excludedOrders:facts.excludedOrders,resultsLimited:rows.length>200,rows:forPlanning?rows:rows.slice(0,200)};
  }
 }
