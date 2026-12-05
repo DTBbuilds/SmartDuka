@@ -1,9 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ConflictException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Product, ProductDocument } from '../inventory/schemas/product.schema';
 import { Purchase, PurchaseDocument } from '../purchases/purchase.schema';
-import { nanoid } from 'nanoid';
 
 /**
  * PHASE 3: REORDER AUTOMATION
@@ -31,102 +30,10 @@ export class ReorderService {
     shopId: string,
     userId: string,
   ): Promise<{ created: number; errors: string[]; skipped: number }> {
-    const errors: string[] = [];
-    let created = 0;
-    let skipped = 0;
-
-    try {
-      // Find products below reorder point
-      const productsToReorder = await this.productModel
-        .find({
-          shopId: new Types.ObjectId(shopId),
-          status: 'active',
-          reorderPoint: { $gt: 0 }, // Must have reorder point set
-          $expr: { $lte: ['$stock', '$reorderPoint'] }, // stock <= reorderPoint
-        })
-        .exec();
-
-      this.logger.log(
-        `Found ${productsToReorder.length} products below reorder point for shop ${shopId}`
-      );
-
-      for (const product of productsToReorder) {
-        try {
-          // Check if PO already exists for this product
-          const existingPO = await this.purchaseModel.findOne({
-            shopId: new Types.ObjectId(shopId),
-            'items.productId': product._id,
-            status: { $in: ['pending', 'received'] }, // Don't create if already ordered
-          });
-
-          if (existingPO) {
-            this.logger.log(
-              `Skipping ${product.name}: PO already exists (${existingPO.purchaseNumber})`
-            );
-            skipped++;
-            continue;
-          }
-
-          // Check if product has preferred supplier
-          if (!product.preferredSupplierId) {
-            errors.push(
-              `${product.name}: No preferred supplier set. Cannot auto-create PO.`
-            );
-            skipped++;
-            continue;
-          }
-
-          // Create new PO
-          const purchaseNumber = `AUTO-${Date.now()}-${nanoid(6)}`;
-          const reorderQty = product.reorderQuantity || 50; // Default to 50 if not set
-          const unitCost = product.cost || 0;
-          const totalCost = reorderQty * unitCost;
-
-          const po = new this.purchaseModel({
-            purchaseNumber,
-            supplierId: product.preferredSupplierId,
-            shopId: new Types.ObjectId(shopId),
-            items: [
-              {
-                productId: product._id,
-                productName: product.name,
-                quantity: reorderQty,
-                unitCost,
-                totalCost,
-              },
-            ],
-            totalCost,
-            status: 'pending',
-            expectedDeliveryDate: this.calculateExpectedDelivery(
-              product.leadTimeDays || 3
-            ),
-            notes: `Auto-generated reorder: Stock ${product.stock} <= Reorder Point ${product.reorderPoint}`,
-            createdBy: new Types.ObjectId(userId),
-          });
-
-          await po.save();
-          created++;
-
-          this.logger.log(
-            `Auto-created PO ${purchaseNumber} for ${product.name}: ${reorderQty} units`
-          );
-        } catch (error: any) {
-          const errorMsg = `Failed to create PO for ${product.name}: ${
-            error?.message || 'Unknown error'
-          }`;
-          errors.push(errorMsg);
-          this.logger.error(errorMsg, error);
-        }
-      }
-    } catch (error: any) {
-      const errorMsg = `Reorder check failed for shop ${shopId}: ${
-        error?.message || 'Unknown error'
-      }`;
-      this.logger.error(errorMsg, error);
-      errors.push(errorMsg);
-    }
-
-    return { created, errors, skipped };
+    // Legacy endpoint could create duplicate or cross-scope POs using
+    // guessed quantities and unverified supplier/cost data. Fail closed
+    // until an atomic, explicitly authorized creation workflow exists.
+    throw new ConflictException('Automatic purchase creation is disabled; review replenishment and create a purchase order explicitly');
   }
 
   /**

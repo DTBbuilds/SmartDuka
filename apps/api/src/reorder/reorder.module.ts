@@ -1,6 +1,10 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { ReorderService } from './reorder.service';
+import { ReplenishmentReviewService } from './replenishment-review.service';
+import { Shop, ShopSchema } from '../shops/schemas/shop.schema';
+import { Supplier, SupplierSchema } from '../suppliers/supplier.schema';
+import { Branch, BranchSchema } from '../branches/branch.schema';
 import { ReorderController } from './reorder.controller';
 import { Product, ProductSchema } from '../inventory/schemas/product.schema';
 import { Purchase, PurchaseSchema } from '../purchases/purchase.schema';
@@ -15,9 +19,12 @@ import { Purchase, PurchaseSchema } from '../purchases/purchase.schema';
     MongooseModule.forFeature([
       { name: Product.name, schema: ProductSchema },
       { name: Purchase.name, schema: PurchaseSchema },
+      { name: Shop.name, schema: ShopSchema },
+      { name: Supplier.name, schema: SupplierSchema },
+      { name: Branch.name, schema: BranchSchema },
     ]),
   ],
-  providers: [ReorderService],
+  providers: [ReorderService, ReplenishmentReviewService],
   controllers: [ReorderController],
   exports: [ReorderService],
 })

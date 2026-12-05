@@ -251,6 +251,8 @@ function AdminDashboardContent() {
 
         {!isDemoMode && shop?.status === 'active' && <Link href="/admin/profit-evidence" className="flex min-h-[72px] items-center gap-3 rounded-xl border border-border bg-card p-4 hover:border-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"><span className="rounded-lg bg-primary/10 p-2 text-primary"><BarChart3 aria-hidden="true" className="h-5 w-5" /></span><span><span className="block text-sm font-semibold">Profitability review</span><span className="block text-xs text-muted-foreground">Review POS sale costs and recorded expenses · shop-wide</span></span></Link>}
 
+        {!isDemoMode && shop?.status === 'active' && <Link href="/admin/replenishment" className="flex min-h-[72px] items-center gap-3 rounded-xl border border-border bg-card p-4 hover:border-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"><span className="rounded-lg bg-primary/10 p-2 text-primary"><Package aria-hidden="true" className="h-5 w-5" /></span><span><span className="block text-sm font-semibold">Restock review</span><span className="block text-xs text-muted-foreground">Review stock thresholds and pending purchases</span></span></Link>}
+
         <section aria-labelledby="admin-actions-title">
           <h2 id="admin-actions-title" className="mb-2 text-base font-bold">Quick actions</h2>
           <POSHomeQuickActions actions={actions} />
