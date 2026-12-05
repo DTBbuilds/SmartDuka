@@ -12,6 +12,8 @@ import {
   UploadedFile,
   UseInterceptors,
   BadRequestException,
+  ForbiddenException,
+  Header,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { InventoryService } from './inventory.service';
@@ -389,11 +391,21 @@ export class InventoryController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
+  @Get('reconciliation/snapshot/:productId')
+  @Header('Cache-Control','no-store')
+  stocktakeSnapshot(@Param('productId') productId:string,@CurrentUser() user:any){
+    if(user.role!=='admin'||!user.shopId)throw new ForbiddenException('Shop admin required');
+    return this.inventoryService.getStocktakeSnapshot(user.shopId,productId);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
   @Post('reconciliation')
   createReconciliation(
-    @Body() dto: { productId: string; physicalCount: number; notes?: string },
+    @Body() dto: { productId: string; physicalCount: number; notes?: string; requestId:string; systemQuantity:number; observedUpdatedAt:string },
     @CurrentUser() user: any,
   ) {
+    if(user.role!=='admin'||!user.shopId||!user.sub)throw new ForbiddenException('Shop admin required');
     return this.inventoryService.createStockReconciliation(
       user.shopId,
       dto.productId,
@@ -401,6 +413,7 @@ export class InventoryController {
       new Date(),
       user.sub,
       dto.notes,
+      {requestId:dto.requestId,systemQuantity:dto.systemQuantity,observedUpdatedAt:dto.observedUpdatedAt},
     );
   }
 

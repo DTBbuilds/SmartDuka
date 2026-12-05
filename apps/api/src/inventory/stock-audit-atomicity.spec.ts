@@ -518,38 +518,10 @@ describe('P0-2 stock mutation ↔ audit atomicity', () => {
       expect(product.stock).toBe(15);
     });
 
-    it('reconciliation variance: correction applied once with one audit', async () => {
+    it('rejects an unversioned legacy reconciliation before mutation', async()=>{
       boot();
-      await inventoryService.createStockReconciliation(
-        SHOP,
-        PID,
-        7,
-        new Date(),
-        USER,
-        'stocktake',
-      );
-      expect(product.stock).toBe(7);
-      expect(adjustments).toHaveLength(1);
-      expect(adjustments[0]).toEqual(
-        expect.objectContaining({ quantityChange: -3, reason: 'correction' }),
-      );
-    });
-
-    it('reconciliation to zero is legitimate: physical count 0 on stock 2 applies -2', async () => {
-      boot({ stock: 2 });
-      await inventoryService.createStockReconciliation(
-        SHOP,
-        PID,
-        0,
-        new Date(),
-        USER,
-        'stocktake',
-      );
-      expect(product.stock).toBe(0);
-      expect(adjustments).toHaveLength(1);
-      expect(adjustments[0]).toEqual(
-        expect.objectContaining({ quantityChange: -2, reason: 'correction' }),
-      );
+      await expect(inventoryService.createStockReconciliation(SHOP,PID,7,new Date(),USER,'stocktake')).rejects.toThrow('snapshot request');
+      expect(product.stock).toBe(10);expect(adjustments).toHaveLength(0);
     });
 
     it('branch stock mutation carries durable evidence and audit', async () => {

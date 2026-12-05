@@ -264,22 +264,10 @@ describe('Stock mutation integrity (P0-1)', () => {
     });
   });
 
-  describe('stock reconciliation variance', () => {
-    it('applies variance once: physical 7 vs system 10 -> stock 7', async () => {
-      await inventoryService.createStockReconciliation(
-        SHOP,
-        PID,
-        7,
-        new Date(),
-        USER,
-        'recount',
-      );
-
-      expect(product.stock).toBe(7);
-      expect(adjustments).toHaveLength(1);
-      expect(adjustments[0].quantityChange).toBe(-3);
-      expect(reconciliationDocs).toHaveLength(1);
-      expect(reconciliationDocs[0].variance).toBe(-3);
+  describe('stock reconciliation authority',()=>{
+    it('rejects legacy count without request identity and version',async()=>{
+      await expect(inventoryService.createStockReconciliation(SHOP,PID,7,new Date(),USER,'recount')).rejects.toThrow('snapshot request');
+      expect(product.stock).toBe(10);expect(adjustments).toHaveLength(0);expect(reconciliationDocs).toHaveLength(0);
     });
   });
 

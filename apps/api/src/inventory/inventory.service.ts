@@ -11,7 +11,10 @@ import {
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { nanoid } from 'nanoid';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, FilterQuery, Types } from 'mongoose';
+import { Model, FilterQuery, Types, ClientSession } from 'mongoose';
+import { createHash } from 'crypto';
+import { ownedRecordFilter, requireShopObjectId } from '../common/shop-record-scope';
+import { validateStocktakeIntent, stocktakeScopeAllowed } from './stocktake-facts';
 import { Product, ProductDocument } from './schemas/product.schema';
 import { Category, CategoryDocument } from './schemas/category.schema';
 import {
@@ -2401,52 +2404,72 @@ export class InventoryService implements OnModuleInit {
       .exec();
   }
 
+  private async requireStocktakeScope(shopId:string,session?:ClientSession){
+    const tenant=requireShopObjectId(shopId);
+    const options=session?{session}:{};
+    const shop=await this.productModel.db.collection('shops').findOne({_id:tenant,status:'active'},options);
+    if(!shop)throw new ConflictException('Active shop required');
+    const separate=await this.productModel.db.collection('branches').findOne({shopId:tenant,status:'active',inventoryType:{$ne:'shared'}},options);
+    if(separate)throw new ConflictException('Separate branch stock requires its own stocktake workflow');
+  }
+
+  async getStocktakeSnapshot(shopId:string,productId:string){
+    await this.requireStocktakeScope(shopId);
+    const p=await this.productModel.findOne({...ownedRecordFilter(shopId,productId),status:'active',deletedAt:null}).lean().exec();
+    if(!p)throw new NotFoundException('Product not found');
+    if(!stocktakeScopeAllowed(p))throw new ConflictException('Shared whole-piece stock snapshot unavailable');
+    return {productId:String(p._id),name:p.name,systemQuantity:p.stock,observedUpdatedAt:p.updatedAt!.toISOString()};
+  }
+
   async createStockReconciliation(
-    shopId: string,
-    productId: string,
-    physicalCount: number,
-    reconciliationDate: Date,
-    reconcililedBy: string,
-    notes?: string,
-  ): Promise<StockReconciliationDocument> {
-    const product = await this.productModel.findById(productId).exec();
-    if (!product) {
-      throw new NotFoundException('Product not found');
-    }
-
-    const systemQuantity = product.stock || 0;
-    const variance = physicalCount - systemQuantity;
-
-    const reconciliation = new this.reconciliationModel({
-      shopId: new Types.ObjectId(shopId),
-      productId: new Types.ObjectId(productId),
-      systemQuantity,
-      physicalCount,
-      variance,
-      reconciliationDate,
-      reconcililedBy: new Types.ObjectId(reconcililedBy),
-      notes,
-    });
-
-    // If variance exists, apply the physical correction. The mutation carries
-    // durable evidence keyed to this reconciliation event; the audit
-    // projection happens inside updateStock (exactly one correction record).
-    if (variance !== 0) {
-      const updated = await this.updateStock(shopId, productId, variance, {
-        mutationId: `correction:${reconciliation._id ?? nanoid(16)}`,
-        reason: 'correction',
-        actor: reconcililedBy,
-        referenceType: 'reconciliation',
-        notes: `Stock reconciliation: ${notes || ''}`,
-      });
-      if (!updated) {
-        throw new BadRequestException(
-          'Failed to apply stock reconciliation variance',
-        );
-      }
-    }
-
-    return reconciliation.save();
+    shopId:string,productId:string,physicalCount:number,reconciliationDate:Date,
+    reconcililedBy:string,notes?:string,
+    intent?:{requestId:string;systemQuantity:number;observedUpdatedAt:string},
+  ):Promise<StockReconciliationDocument>{
+    const scope=ownedRecordFilter(shopId,productId);
+    if(!/^[a-f0-9]{24}$/i.test(reconcililedBy??''))throw new BadRequestException('Valid stocktake actor required');
+    const v=validateStocktakeIntent(physicalCount,intent,notes);
+    const tenant=requireShopObjectId(shopId);
+    // Deterministic _id enforces per-shop request uniqueness even without a
+    // new optional index on historical documents.
+    const recordId=new Types.ObjectId(createHash('sha256').update(String(tenant)+':stocktake:'+v.requestId).digest('hex').slice(0,24));
+    const actor=new Types.ObjectId(reconcililedBy),pid=new Types.ObjectId(productId);
+    const sameIntent=(record:StockReconciliationDocument)=>{
+      if(String(record.productId)!==String(pid)||String(record.reconcililedBy)!==String(actor)||record.requestId!==v.requestId||record.systemQuantity!==v.systemQuantity||record.physicalCount!==physicalCount||record.observedUpdatedAt?.toISOString()!==v.observedUpdatedAt||(record.notes??'')!==v.notes)throw new ConflictException('Stocktake request differs from recorded intent');
+      return record;
+    };
+    // Existing replay is a read: never apply an old variance again.
+    const prior=await this.reconciliationModel.findOne({_id:recordId,shopId:tenant}).exec();
+    if(prior)return sameIntent(prior);
+    const session=await this.productModel.db.startSession();
+    try{
+      await session.withTransaction(async()=>{
+        const replay=await this.reconciliationModel.findOne({_id:recordId,shopId:tenant}).session(session).exec();
+        if(replay){sameIntent(replay);return;}
+        await this.requireStocktakeScope(shopId,session);
+        const product=await this.productModel.findOne({...scope,status:'active',deletedAt:null}).session(session).exec();
+        if(!product)throw new NotFoundException('Product not found');
+        if(!stocktakeScopeAllowed(product)||product.stock!==v.systemQuantity||product.updatedAt!.toISOString()!==v.observedUpdatedAt)throw new ConflictException('Stock snapshot changed or unavailable; obtain a new count');
+        const variance=physicalCount-v.systemQuantity;
+        // Even a zero variance writes the version, so concurrent stock
+        // movements conflict with the transaction rather than certify stale data.
+        const write=await this.productModel.updateOne({...scope,status:'active',deletedAt:null,stock:v.systemQuantity,updatedAt:new Date(v.observedUpdatedAt)},{$set:{stock:physicalCount,updatedAt:new Date(Math.max(Date.now(),product.updatedAt!.getTime()+1))}},{session,timestamps:false,runValidators:true}).exec();
+        if(write.modifiedCount!==1)throw new ConflictException('Stock snapshot changed; recount required');
+        if(variance!==0){
+          await this.adjustmentModel.create([{shopId:tenant,productId:pid,quantityChange:variance,reason:'correction',adjustedBy:actor,mutationId:'correction:stocktake:'+String(recordId),notes:v.notes||undefined}],{session});
+        }
+        await this.reconciliationModel.create([{_id:recordId,shopId:tenant,productId:pid,systemQuantity:v.systemQuantity,physicalCount,variance,reconciliationDate:new Date(),reconcililedBy:actor,notes:v.notes||undefined,requestId:v.requestId,observedUpdatedAt:new Date(v.observedUpdatedAt)}],{session});
+      },{readConcern:{level:'snapshot'},writeConcern:{w:'majority'}});
+    }catch(error){
+      // A concurrent same-key winner or an ambiguous commit may already
+      // have persisted the complete transaction. Verify its exact intent.
+      const winner=await this.reconciliationModel.findOne({_id:recordId,shopId:tenant}).exec();
+      if(winner)return sameIntent(winner);
+      throw error;
+    }finally{await session.endSession();}
+    const saved=await this.reconciliationModel.findOne({_id:recordId,shopId:tenant}).exec();
+    if(!saved)throw new ConflictException('Stocktake commit unconfirmed; retry identical request');
+    return sameIntent(saved);
   }
 
   async getReconciliationHistory(
