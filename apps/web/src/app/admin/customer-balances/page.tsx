@@ -1,5 +1,5 @@
 'use client';
-import { useEffect,useState } from 'react';
+import { useCallback,useEffect,useState } from 'react';
 import Link from 'next/link';
 import { Button } from '@smartduka/ui';
 import { useAuth } from '@/lib/auth-context';
@@ -45,12 +45,13 @@ function Balances(){
   }).then(data=>{if(!c.signal.aborted)setSnapshot({shopId:id,data});}).catch(()=>{if(!c.signal.aborted)setError(true);}).finally(()=>{if(!c.signal.aborted)setLoading(false);});
   return()=>c.abort();
  },[allowed,shop?.id,token,refresh]);
+ const refreshBalances=useCallback(()=>{setSnapshot(null);setRefresh(v=>v+1);},[]);
  const data=allowed&&snapshot?.shopId===shop?.id?snapshot?.data:null;
  return <main className="min-w-0 bg-background py-6"><div className="container max-w-4xl space-y-4">
  <Link href="/admin" className="text-sm font-semibold text-primary">Back to command centre</Link>
  <header className="flex flex-wrap justify-between items-start gap-3"><div><h1 className="flex items-center gap-2 text-2xl font-bold"><ReceiptText aria-hidden="true" className="h-6 w-6 text-primary"/> Customer balance review</h1><p className="text-sm text-muted-foreground mt-1">Shop-wide recorded invoices and order payment evidence.</p></div><Button variant="outline" disabled={!allowed||loading} onClick={()=>setRefresh(v=>v+1)}><RefreshCw aria-hidden="true" className="mr-2 h-4 w-4"/>Refresh</Button></header>
  <POSHomeNotice title={cashRecordingEnabled?'Recorded payment evidence':'Review only'}>Recorded amounts are not independent proof of payment or enforceable debt. Do not collect a payment solely from this page. {cashRecordingEnabled?'The cash form records money already received; it does not initiate a payment or create revenue.':'No payment or revenue changes are made here.'}</POSHomeNotice>
- {cashRecordingEnabled&&allowed&&token&&shop?.id&&user?.sub&&<InvoiceCashRepayment key={shop.id+':'+user.sub} rows={!loading&&!error&&data?data.invoices:[]} shopId={shop.id} actor={user.sub} token={token} onSaved={()=>{setSnapshot(null);setRefresh(v=>v+1);}}/>}
+ {cashRecordingEnabled&&allowed&&token&&shop?.id&&user?.sub&&<InvoiceCashRepayment key={shop.id+':'+user.sub} rows={!loading&&!error&&data?data.invoices:[]} shopId={shop.id} actor={user.sub} token={token} onSaved={refreshBalances}/>}
  {!allowed?<POSHomeNotice title="Unavailable">An active shop admin account is required.</POSHomeNotice>:loading?<p role="status">Checking business records…</p>:error||!data?<POSHomeNotice title="Balance records unavailable" tone="warning">Refresh to retry. Unavailable is not zero.</POSHomeNotice>:<>
  <p className="text-sm text-muted-foreground">{data.linkedInvoiceCount} issued order-linked invoices excluded from standalone invoice review to prevent counting order copies twice. No combined debt total is calculated.</p>
  <ReviewRows rows={data.invoices} invoice truncated={data.invoiceTruncated}/>
