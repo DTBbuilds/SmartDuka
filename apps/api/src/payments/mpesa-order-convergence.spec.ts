@@ -340,6 +340,39 @@ describe('P0-3E mpesa order/payment convergence', () => {
     });
   });
 
+  describe('SD-INTEGRITY-002 confirmed record recovery', () => {
+    it('recovers an interrupted order update on repeated confirmed delivery', async () => {
+      await boot({customerId:new Types.ObjectId(CUSTOMER)});
+      orderUpdateOne.mockRejectedValueOnce(new Error('simulated interruption'));
+      await paymentTxnService.createTransaction(mpesaDto());
+      expect(orderDoc.status).toBe('pending');
+      expect(payTxnStore.size).toBe(1);
+      await paymentTxnService.createTransaction(mpesaDto());
+      await paymentTxnService.createTransaction(mpesaDto());
+      expect(orderDoc.status).toBe('completed');
+      expect(payTxnStore.size).toBe(1);
+      expect(earnPoints).toHaveBeenCalledTimes(1);
+      expect(updatePurchaseStats).toHaveBeenCalledTimes(1);
+      expect(updateStock).not.toHaveBeenCalled();
+    });
+    it('does not reapply a partial payment on replay', async () => {
+      await boot();
+      const partial = mpesaDto({amount:600});
+      await paymentTxnService.createTransaction(partial);
+      await paymentTxnService.createTransaction(partial);
+      expect(orderDoc.status).toBe('pending');
+      expect(orderDoc.paymentStatus).toBe('partial');
+      expect(payTxnStore.size).toBe(1);
+    });
+    it('does not count embedded cash tender twice while external payment is pending', async () => {
+      await boot({payments:[{method:'cash',amount:600,status:'completed'},{method:'mpesa',amount:400,status:'pending'}],paymentStatus:'partial'});
+      await paymentTxnService.createTransaction(mpesaDto({paymentMethod:'cash',amount:600,mpesaTransactionId:undefined,mpesaReceiptNumber:undefined}));
+      expect(orderDoc.status).toBe('pending');
+      expect(orderDoc.paymentStatus).toBe('partial');
+      expect(orderUpdateOne).not.toHaveBeenCalled();
+    });
+  });
+
   describe('duplicate callback safety', () => {
     it('same success callback x5 -> one PaymentTransaction, side effects once', async () => {
       await boot({ customerId: new Types.ObjectId(CUSTOMER) });
