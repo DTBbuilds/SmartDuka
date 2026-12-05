@@ -85,7 +85,7 @@ const STATUS_CONFIG = {
     bgColor: 'bg-red-50',
     borderColor: 'border-red-200',
     icon: XCircle,
-    description: 'Already expired - dispose immediately',
+    description: 'Recorded date has passed — verify physical stock',
   },
   critical: {
     label: 'Critical',
@@ -215,23 +215,11 @@ export function ExpiryDashboard({ shopId }: ExpiryDashboardProps) {
     a.click();
   };
 
-  const handleDispose = async (productId: string) => {
-    try {
-      const response = await api.post(`/inventory/${productId}/dispose`, {
-        reason: 'Expired',
-        method: 'write_off',
-      }) as Response;
-
-      if (response.ok) {
-        setProducts(products.filter((p) => p._id !== productId));
-        setShowDisposeDialog(false);
-        setSelectedProduct(null);
-      }
-    } catch (error) {
-      console.error('Failed to dispose product:', error);
-    }
+  const handleDispose = async (_productId: string) => {
+    // The old endpoint returned success without changing stock.
+    // Preserve the visible record and send the owner to the review workflow.
+    window.location.assign('/admin/inventory-risk');
   };
-
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -521,7 +509,7 @@ export function ExpiryDashboard({ shopId }: ExpiryDashboardProps) {
               onClick={() => selectedProduct && handleDispose(selectedProduct._id)}
             >
               <Trash2 className="h-4 w-4 mr-2" />
-              Dispose & Write Off
+              Open inventory risk review
             </Button>
           </DialogFooter>
         </DialogContent>

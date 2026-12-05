@@ -1,5 +1,6 @@
 import {
   Controller,
+  ConflictException,
   Get,
   Post,
   Body,
@@ -90,16 +91,8 @@ export class ExpiryTrackingController {
     @Param('id') productId: string,
     @Body() body: { reason?: string; method?: string },
   ) {
-    // This will be implemented with inventory adjustment service
-    // For now, return a placeholder response
-    return {
-      success: true,
-      message: 'Product marked for disposal',
-      productId,
-      disposedBy: req.user.userId,
-      reason: body.reason || 'Expired',
-      method: body.method || 'write_off',
-      timestamp: new Date().toISOString(),
-    };
+    // No durable write-off has been performed. Never acknowledge disposal
+    // until the canonical inventory mutation and audit are established.
+    throw new ConflictException('Disposal is not implemented; review the inventory record and use the authorized stock adjustment workflow');
   }
 }
