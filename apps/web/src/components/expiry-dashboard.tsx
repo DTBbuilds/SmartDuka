@@ -480,11 +480,10 @@ export function ExpiryDashboard({ shopId }: ExpiryDashboardProps) {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-red-600">
               <Trash2 className="h-5 w-5" />
-              Dispose Expired Product
+              Review recorded expiry
             </DialogTitle>
             <DialogDescription>
-              This action will write off {selectedProduct?.stock} units of {selectedProduct?.name} from inventory.
-              This cannot be undone.
+              Open the inventory risk review to verify the recorded date and physical batch. This action does not change inventory.
             </DialogDescription>
           </DialogHeader>
           <div className="bg-red-50 border border-red-200 rounded-lg p-4">
@@ -497,7 +496,7 @@ export function ExpiryDashboard({ shopId }: ExpiryDashboardProps) {
               <br />
               <strong>Expired:</strong> {selectedProduct?.expiryDate && new Date(selectedProduct.expiryDate).toLocaleDateString()}
               <br />
-              <strong>Value:</strong> KSh {selectedProduct && (selectedProduct.cost * selectedProduct.stock).toLocaleString()}
+              <strong>Historical loss value:</strong> Unavailable
             </div>
           </div>
           <DialogFooter>
@@ -547,9 +546,9 @@ export function ExpiryDashboard({ shopId }: ExpiryDashboardProps) {
                   <div className="text-xs text-muted-foreground">Before expiry</div>
                 </div>
                 <div className="p-3 border rounded-lg">
-                  <div className="text-sm font-medium text-gray-600">Auto-Dispose</div>
-                  <div className="text-2xl font-bold">0 days</div>
-                  <div className="text-xs text-muted-foreground">On expiry date</div>
+                  <div className="text-sm font-medium text-gray-600">Auto-disposal</div>
+                  <div className="text-2xl font-bold">Disabled</div>
+                  <div className="text-xs text-muted-foreground">Physical review required</div>
                 </div>
               </div>
             </div>
