@@ -1,7 +1,8 @@
 import { CURRENCIES } from '../common/currency';
+import { invoiceCashBalance } from '../sales/invoice-repayment-facts';
 
-type Payment = { amount?:number; status?:string; approvalStatus?:string; date?:Date; method?:string };
-type RecordLike = { _id:unknown; currencySource?:string; invoiceNumber?:string; orderNumber?:string; customerName?:string; currency?:string; total?:number; amountPaid?:number; amountDue?:number; payments?:Payment[]; dueDate?:Date; status?:string; paymentStatus?:string; refunds?:{status?:string}[] };
+type Payment = { paymentId?:string; amount?:number; status?:string; approvalStatus?:string; date?:Date; method?:string };
+type RecordLike = { _id:unknown; type?:string; orderId?:unknown; repaymentRevision?:number; currencySource?:string; invoiceNumber?:string; orderNumber?:string; customerName?:string; currency?:string; total?:number; amountPaid?:number; amountDue?:number; payments?:Payment[]; dueDate?:Date; status?:string; paymentStatus?:string; refunds?:{status?:string}[] };
 const amount = (v:unknown):v is number => typeof v==='number' && Number.isFinite(v) && v>=0;
 const round = (n:number)=>Math.round((n+Number.EPSILON)*100)/100;
 const currencyValid = (v:unknown):v is string=>typeof v==='string'&&Object.prototype.hasOwnProperty.call(CURRENCIES,v);
@@ -37,5 +38,6 @@ export function reviewBalance(row:RecordLike,kind:'invoice'|'order',shopCurrency
  if(kind==='order'&&row.refunds?.some(r=>r.status==='completed'||r.status==='manual_required'))flags.push('refund_review');
  if(kind==='order'&&row.status==='completed'&&((row.paymentStatus==='paid'&&balance!==0)||(row.paymentStatus!=='paid'&&balance===0)))flags.push('order_status_review');
  const safe=currency!==null&&flags.length===0&&balance!==null;
- return {id:String(row._id),number:row.invoiceNumber??row.orderNumber??'Unknown',customer:row.customerName?.trim()||'Unnamed customer',currency,total,recordedPaid:paid,balance:safe?balance:null,recordedDue:kind==='invoice'&&amount(row.amountDue)?round(row.amountDue):null,status:row.status??'unknown',paymentStatus:row.paymentStatus??'unknown',dueDate:validDate(row.dueDate),flags,history:paymentHistory(payments,kind),historyTruncated:payments.length>50};
+ const repaymentEligible=kind==='invoice'&&safe&&currency===shopCurrency&&invoiceCashBalance(row)!==null;
+ return {repaymentEligible,id:String(row._id),number:row.invoiceNumber??row.orderNumber??'Unknown',customer:row.customerName?.trim()||'Unnamed customer',currency,total,recordedPaid:paid,balance:safe?balance:null,recordedDue:kind==='invoice'&&amount(row.amountDue)?round(row.amountDue):null,status:row.status??'unknown',paymentStatus:row.paymentStatus??'unknown',dueDate:validDate(row.dueDate),flags,history:paymentHistory(payments,kind),historyTruncated:payments.length>50};
 }
