@@ -21,7 +21,8 @@ describe('invoice repayment authority on disposable MongoDB',()=>{
   orders=connection.model<OrderDocument>(Order.name,OrderSchema);
   await invoices.init();
   // Minimal tenant fixtures are intentionally isolated from registration workflows.
-  await shops.collection.insertMany([{_id:SHOP,status:'active',currency:'AUD'},{_id:OTHER,status:'active',currency:'AUD'}] as any);
+  await shops.init();
+  await shops.collection.insertMany([{_id:SHOP,status:'active',currency:'AUD',email:'shop-a@example.test',phone:'test-a',shopId:'TEST-A'},{_id:OTHER,status:'active',currency:'AUD',email:'shop-b@example.test',phone:'test-b',shopId:'TEST-B'}] as any);
   service=new InvoiceService(invoices,orders,{} as any,shops);
  });
  afterAll(async()=>{await connection?.close();await mongo?.stop();});
