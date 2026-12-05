@@ -5,6 +5,10 @@ import { Button } from '@smartduka/ui';
 import { useAuth } from '@/lib/auth-context';
 import { AuthGuard } from '@/components/auth-guard';
 import { POSHomeNotice } from '@/components/pos-home-ui';
+import { InvoiceCashRepayment } from '@/components/invoice-cash-repayment';
+
+// Opt-in for controlled acceptance; production remains read-only by default.
+const cashRecordingEnabled=process.env.NEXT_PUBLIC_INVOICE_CASH_REPAYMENT_ENABLED==='true';
 import { config } from '@/lib/config';
 import { CURRENCIES,formatMoney } from '@/lib/currency';
 import { ReceiptText,RefreshCw } from 'lucide-react';
@@ -20,7 +24,7 @@ function ReviewRows({rows,invoice,truncated}:{rows:Row[];invoice:boolean;truncat
   {rows.length===0?<p className="text-sm text-muted-foreground">No matching records found.</p>:<ul className="divide-y divide-border">{rows.map(r=><li key={r.id} className="py-3 space-y-2">
     <div className="flex flex-wrap justify-between gap-2"><div><p className="font-semibold">{r.customer}</p><p className="text-xs text-muted-foreground">{r.number} · {r.status} · {r.paymentStatus}</p></div><div className="text-right"><p className="text-xs text-muted-foreground">Recorded balance</p><p className="font-bold">{money(r.balance,r.currency)}</p></div></div>
     <div className="grid grid-cols-2 gap-2 text-sm"><div><p className="text-xs text-muted-foreground">Recorded total</p>{money(r.total,r.currency)}</div><div><p className="text-xs text-muted-foreground">Recorded approved / completed payments</p>{money(r.recordedPaid,r.currency)}</div></div>
-    {invoice&&<p className="text-xs font-medium text-muted-foreground">{r.repaymentEligible===true?'Invoice passes repayment eligibility checks. Recording remains unavailable.':'Repayment unavailable — invoice requires review or eligibility has not been verified.'}</p>}
+    {invoice&&<p className="text-xs font-medium text-muted-foreground">{r.repaymentEligible===true?'Invoice passes repayment eligibility checks.':'Repayment unavailable — invoice requires review or eligibility has not been verified.'}</p>}
     {r.dueDate&&<p className="text-xs text-muted-foreground">Invoice due date: {r.dueDate.slice(0,10)}</p>}
     {r.flags.length>0&&<p className="text-sm text-muted-foreground">Review: {r.flags.map(f=>reasons[f]??f).join('; ')}</p>}
     <details className="text-sm"><summary className="cursor-pointer min-h-11 py-2 font-medium text-primary">Payment history ({r.history.length}{r.historyTruncated?'+':''})</summary>{r.history.length===0?<p className="text-xs text-muted-foreground">No payment entries returned.</p>:<ul className="space-y-2">{r.history.map((p,i)=><li key={i} className="flex justify-between gap-2 text-xs"><span>{p.method} · {p.status}{p.date?' · '+p.date.slice(0,10):''}</span><span>{money(p.amount,r.currency)}</span></li>)}</ul>}{r.historyTruncated&&<p className="text-xs text-muted-foreground">Only the first 50 payment entries shown.</p>}</details>
@@ -28,9 +32,9 @@ function ReviewRows({rows,invoice,truncated}:{rows:Row[];invoice:boolean;truncat
  </section>;
 }
 function Balances(){
- const {token,shop,isDemoMode}=useAuth();
+ const {token,shop,user,isDemoMode}=useAuth();
  const [snapshot,setSnapshot]=useState<{shopId:string;data:Snapshot}|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState(false),[refresh,setRefresh]=useState(0);
- const allowed=!!token&&!!shop?.id&&shop.status==='active'&&!isDemoMode;
+ const allowed=!!token&&!!shop?.id&&shop.status==='active'&&!isDemoMode&&user?.role==='admin'&&user.shopId===shop.id;
  useEffect(()=>{
   setSnapshot(null);setError(false);if(!allowed||!shop?.id){setLoading(false);return;}
   const id=shop.id,c=new AbortController();setLoading(true);
@@ -45,7 +49,8 @@ function Balances(){
  return <main className="min-w-0 bg-background py-6"><div className="container max-w-4xl space-y-4">
  <Link href="/admin" className="text-sm font-semibold text-primary">Back to command centre</Link>
  <header className="flex flex-wrap justify-between items-start gap-3"><div><h1 className="flex items-center gap-2 text-2xl font-bold"><ReceiptText aria-hidden="true" className="h-6 w-6 text-primary"/> Customer balance review</h1><p className="text-sm text-muted-foreground mt-1">Shop-wide recorded invoices and order payment evidence.</p></div><Button variant="outline" disabled={!allowed||loading} onClick={()=>setRefresh(v=>v+1)}><RefreshCw aria-hidden="true" className="mr-2 h-4 w-4"/>Refresh</Button></header>
- <POSHomeNotice title="Review only">Recorded amounts are not independent proof of payment or enforceable debt. Do not collect a payment solely from this page. No payment or revenue changes are made here.</POSHomeNotice>
+ <POSHomeNotice title={cashRecordingEnabled?'Recorded payment evidence':'Review only'}>Recorded amounts are not independent proof of payment or enforceable debt. Do not collect a payment solely from this page. {cashRecordingEnabled?'The cash form records money already received; it does not initiate a payment or create revenue.':'No payment or revenue changes are made here.'}</POSHomeNotice>
+ {cashRecordingEnabled&&allowed&&token&&shop?.id&&user?.sub&&<InvoiceCashRepayment key={shop.id+':'+user.sub} rows={!loading&&!error&&data?data.invoices:[]} shopId={shop.id} actor={user.sub} token={token} onSaved={()=>{setSnapshot(null);setRefresh(v=>v+1);}}/>}
  {!allowed?<POSHomeNotice title="Unavailable">An active shop admin account is required.</POSHomeNotice>:loading?<p role="status">Checking business records…</p>:error||!data?<POSHomeNotice title="Balance records unavailable" tone="warning">Refresh to retry. Unavailable is not zero.</POSHomeNotice>:<>
  <p className="text-sm text-muted-foreground">{data.linkedInvoiceCount} issued order-linked invoices excluded from standalone invoice review to prevent counting order copies twice. No combined debt total is calculated.</p>
  <ReviewRows rows={data.invoices} invoice truncated={data.invoiceTruncated}/>
