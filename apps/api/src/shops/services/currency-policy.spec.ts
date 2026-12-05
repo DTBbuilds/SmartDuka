@@ -31,6 +31,7 @@ describe('QUALITY-CORE1 currency immutability policy', () => {
       purchaseModel: jest.fn().mockResolvedValue(existing.purchases ?? null),
       shiftModel: jest.fn().mockResolvedValue(existing.shifts ?? null),
       expenseModel: jest.fn().mockResolvedValue(existing.expenses ?? null),
+      invoiceModel: jest.fn().mockResolvedValue(existing.customerInvoices ?? null),
     };
     service = new CurrencyPolicyService(
       { exists: existsMocks.orderModel } as any,
@@ -38,6 +39,7 @@ describe('QUALITY-CORE1 currency immutability policy', () => {
       { exists: existsMocks.purchaseModel } as any,
       { exists: existsMocks.shiftModel } as any,
       { exists: existsMocks.expenseModel } as any,
+      { exists: existsMocks.invoiceModel } as any,
     );
   }
 
@@ -65,6 +67,12 @@ describe('QUALITY-CORE1 currency immutability policy', () => {
       await expect(
         service.assertCurrencyChangeAllowed(SHOP, 'KES', 'TZS'),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('a customer invoice locks currency even without a POS order', async () => {
+      boot({ customerInvoices: true });
+      await expect(service.assertCurrencyChangeAllowed(SHOP, 'KES', 'AUD')).rejects.toThrow(BadRequestException);
+      expect(existsMocks.invoiceModel).toHaveBeenCalledWith({shopId:expect.anything()});
     });
 
     it('an expense locks the currency even after a correction', async () => {

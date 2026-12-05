@@ -1,4 +1,5 @@
 import { Expense, ExpenseSchema } from '../financial/expense.schema';
+import { Invoice, InvoiceSchema } from '../sales/schemas/invoice.schema';
 import { Module, forwardRef } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { Shop, ShopSchema } from './schemas/shop.schema';
@@ -26,6 +27,7 @@ import { Branch, BranchSchema } from '../branches/branch.schema';
     MongooseModule.forFeature([
       { name: Shop.name, schema: ShopSchema },
       { name: Expense.name, schema: ExpenseSchema },
+      { name: Invoice.name, schema: InvoiceSchema },
       { name: ReceiptSettings.name, schema: ReceiptSettingsSchema },
       // QUALITY-CORE1 P1-B: financial-record evidence for the currency policy
       { name: Order.name, schema: OrderSchema },
