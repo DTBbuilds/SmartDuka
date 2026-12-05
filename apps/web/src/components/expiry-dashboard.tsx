@@ -85,7 +85,7 @@ const STATUS_CONFIG = {
     bgColor: 'bg-red-50',
     borderColor: 'border-red-200',
     icon: XCircle,
-    description: 'Already expired - dispose immediately',
+    description: 'Recorded date has passed — verify physical stock',
   },
   critical: {
     label: 'Critical',
@@ -215,23 +215,11 @@ export function ExpiryDashboard({ shopId }: ExpiryDashboardProps) {
     a.click();
   };
 
-  const handleDispose = async (productId: string) => {
-    try {
-      const response = await api.post(`/inventory/${productId}/dispose`, {
-        reason: 'Expired',
-        method: 'write_off',
-      }) as Response;
-
-      if (response.ok) {
-        setProducts(products.filter((p) => p._id !== productId));
-        setShowDisposeDialog(false);
-        setSelectedProduct(null);
-      }
-    } catch (error) {
-      console.error('Failed to dispose product:', error);
-    }
+  const handleDispose = async (_productId: string) => {
+    // The old endpoint returned success without changing stock.
+    // Preserve the visible record and send the owner to the review workflow.
+    window.location.assign('/admin/inventory-risk');
   };
-
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -492,11 +480,10 @@ export function ExpiryDashboard({ shopId }: ExpiryDashboardProps) {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-red-600">
               <Trash2 className="h-5 w-5" />
-              Dispose Expired Product
+              Review recorded expiry
             </DialogTitle>
             <DialogDescription>
-              This action will write off {selectedProduct?.stock} units of {selectedProduct?.name} from inventory.
-              This cannot be undone.
+              Open the inventory risk review to verify the recorded date and physical batch. This action does not change inventory.
             </DialogDescription>
           </DialogHeader>
           <div className="bg-red-50 border border-red-200 rounded-lg p-4">
@@ -509,7 +496,7 @@ export function ExpiryDashboard({ shopId }: ExpiryDashboardProps) {
               <br />
               <strong>Expired:</strong> {selectedProduct?.expiryDate && new Date(selectedProduct.expiryDate).toLocaleDateString()}
               <br />
-              <strong>Value:</strong> KSh {selectedProduct && (selectedProduct.cost * selectedProduct.stock).toLocaleString()}
+              <strong>Historical loss value:</strong> Unavailable
             </div>
           </div>
           <DialogFooter>
@@ -521,7 +508,7 @@ export function ExpiryDashboard({ shopId }: ExpiryDashboardProps) {
               onClick={() => selectedProduct && handleDispose(selectedProduct._id)}
             >
               <Trash2 className="h-4 w-4 mr-2" />
-              Dispose & Write Off
+              Open inventory risk review
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -559,9 +546,9 @@ export function ExpiryDashboard({ shopId }: ExpiryDashboardProps) {
                   <div className="text-xs text-muted-foreground">Before expiry</div>
                 </div>
                 <div className="p-3 border rounded-lg">
-                  <div className="text-sm font-medium text-gray-600">Auto-Dispose</div>
-                  <div className="text-2xl font-bold">0 days</div>
-                  <div className="text-xs text-muted-foreground">On expiry date</div>
+                  <div className="text-sm font-medium text-gray-600">Auto-disposal</div>
+                  <div className="text-2xl font-bold">Disabled</div>
+                  <div className="text-xs text-muted-foreground">Physical review required</div>
                 </div>
               </div>
             </div>

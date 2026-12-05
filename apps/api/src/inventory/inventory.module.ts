@@ -4,6 +4,10 @@ import { InventoryService } from './inventory.service';
 import { InventoryController } from './inventory.controller';
 import { CategorySuggestionService } from './services/category-suggestion.service';
 import { ExpiryTrackingService } from './services/expiry-tracking.service';
+import { InventoryRiskService } from './services/inventory-risk.service';
+import { InventoryRiskController } from './controllers/inventory-risk.controller';
+import { Shop, ShopSchema } from '../shops/schemas/shop.schema';
+import { Branch, BranchSchema } from '../branches/branch.schema';
 import { ExpiryTrackingController } from './controllers/expiry-tracking.controller';
 import { Product, ProductSchema } from './schemas/product.schema';
 import { Category, CategorySchema } from './schemas/category.schema';
@@ -21,12 +25,14 @@ import { CloudinaryModule } from '../cloudinary/cloudinary.module';
       { name: StockAdjustment.name, schema: StockAdjustmentSchema },
       { name: StockReconciliation.name, schema: StockReconciliationSchema },
       { name: Order.name, schema: OrderSchema },
+      { name: Shop.name, schema: ShopSchema },
+      { name: Branch.name, schema: BranchSchema },
     ]),
     forwardRef(() => SubscriptionsModule),
     CloudinaryModule,
   ],
-  providers: [InventoryService, CategorySuggestionService, ExpiryTrackingService],
-  controllers: [InventoryController, ExpiryTrackingController],
+  providers: [InventoryService, CategorySuggestionService, ExpiryTrackingService, InventoryRiskService],
+  controllers: [InventoryController, ExpiryTrackingController, InventoryRiskController],
   exports: [InventoryService, CategorySuggestionService, ExpiryTrackingService],
 })
 export class InventoryModule {}

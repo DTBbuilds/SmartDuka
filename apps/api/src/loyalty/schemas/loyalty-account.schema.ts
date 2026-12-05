@@ -14,6 +14,10 @@ export class PointsTransaction {
   @Prop()
   reason?: string;
 
+  // Canonical order identity for newly recorded purchase earnings.
+  @Prop()
+  orderId?: string;
+
   @Prop({ required: true })
   createdAt: Date;
 }

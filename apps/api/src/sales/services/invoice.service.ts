@@ -1,12 +1,15 @@
-import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ConflictException, ForbiddenException, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { nanoid } from 'nanoid';
-import { Invoice, InvoiceDocument, PaymentApprovalStatus } from '../schemas/invoice.schema';
+import { Invoice, InvoiceDocument } from '../schemas/invoice.schema';
 import { Order, OrderDocument } from '../schemas/order.schema';
 import { CreateInvoiceDto, RecordPaymentDto } from '../dto/invoice.dto';
 import { EmailService } from '../../notifications/email.service';
-import { formatMoney, getCurrencyConfig } from '../../common/currency';
+import { formatMoney, getCurrencyConfig, CURRENCIES } from '../../common/currency';
+import { Shop, ShopDocument } from '../../shops/schemas/shop.schema';
+import { ownedRecordFilter, requireShopObjectId } from '../../common/shop-record-scope';
+import { invoiceCashBalance, invoiceMinor } from '../invoice-repayment-facts';
 
 export interface InvoiceFilters {
   from?: string;
@@ -28,7 +31,15 @@ export class InvoiceService {
     @InjectModel(Invoice.name) private readonly invoiceModel: Model<InvoiceDocument>,
     @InjectModel(Order.name) private readonly orderModel: Model<OrderDocument>,
     private readonly emailService: EmailService,
+    @InjectModel(Shop.name) private readonly shopModel: Model<ShopDocument>,
   ) {}
+
+  private async activeCurrency(shopId: string): Promise<string> {
+    const shop = await this.shopModel.findOne({_id:requireShopObjectId(shopId)}).select('status currency').lean().exec();
+    if(!shop || shop.status !== 'active') throw new ForbiddenException('Active shop required');
+    if(!shop.currency || !Object.prototype.hasOwnProperty.call(CURRENCIES,shop.currency)) throw new ConflictException('Shop currency unavailable');
+    return shop.currency;
+  }
 
   /**
    * Generate invoice number
@@ -48,7 +59,7 @@ export class InvoiceService {
     }
 
     // Get order
-    const order = await this.orderModel.findById(dto.orderId).exec();
+    const order = await this.orderModel.findOne(ownedRecordFilter(shopId,dto.orderId)).exec();
     if (!order) {
       throw new NotFoundException('Order not found');
     }
@@ -58,6 +69,8 @@ export class InvoiceService {
       throw new BadRequestException('Order does not belong to this shop');
     }
 
+    if (!order.currency || !Object.prototype.hasOwnProperty.call(CURRENCIES,order.currency)) throw new ConflictException('Order currency needs review');
+    if (branchId && String(order.branchId) !== branchId) throw new ForbiddenException('Order branch unavailable');
     const issueDate = dto.issueDate || new Date();
     const dueDate = dto.dueDate || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 days
 
@@ -72,7 +85,7 @@ export class InvoiceService {
 
     const invoice = new this.invoiceModel({
       shopId: new Types.ObjectId(shopId),
-      branchId: branchId ? new Types.ObjectId(branchId) : undefined,
+      branchId: order.branchId,
       orderId: new Types.ObjectId(dto.orderId),
       invoiceNumber: this.generateInvoiceNumber(),
       orderNumber: order.orderNumber,
@@ -113,7 +126,8 @@ export class InvoiceService {
       notes: dto.notes || order.notes,
       terms: dto.terms,
       footerMessage: dto.footerMessage,
-      currency: 'KES',
+      currency: order.currency,
+      currencySource: 'order_snapshot',
     });
 
     const savedInvoice = await invoice.save();
@@ -135,6 +149,7 @@ export class InvoiceService {
     const issueDate = dto.issueDate || new Date();
     const dueDate = dto.dueDate || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
+    const currency = await this.activeCurrency(shopId);
     // Calculate totals
     let subtotal = 0;
     let totalTax = 0;
@@ -207,7 +222,9 @@ export class InvoiceService {
       notes: dto.notes,
       terms: dto.terms,
       footerMessage: dto.footerMessage,
-      currency: 'KES',
+      currency,
+      currencySource: 'shop_at_creation',
+      repaymentRevision: 0,
       createdBy: new Types.ObjectId(userId),
     });
 
@@ -283,170 +300,81 @@ export class InvoiceService {
    * For manual payments (bank_transfer, mpesa send money), set requiresApproval=true
    * to require super admin approval before the payment is considered complete.
    */
-  async recordPayment(shopId: string, invoiceId: string, dto: RecordPaymentDto): Promise<InvoiceDocument> {
-    const invoice = await this.getById(shopId, invoiceId);
-
-    if (invoice.status === 'cancelled' || invoice.status === 'void') {
-      throw new BadRequestException('Cannot record payment on cancelled/void invoice');
-    }
-
-    if (dto.amount <= 0) {
-      throw new BadRequestException('Payment amount must be greater than zero');
-    }
-
-    if (dto.amount > invoice.amountDue) {
-      throw new BadRequestException('Payment amount exceeds amount due');
-    }
-
-    // Determine approval status based on payment method and requiresApproval flag
-    // Manual payments (bank_transfer, mpesa send money) should require approval
-    const requiresApproval = dto.requiresApproval ?? 
-      (dto.method === 'bank_transfer' || (dto.method === 'mpesa' && dto.notes?.toLowerCase().includes('send money')));
-    
-    const approvalStatus: PaymentApprovalStatus = requiresApproval ? 'pending' : 'auto_approved';
-    const paymentId = nanoid(12);
-
-    // Add payment with approval status
-    invoice.payments.push({
-      date: dto.date || new Date(),
-      method: dto.method,
-      amount: dto.amount,
-      reference: dto.reference,
-      notes: dto.notes,
-      approvalStatus,
-      paymentId,
-    });
-
-    // Only update amounts if payment is approved
-    if (approvalStatus === 'auto_approved') {
-      invoice.amountPaid += dto.amount;
-      invoice.amountDue -= dto.amount;
-
-      // Update payment status
-      if (invoice.amountDue <= 0) {
-        invoice.paymentStatus = 'paid';
-        invoice.status = 'paid';
-        invoice.paidAt = new Date();
-      } else {
-        invoice.paymentStatus = 'partial';
+  async recordPayment(shopId: string, invoiceId: string, dto: RecordPaymentDto, actor: string): Promise<InvoiceDocument> {
+    const filter=ownedRecordFilter(shopId,invoiceId);
+    if(!actor || typeof dto.requestId!=='string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(dto.requestId)) throw new BadRequestException('Repayment request identity required');
+    if(dto.method!=='cash'||dto.requiresApproval===true) throw new ConflictException('Only already received cash is supported by this repayment workflow');
+    if(dto.date!==undefined) throw new BadRequestException('Repayments are dated when recorded');
+    if((dto.reference!==undefined&&(typeof dto.reference!=='string'||dto.reference.length>160))||(dto.notes!==undefined&&(typeof dto.notes!=='string'||dto.notes.length>160))) throw new BadRequestException('Invalid repayment details');
+    const currency=await this.activeCurrency(shopId);
+    const id=dto.requestId.toLowerCase();
+    const reference=dto.reference?.trim()||undefined,notes=dto.notes?.trim()||undefined;
+    const requested=invoiceMinor(dto.amount,dto.currency);
+    if(requested===null||requested<=0)throw new BadRequestException('Invalid repayment amount or precision');
+    for(let attempt=0;attempt<5;attempt++){
+      const invoice=await this.invoiceModel.findOne(filter).exec();
+      if(!invoice)throw new NotFoundException('Invoice not found');
+      if(invoice.currencySource!=='shop_at_creation'||invoice.orderId||invoice.type!=='sale'||invoice.currency!==dto.currency)throw new ConflictException('Invoice eligibility or currency requires review');
+      const prior=invoice.payments?.find(p=>p.paymentId===id);
+      if(prior){
+        if(prior.recordedBy!==actor||prior.method!=='cash'||prior.approvalStatus!=='auto_approved'||invoiceMinor(prior.amount,invoice.currency)!==requested||(prior.reference||undefined)!==reference||(prior.notes||undefined)!==notes)throw new ConflictException('Repayment request differs from recorded entry');
+        return invoice;
       }
+      if(currency!==invoice.currency)throw new ConflictException('Invoice and shop currency differ');
+      const evidence=invoiceCashBalance(invoice);
+      if(!evidence||requested>evidence.due)throw new ConflictException('Invoice balance or payment history requires review');
+      const nextDue=evidence.due-requested,nextPaid=evidence.paid+requested;
+      const now=new Date();
+      const scale=10**CURRENCIES[invoice.currency].decimals;
+      const updated=await this.invoiceModel.findOneAndUpdate({
+        ...filter,type:'sale',orderId:null,currencySource:'shop_at_creation',currency:invoice.currency,
+        repaymentRevision:invoice.repaymentRevision,status:invoice.status,paymentStatus:invoice.paymentStatus,
+        total:invoice.total,amountPaid:invoice.amountPaid,amountDue:invoice.amountDue,
+        'payments.paymentId':{$ne:id},
+        payments:{$not:{$elemMatch:{approvalStatus:'pending'}}},
+      },{
+        $inc:{repaymentRevision:1},
+        $push:{payments:{paymentId:id,recordedBy:actor,date:now,method:'cash',amount:requested/scale,reference,notes,approvalStatus:'auto_approved'}},
+        $set:{amountPaid:nextPaid/scale,amountDue:nextDue/scale,paymentStatus:nextDue===0?'paid':'partial',...(nextDue===0?{status:'paid',paidAt:now}:{})},
+      },{new:true,runValidators:true}).exec();
+      if(updated)return updated;
     }
-    // If pending approval, don't update amounts yet - they'll be updated when approved
-
-    return await invoice.save();
+    throw new ConflictException('Invoice changed; refresh or retry the same repayment request');
   }
 
-  /**
-   * Approve a pending payment (super admin only)
-   */
-  async approvePayment(
-    invoiceId: string, 
-    paymentId: string, 
-    approvedBy: string
-  ): Promise<InvoiceDocument> {
-    const invoice = await this.invoiceModel.findById(invoiceId).exec();
-    if (!invoice) {
-      throw new NotFoundException('Invoice not found');
-    }
-
-    const paymentIndex = invoice.payments.findIndex(p => p.paymentId === paymentId);
-    if (paymentIndex === -1) {
-      throw new NotFoundException('Payment not found');
-    }
-
-    const payment = invoice.payments[paymentIndex];
-    if (payment.approvalStatus !== 'pending') {
-      throw new BadRequestException('Payment is not pending approval');
-    }
-
-    // Update payment approval status
-    invoice.payments[paymentIndex].approvalStatus = 'approved';
-    invoice.payments[paymentIndex].approvedAt = new Date();
-    invoice.payments[paymentIndex].approvedBy = approvedBy;
-
-    // Now update the invoice amounts
-    invoice.amountPaid += payment.amount;
-    invoice.amountDue -= payment.amount;
-
-    // Update payment status
-    if (invoice.amountDue <= 0) {
-      invoice.paymentStatus = 'paid';
-      invoice.status = 'paid';
-      invoice.paidAt = new Date();
-    } else {
-      invoice.paymentStatus = 'partial';
-    }
-
-    return await invoice.save();
+  // No current HTTP caller uses these legacy approval methods. Do not
+  // silently settle an unverified receipt while provider/approval authority
+  // is still outstanding.
+  async approvePayment(_invoiceId:string,_paymentId:string,_approvedBy:string):Promise<InvoiceDocument>{
+    throw new ConflictException('Legacy invoice approval requires an audited payment review');
+  }
+  async rejectPayment(_invoiceId:string,_paymentId:string,_rejectedBy:string,_reason:string):Promise<InvoiceDocument>{
+    throw new ConflictException('Legacy invoice rejection requires an audited payment review');
   }
 
-  /**
-   * Reject a pending payment (super admin only)
-   */
-  async rejectPayment(
-    invoiceId: string, 
-    paymentId: string, 
-    rejectedBy: string,
-    reason: string
-  ): Promise<InvoiceDocument> {
-    const invoice = await this.invoiceModel.findById(invoiceId).exec();
-    if (!invoice) {
-      throw new NotFoundException('Invoice not found');
-    }
-
-    const paymentIndex = invoice.payments.findIndex(p => p.paymentId === paymentId);
-    if (paymentIndex === -1) {
-      throw new NotFoundException('Payment not found');
-    }
-
-    const payment = invoice.payments[paymentIndex];
-    if (payment.approvalStatus !== 'pending') {
-      throw new BadRequestException('Payment is not pending approval');
-    }
-
-    // Update payment approval status
-    invoice.payments[paymentIndex].approvalStatus = 'rejected';
-    invoice.payments[paymentIndex].rejectedAt = new Date();
-    invoice.payments[paymentIndex].rejectedBy = rejectedBy;
-    invoice.payments[paymentIndex].rejectionReason = reason;
-
-    // Payment amounts are not updated since payment was rejected
-
-    return await invoice.save();
+  async sendInvoice(shopId:string,invoiceId:string):Promise<InvoiceDocument>{
+    const filter=ownedRecordFilter(shopId,invoiceId);
+    const current=await this.invoiceModel.findOne(filter).exec();
+    if(!current)throw new NotFoundException('Invoice not found');
+    if(['sent','viewed','overdue','paid'].includes(current.status))return current;
+    if(current.status!=='draft'||current.paymentStatus!=='unpaid')throw new ConflictException('Invoice cannot be issued');
+    const updated=await this.invoiceModel.findOneAndUpdate({...filter,status:'draft',paymentStatus:'unpaid'},{$set:{status:'sent',sentAt:new Date()}},{new:true,runValidators:true}).exec();
+    if(!updated)throw new ConflictException('Invoice changed; refresh');
+    return updated;
   }
 
-  /**
-   * Send invoice (mark as sent)
-   */
-  async sendInvoice(shopId: string, invoiceId: string): Promise<InvoiceDocument> {
-    const invoice = await this.getById(shopId, invoiceId);
-
-    if (invoice.status === 'cancelled' || invoice.status === 'void') {
-      throw new BadRequestException('Cannot send cancelled/void invoice');
-    }
-
-    invoice.status = 'sent';
-    invoice.sentAt = new Date();
-
-    return await invoice.save();
-  }
-
-  /**
-   * Cancel invoice
-   */
-  async cancelInvoice(shopId: string, invoiceId: string, reason: string): Promise<InvoiceDocument> {
-    const invoice = await this.getById(shopId, invoiceId);
-
-    if (invoice.paymentStatus === 'paid') {
-      throw new BadRequestException('Cannot cancel paid invoice');
-    }
-
-    invoice.status = 'cancelled';
-    invoice.paymentStatus = 'cancelled';
-    invoice.cancelledAt = new Date();
-    invoice.cancelReason = reason;
-
-    return await invoice.save();
+  async cancelInvoice(shopId:string,invoiceId:string,reason:string):Promise<InvoiceDocument>{
+    const filter=ownedRecordFilter(shopId,invoiceId);
+    if(typeof reason!=='string'||!reason.trim()||reason.length>160)throw new BadRequestException('Cancellation reason required');
+    const updated=await this.invoiceModel.findOneAndUpdate({
+      ...filter,status:{$in:['draft','sent','viewed','overdue']},paymentStatus:'unpaid',amountPaid:0,
+      payments:{$size:0},
+    },{$set:{status:'cancelled',paymentStatus:'cancelled',cancelledAt:new Date(),cancelReason:reason.trim()}},{new:true,runValidators:true}).exec();
+    if(updated)return updated;
+    const current=await this.invoiceModel.findOne(filter).exec();
+    if(!current)throw new NotFoundException('Invoice not found');
+    if(current.status==='cancelled'&&current.cancelReason===reason.trim())return current;
+    throw new ConflictException('Invoice has payment evidence or is not cancellable');
   }
 
   /**
