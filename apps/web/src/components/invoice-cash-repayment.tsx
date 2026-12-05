@@ -13,21 +13,28 @@ export function InvoiceCashRepayment({rows,shopId,actor,token,onSaved}:{rows:Rep
  const [selected,setSelected]=useState(''),[amount,setAmount]=useState(''),[confirmed,setConfirmed]=useState(false);
  const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
  const locked=useRef(false);
+ const generation=useRef<string|null>(null);
+ const generationKey=key+':generation';
  const eligible=rows.filter(r=>r.repaymentEligible===true&&r.currency&&typeof r.balance==='number'&&r.balance>0);
  const row=eligible.find(r=>r.id===selected);
  useEffect(()=>{
    function restore(){
      try{
        const saved=localStorage.getItem(key);
+       generation.current=localStorage.getItem(generationKey);
        setPending(saved?restoreRepayment(saved):null);
        setReady(typeof navigator.locks?.request==='function'&&typeof crypto.randomUUID==='function');
      }catch{setReady(false);setError('Saved repayment could not be restored. Review invoice history before recording again.');}
    }
    restore();
-   function changed(event:StorageEvent){if(event.key===key||event.key===null)restore();}
+   function changed(event:StorageEvent){
+     if(event.key!==key&&event.key!==generationKey&&event.key!==null)return;
+     setSelected('');setAmount('');setConfirmed(false);
+     restore();onSaved();
+   }
    window.addEventListener('storage',changed);
    return()=>window.removeEventListener('storage',changed);
- },[key]);
+ },[key,generationKey,onSaved]);
  async function submit(event:FormEvent){
    event.preventDefault();
    if(!ready||locked.current||(!pending&&(!row||!confirmed)))return;
@@ -44,7 +51,15 @@ export function InvoiceCashRepayment({rows,shopId,actor,token,onSaved}:{rows:Rep
        }else{
          if(pending)throw new Error('Saved request changed in another tab. Refresh and review invoice history.');
          if(!row||!confirmed)return;
+         if(localStorage.getItem(generationKey)!==generation.current){
+           generation.current=localStorage.getItem(generationKey);
+           setSelected('');setAmount('');setConfirmed(false);onSaved();
+           throw new Error('Another tab changed the repayment record. Review the refreshed balance and confirm again.');
+         }
          draft=makeRepayment(row,amount,crypto.randomUUID());
+         // Invalidate confirmations in other tabs even after the pending draft is removed.
+         localStorage.setItem(generationKey,draft.requestId);
+         generation.current=draft.requestId;
          localStorage.setItem(key,JSON.stringify(draft));
          setPending(draft);
        }
