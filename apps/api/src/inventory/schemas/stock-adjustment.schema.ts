@@ -49,6 +49,35 @@ export class StockAdjustment {
    */
   @Prop({ required: false })
   mutationId?: string;
+
+  // E6: only transaction-authorized write-offs have this evidence.
+  @Prop({ type: String })
+  writeOffRequestId?: string;
+
+  @Prop({ type: String })
+  lossReason?: string;
+
+  @Prop({ type: String })
+  productNameSnapshot?: string;
+
+  @Prop({ type: Number })
+  stockBefore?: number;
+
+  @Prop({ type: Date })
+  observedUpdatedAt?: Date;
+
+  @Prop({ type: String })
+  currencySnapshot?: string;
+
+  @Prop({ type: Number })
+  currencyDecimals?: number;
+
+  @Prop({ type: Number, default: undefined })
+  unitCostMinor?: number | null;
+
+  @Prop({ type: Number, default: undefined })
+  lossMinor?: number | null;
+
 }
 
 export const StockAdjustmentSchema =
