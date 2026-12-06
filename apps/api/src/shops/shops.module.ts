@@ -1,3 +1,4 @@
+import { StockAdjustment, StockAdjustmentSchema } from '../inventory/schemas/stock-adjustment.schema';
 import { Expense, ExpenseSchema } from '../financial/expense.schema';
 import { Invoice, InvoiceSchema } from '../sales/schemas/invoice.schema';
 import { Module, forwardRef } from '@nestjs/common';
@@ -26,6 +27,7 @@ import { Branch, BranchSchema } from '../branches/branch.schema';
   imports: [
     MongooseModule.forFeature([
       { name: Shop.name, schema: ShopSchema },
+      { name: StockAdjustment.name, schema: StockAdjustmentSchema },
       { name: Expense.name, schema: ExpenseSchema },
       { name: Invoice.name, schema: InvoiceSchema },
       { name: ReceiptSettings.name, schema: ReceiptSettingsSchema },
