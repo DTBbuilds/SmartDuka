@@ -56,7 +56,7 @@ export class WriteOffService {
   const lookup=()=>this.audits.findOne({_id:id,shopId:tenant}).exec();
   const witness=(r:StockAdjustmentDocument)=>{
    if(String(r.productId)!==String(scope._id)||String(r.adjustedBy)!==String(actor)||r.writeOffRequestId!==v.requestId||r.quantityChange!==-v.quantity||r.lossReason!==v.reason||r.stockBefore!==v.systemQuantity||r.observedUpdatedAt?.toISOString()!==v.observedUpdatedAt||r.currencySnapshot!==v.currency||r.unitCostMinor!==v.unitCostMinor||r.lossMinor!==loss||(r.notes??'')!==v.notes)throw new ConflictException('Write-off request differs from recorded intent');
-   return {id:String(r._id),requestId:r.writeOffRequestId,productId:String(r.productId),quantity:-r.quantityChange,reason:r.lossReason,stockBefore:r.stockBefore,currency:r.currencySnapshot,currencyDecimals:r.currencyDecimals,unitCostMinor:r.unitCostMinor,lossMinor:r.lossMinor,observedUpdatedAt:r.observedUpdatedAt?.toISOString(),notes:r.notes??''};
+   return {id:String(r._id),requestId:r.writeOffRequestId,actorId:String(r.adjustedBy),productId:String(r.productId),quantity:-r.quantityChange,reason:r.lossReason,stockBefore:r.stockBefore,currency:r.currencySnapshot,currencyDecimals:r.currencyDecimals,unitCostMinor:r.unitCostMinor,lossMinor:r.lossMinor,observedUpdatedAt:r.observedUpdatedAt?.toISOString(),notes:r.notes??''};
   };
   const prior=await lookup();if(prior)return witness(prior);
   const session=await this.products.db.startSession();
