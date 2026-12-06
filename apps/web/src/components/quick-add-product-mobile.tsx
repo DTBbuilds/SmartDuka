@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { CategorySelectWithCreate } from './category-select-with-create';
 import { BarcodeScannerUnified } from './barcode-scanner-unified';
+import { formatMoney } from '@/lib/currency';
 
 interface Category {
   _id: string;
@@ -31,6 +32,7 @@ interface QuickAddProductMobileProps {
   onClose?: () => void;
   token: string;
   isLoading?: boolean;
+  currency?: string;
 }
 
 type Step = 'scan' | 'details' | 'pricing' | 'review';
@@ -48,7 +50,8 @@ export function QuickAddProductMobile({
   onCategoryCreated, 
   onClose,
   token, 
-  isLoading = false 
+  isLoading = false,
+  currency
 }: QuickAddProductMobileProps) {
   const [currentStep, setCurrentStep] = useState<Step>('scan');
   const [formData, setFormData] = useState({
@@ -324,9 +327,9 @@ export function QuickAddProductMobile({
           {currentStep === 'pricing' && (
             <div className="space-y-5">
               <div className="space-y-2">
-                <Label className="text-base font-medium">Selling Price (Ksh) *</Label>
+                <Label className="text-base font-medium">Selling Price{currency ? ` (${currency})` : ''} *</Label>
                 <div className="relative">
-                  <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 text-lg">Ksh</span>
+                  <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 text-lg">{currency || ''}</span>
                   <Input
                     ref={priceInputRef}
                     type="number"
@@ -343,7 +346,7 @@ export function QuickAddProductMobile({
               <div className="space-y-2">
                 <Label className="text-base font-medium">Cost Price (Optional)</Label>
                 <div className="relative">
-                  <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500">Ksh</span>
+                  <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500">{currency || ''}</span>
                   <Input
                     type="number"
                     placeholder="0.00"
@@ -357,7 +360,7 @@ export function QuickAddProductMobile({
                 {margin && (
                   <p className="text-sm text-green-600 dark:text-green-400 flex items-center gap-1">
                     <Sparkles className="h-4 w-4" />
-                    Profit margin: {margin}% (Ksh {(formData.price - formData.cost).toFixed(2)})
+                    Profit margin: {margin}% ({formatMoney(formData.price - formData.cost, currency)})
                   </p>
                 )}
               </div>
@@ -408,12 +411,12 @@ export function QuickAddProductMobile({
                 )}
                 <div className="flex justify-between items-center py-2 border-b dark:border-gray-700">
                   <span className="text-gray-500">Price</span>
-                  <span className="font-bold text-lg text-green-600">Ksh {formData.price.toFixed(2)}</span>
+                  <span className="font-bold text-lg text-green-600">{formatMoney(formData.price, currency)}</span>
                 </div>
                 {formData.cost > 0 && (
                   <div className="flex justify-between items-center py-2 border-b dark:border-gray-700">
                     <span className="text-gray-500">Cost</span>
-                    <span>Ksh {formData.cost.toFixed(2)}</span>
+                    <span>{formatMoney(formData.cost, currency)}</span>
                   </div>
                 )}
                 <div className="flex justify-between items-center py-2 border-b dark:border-gray-700">
