@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { ShoppingCart, AlertCircle, Clock, ArrowLeft, Loader2, ShieldCheck, Store, UserRound, ScanLine, ArrowRight } from 'lucide-react';
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@smartduka/ui';
 import { useAuth } from '@/lib/auth-context';
+import { CartLoader } from '@/components/ui/cart-loader';
 import { config } from '@/lib/config';
 import { AdminLoginForm } from '@/components/login-forms/admin-login';
 import { CashierLoginForm } from '@/components/login-forms/cashier-login';
@@ -407,34 +408,9 @@ export default function LoginPage() {
     }
   };
 
-  // Show loading while checking auth or loading shops
-  if (loadingShops || authLoading || loginSuccess) {
-    return (
-      <div className="h-screen bg-background flex items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <div className="relative">
-            <div className="h-12 w-12 rounded-full border-4 border-primary/20" />
-            <div className="absolute inset-0 h-12 w-12 rounded-full border-4 border-transparent border-t-primary animate-spin" />
-          </div>
-          <p className="text-muted-foreground">{loginSuccess ? 'Opening your retail workspace…' : 'Preparing shop sign-in…'}</p>
-        </div>
-      </div>
-    );
-  }
-
-  // Don't render login form if already authenticated
-  if (isAuthenticated) {
-    return (
-      <div className="h-screen bg-background flex items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <div className="relative">
-            <div className="h-12 w-12 rounded-full border-4 border-primary/20" />
-            <div className="absolute inset-0 h-12 w-12 rounded-full border-4 border-transparent border-t-primary animate-spin" />
-          </div>
-          <p className="text-muted-foreground">Redirecting...</p>
-        </div>
-      </div>
-    );
+  // Keep auth and shop discovery on the same branded loading surface.
+  if (loadingShops || authLoading || loginSuccess || isAuthenticated) {
+    return <CartLoader fullScreen title={loginSuccess || isAuthenticated ? 'Opening your workspace' : 'Preparing shop sign-in'} description={loginSuccess || isAuthenticated ? 'Getting your retail workspace ready.' : 'Getting your sign-in options ready.'} />;
   }
 
   return (
