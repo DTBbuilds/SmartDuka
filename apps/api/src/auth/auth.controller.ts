@@ -9,6 +9,7 @@ import {
   Query,
   Delete,
   Param,
+  UnauthorizedException,
 } from '@nestjs/common';
 import type { Response, Request } from 'express';
 import { AuthService } from './auth.service';
@@ -17,13 +18,14 @@ import { OtpService } from './services/otp.service';
 import {
   RegisterShopDto,
   RegisterShopGoogleDto,
+  LinkGoogleCashierDto,
 } from './dto/register-shop.dto';
 import { LoginDto } from './dto/login.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { JwtCookieAuthGuard, Public } from './guards/jwt-cookie-auth.guard';
 import { RefreshTokenGuard } from './guards/refresh-token.guard';
 import { GoogleAuthGuard } from './guards/google-auth.guard';
-import { GoogleStrategy } from './strategies/google.strategy';
+import { GoogleStrategy, GoogleProfile } from './strategies/google.strategy';
 import { OAuthExchangeService } from './services/oauth-exchange.service';
 import { PinRateLimitGuard } from './guards/pin-rate-limit.guard';
 import { SkipCsrf } from './guards/csrf.guard';
@@ -374,14 +376,33 @@ export class AuthController {
    */
   @Throttle({ medium: { limit: 10, ttl: 60000 } })
   @Post('oauth/exchange')
-  async oauthExchange(@Body() body: { ticket?: string }, @Req() req: any) {
+  async oauthExchange(@Body() body: { ticket?: string }, @Req() req: any, @Res({ passthrough: true }) res: Response) {
     const browserNonce = req.cookies?.['oauth_bind'];
     const payload = await this.oauthExchangeService.redeemTicket(
       body?.ticket ?? '',
       undefined,
       browserNonce,
     );
+    // Only callback-issued onboarding tickets can mint a completion proof.
+    const purpose = payload.onboardingPurpose;
+    if (purpose === 'shop_registration_complete' || purpose === 'cashier_signup_complete') {
+      const googleProfile = payload.googleProfile;
+      const { ticket, bindNonce } = await this.oauthExchangeService.issueTicket({ googleProfile }, purpose);
+      this.cookieService.setOAuthBindingCookie(res, bindNonce, OAuthExchangeService.ONBOARDING_TTL_MS + 30_000);
+      res.setHeader('Cache-Control', 'no-store');
+      return { googleProfile, onboardingProof: ticket };
+    }
     return payload;
+  }
+
+  private async redeemGoogleOnboarding(proof: string, purpose: 'shop_registration_complete' | 'cashier_signup_complete', req: any): Promise<GoogleProfile> {
+    const payload = await this.oauthExchangeService.redeemTicket(proof, purpose, req.cookies?.['oauth_bind']);
+    const profile = payload.googleProfile as GoogleProfile | undefined;
+    if (!profile?.googleId || !profile.email || profile.emailVerified !== true ||
+        (purpose === 'shop_registration_complete' && profile.emailAuthoritative !== true)) {
+      throw new UnauthorizedException('Verified Google identity is required');
+    }
+    return profile;
   }
 
   @Get('google/callback')
@@ -411,6 +432,7 @@ export class AuthController {
         req.user,
         ipAddress,
         userAgent,
+        isCashierSignup,
       );
 
       if (result.isNewUser) {
@@ -421,7 +443,7 @@ export class AuthController {
           // JSON in the URL).
           const { ticket: cashierTicket, bindNonce: cashierNonce } =
             await this.oauthExchangeService.issueTicket(
-              { googleProfile: result.googleProfile },
+              { googleProfile: result.googleProfile, onboardingPurpose: 'cashier_signup_complete' },
               'cashier_signup',
             );
           this.cookieService.setOAuthBindingCookie(res, cashierNonce);
@@ -433,18 +455,15 @@ export class AuthController {
           // This is intentional: admins can register new shops with Google
           const { ticket: regTicket, bindNonce: regNonce } =
             await this.oauthExchangeService.issueTicket(
-              { googleProfile: result.googleProfile },
+              { googleProfile: result.googleProfile, onboardingPurpose: 'shop_registration_complete' },
               'shop_registration',
             );
           this.cookieService.setOAuthBindingCookie(res, regNonce);
           res.redirect(`${frontendUrl}/register-shop?google_ticket=${regTicket}`);
         }
       } else {
-        // Existing user - verify they have the correct role if this is a cashier flow
-        // AUTH-GOOGLE-OTP-HOTFIX1: on the OTP path `result.user` is null and
-        // the role arrives at `result.role` — read both so a legitimate
-        // cashier requiring OTP is not rejected as an admin.
-        const effectiveRole = result.user?.role ?? result.role;
+        // Existing user - preserve the cashier role restriction.
+        const effectiveRole = result.user?.role;
         if (isCashierSignup && effectiveRole !== 'cashier') {
           // User exists but is not a cashier - reject with clear message
           const errorMsg =
@@ -455,24 +474,8 @@ export class AuthController {
           return;
         }
 
-        // Existing user with valid role - check if OTP verification is required
-        if (result.requiresEmailVerification) {
-          // OAUTH-SEC2: the OTP handoff carries NO personal information
-          // in the URL — the user/shop details live server-side behind
-          // a purpose-bound one-time ticket.
-          const { ticket: otpTicket, bindNonce: otpNonce } =
-            await this.oauthExchangeService.issueTicket(
-              {
-                email: result.email,
-                userName: result.userName,
-                shopName: result.shopName,
-                isGoogleLogin: true,
-              },
-              'otp_verification',
-            );
-          this.cookieService.setOAuthBindingCookie(res, otpNonce);
-          res.redirect(`${frontendUrl}/login?otp=true&otp_ticket=${otpTicket}`);
-        } else if (result.tokens) {
+        // Verified Google identities proceed through the existing secure ticket exchange.
+        if (result.tokens) {
           // OAUTH-SEC1: no credentials in redirect URLs. The token pair
           // is stored server-side against a ~90s single-use ticket; the
           // frontend exchanges it via POST /auth/oauth/exchange.
@@ -510,25 +513,29 @@ export class AuthController {
       );
       res.redirect(
         `${frontendUrl}/login?error=${encodeURIComponent(
-          'Google sign-in failed. Please try again, or sign in with your email and password.',
+          error instanceof UnauthorizedException && error.message === 'This Google account is linked to an admin account, not a cashier account. Please use the Admin login instead.'
+            ? error.message
+            : 'Google sign-in failed. Please try again, or sign in with your email and password.',
         )}`,
       );
     }
   }
 
   @Post('register-shop-google')
+  @SkipCsrf() // browser-bound, purpose-bound single-use proof is mandatory
   async registerShopWithGoogle(
     @Body() dto: RegisterShopGoogleDto,
     @Req() req: any,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const ipAddress = req.ip || req.connection.remoteAddress;
     const userAgent = req.get('user-agent');
-    return this.authService.registerShopWithGoogle(
-      dto.googleProfile,
-      dto.shop,
-      ipAddress,
-      userAgent,
-    );
+    const profile = await this.redeemGoogleOnboarding(dto.onboardingProof, 'shop_registration_complete', req);
+    const result = await this.authService.registerShopWithGoogle(profile, dto.shop, ipAddress, userAgent);
+    if (result.tokens?.accessToken && result.tokens?.refreshToken && result.tokens?.csrfToken) {
+      this.cookieService.setAuthCookies(res, result.tokens.accessToken, result.tokens.refreshToken, result.tokens.csrfToken);
+    }
+    return result;
   }
 
   /**
@@ -547,24 +554,15 @@ export class AuthController {
   @Post('link-google-cashier')
   @SkipCsrf()
   async linkGoogleToCashier(
-    @Body()
-    body: {
-      googleProfile: {
-        googleId: string;
-        email: string;
-        name: string;
-        avatarUrl?: string;
-      };
-      pin: string;
-      shopId: string;
-    },
+    @Body() body: LinkGoogleCashierDto,
     @Req() req: any,
     @Res({ passthrough: true }) res: Response,
   ) {
     const ipAddress = req.ip || req.connection.remoteAddress;
     const userAgent = req.get('user-agent');
+    const profile = await this.redeemGoogleOnboarding(body.onboardingProof, 'cashier_signup_complete', req);
     const result = await this.authService.linkGoogleToCashier(
-      body.googleProfile,
+      profile,
       body.pin,
       body.shopId,
       ipAddress,

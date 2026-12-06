@@ -191,11 +191,7 @@ describe('P0-11B shop authority', () => {
 
     it('Google registration DTO validates like the email path and rejects privileged fields', async () => {
       const base = {
-        googleProfile: {
-          googleId: 'gid-1',
-          email: 'g@duka.co.ke',
-          name: 'Gus',
-        },
+        onboardingProof: 'a'.repeat(64),
         shop: {
           shopName: 'Duka',
           businessType: 'retail',
@@ -210,7 +206,7 @@ describe('P0-11B shop authority', () => {
         metatype: RegisterShopGoogleDto,
       });
       expect(ok.shop.shopName).toBe('Duka');
-      expect(ok.googleProfile.email).toBe('g@duka.co.ke');
+      expect(ok.onboardingProof).toBe('a'.repeat(64));
 
       await expect(
         pipe().transform(
@@ -232,7 +228,7 @@ describe('P0-11B shop authority', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
       await expect(
         pipe().transform(
-          { ...base, googleProfile: { ...base.googleProfile, extra: 'x' } },
+          { ...base, googleProfile: { googleId: 'gid-1', email: 'g@duka.co.ke' } },
           { type: 'body', metatype: RegisterShopGoogleDto },
         ),
       ).rejects.toBeInstanceOf(BadRequestException);

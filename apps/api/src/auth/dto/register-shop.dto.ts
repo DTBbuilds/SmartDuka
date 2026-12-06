@@ -280,11 +280,25 @@ export class GoogleShopDto {
 }
 
 export class RegisterShopGoogleDto {
-  @ValidateNested()
-  @Type(() => GoogleProfileDto)
-  googleProfile: GoogleProfileDto;
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/)
+  onboardingProof: string;
 
   @ValidateNested()
   @Type(() => GoogleShopDto)
   shop: GoogleShopDto;
+}
+
+export class LinkGoogleCashierDto {
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/)
+  onboardingProof: string;
+
+  @IsString()
+  @Matches(/^\d{4,6}$/)
+  pin: string;
+
+  @IsString()
+  @Matches(/^[a-fA-F0-9]{24}$/)
+  shopId: string;
 }

@@ -68,4 +68,24 @@ describe('invoice repayment authority on disposable MongoDB',()=>{
   await expect(record(legacy)).rejects.toThrow('review');
   expect(await invoices.countDocuments({'payments.0':{$exists:true}})).toBe(0);
  });
+ it('rejects changed amount or actor on replay and preserves the original receipt',async()=>{
+  const id=String((await seed())._id);
+  const first=await record(id);
+  const replay=await record(id);
+  expect(replay.payments[0].date).toEqual(first.payments[0].date);
+  await expect(record(id,{...request,amount:50})).rejects.toThrow('differs');
+  await expect(service.recordPayment(String(SHOP),id,request,OTHER.toHexString())).rejects.toThrow('differs');
+  const saved=(await invoices.findById(id).lean().exec())!;
+  expect(saved.payments).toHaveLength(1);
+  expect(saved.payments[0]).toMatchObject({paymentId:request.requestId,recordedBy:ACTOR,amount:60,method:'cash',approvalStatus:'auto_approved'});
+ });
+ it('blocks invoices with pending payment approval without changing counters',async()=>{
+  const doc=await seed();
+  await invoices.collection.updateOne({_id:doc._id},{$push:{payments:{date:new Date(),method:'cash',amount:10,paymentId:'pending',approvalStatus:'pending'}}} as any);
+  await expect(record(String(doc._id))).rejects.toThrow('review');
+  const saved=(await invoices.findById(doc._id).lean().exec())!;
+  expect(saved).toMatchObject({amountPaid:0,amountDue:100,repaymentRevision:0});
+  expect(saved.payments).toHaveLength(1);
+  expect(saved.payments[0].approvalStatus).toBe('pending');
+ });
 });

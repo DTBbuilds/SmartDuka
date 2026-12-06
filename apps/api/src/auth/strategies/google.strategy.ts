@@ -8,6 +8,8 @@ export type GoogleProfile = {
   email: string;
   name: string;
   avatarUrl?: string;
+  emailVerified: boolean;
+  emailAuthoritative: boolean;
 };
 
 @Injectable()
@@ -70,9 +72,21 @@ export class GoogleStrategy extends PassportStrategy(Strategy, 'google') {
   ): Promise<void> {
     const { id, emails, displayName, photos } = profile;
 
+    // These claims originate from Google's server-side UserInfo response,
+    // not a request body or an unverified browser token.
+    const email = emails?.[0]?.value || '';
+    const claims = profile._json as { email?: string; email_verified?: boolean; verified_email?: boolean; hd?: string };
+    const verified = claims?.email_verified === true || claims?.verified_email === true;
+    if (!id || !email || !verified || claims?.email?.toLowerCase() !== email.toLowerCase()) {
+      return done(new Error('Google did not provide a verified email identity'));
+    }
+    const emailAuthoritative = email.toLowerCase().endsWith('@gmail.com') ||
+      (typeof claims.hd === 'string' && claims.hd.length > 0);
     const user: GoogleProfile = {
       googleId: id,
-      email: emails?.[0]?.value || '',
+      email,
+      emailVerified: true,
+      emailAuthoritative,
       name: displayName || '',
       avatarUrl: photos?.[0]?.value,
     };

@@ -685,16 +685,31 @@ export class AuthService {
     email: string; 
     name: string; 
     avatarUrl?: string;
-  }, ipAddress?: string, userAgent?: string) {
-    // First, try to find user by Google ID
+    emailVerified: boolean;
+    emailAuthoritative?: boolean;
+  }, ipAddress?: string, userAgent?: string, cashierFlow = false) {
+    if (googleUser.emailVerified !== true || !googleUser.googleId || !googleUser.email) {
+      throw new UnauthorizedException('Verified Google identity is required');
+    }
+    // The stable provider identifier is the primary account key.
     let user = await this.usersService.findByGoogleId(googleUser.googleId);
     
     if (!user) {
-      // Try to find by email (existing user linking Google account)
+      // Email alone is not a safe account-linking credential unless Google
+      // is authoritative for the address and the local address is verified.
       user = await this.usersService.findByEmail(googleUser.email);
+      if (user?.role === 'cashier' && !(user as any).googleId && cashierFlow) {
+        // Cashier onboarding always requires the shop-issued PIN.
+        user = null;
+      } else if (user && ((user as any).googleId || !(user as any).emailVerified || !googleUser.emailAuthoritative || user.role === 'cashier')) {
+        throw new UnauthorizedException('Use your existing sign-in method to verify and link this account');
+      }
     }
     
     if (!user) {
+      if (!googleUser.emailAuthoritative && !cashierFlow) {
+        throw new UnauthorizedException('Use email registration to verify this email address');
+      }
       // No existing user - return special response for shop registration flow
       return {
         isNewUser: true,
@@ -703,6 +718,8 @@ export class AuthService {
           email: googleUser.email,
           name: googleUser.name,
           avatarUrl: googleUser.avatarUrl,
+          emailVerified: googleUser.emailVerified,
+          emailAuthoritative: googleUser.emailAuthoritative,
         },
         tokens: null,
         user: null,
@@ -715,6 +732,10 @@ export class AuthService {
       throw new UnauthorizedException('Account is disabled');
     }
 
+    if (cashierFlow && user.role !== 'cashier') {
+      throw new UnauthorizedException('This Google account is linked to an admin account, not a cashier account. Please use the Admin login instead.');
+    }
+
     // Link Google account if not already linked
     if (!(user as any).googleId) {
       await this.usersService.linkGoogleAccount(
@@ -724,8 +745,9 @@ export class AuthService {
       );
     }
 
-    // Google users are email-verified by default
-    if (!(user as any).emailVerified) {
+    // Do not mark a different or non-authoritative local mailbox verified.
+    if (!(user as any).emailVerified && googleUser.emailAuthoritative &&
+        user.email.toLowerCase() === googleUser.email.toLowerCase()) {
       await this.usersService.updateEmailVerified((user as any)._id.toString(), true).catch(() => {});
     }
 
@@ -740,94 +762,10 @@ export class AuthService {
       throw new UnauthorizedException('Shop is suspended');
     }
 
-    // SMART OTP: Check if device is trusted for Google OAuth (more lenient)
-    let requiresOtp = true;
-    let otpReason = 'security_required';
-
-    if (this.deviceFingerprintService && this.otpService) {
-      const fingerprint = this.deviceFingerprintService.generateFingerprint(userAgent, ipAddress);
-      
-      const otpCheck = await this.deviceFingerprintService.shouldRequireOtp(
-        (user as any)._id.toString(),
-        fingerprint,
-        'google'
-      );
-      
-      requiresOtp = otpCheck.required;
-      otpReason = otpCheck.reason || 'security_required';
-      
-      this.logger.log(`Google OTP check for ${user.email}: required=${requiresOtp}, reason=${otpReason}`);
-    }
-
-    if (requiresOtp && this.otpService) {
-      try {
-        await this.otpService.sendLoginOtp(
-          user.email,
-          (user as any).name || user.email,
-          ipAddress,
-          userAgent,
-        );
-        this.logger.log(`Login OTP sent to ${user.email} (Google OAuth, reason: ${otpReason})`);
-      } catch (err: any) {
-        this.logger.warn(`Login OTP send issue for ${user.email}: ${err.message}`);
-      }
-
-      // Record device and login attempt
-      if (this.deviceFingerprintService && userAgent && ipAddress) {
-        const fingerprint = this.deviceFingerprintService.generateFingerprint(userAgent, ipAddress);
-        await this.deviceFingerprintService.recordLoginAttempt(
-          (user as any)._id.toString(),
-          fingerprint,
-          ipAddress,
-          userAgent,
-          true, // OTP was required
-        );
-      }
-
-      // Record login attempt in history
-      await this.saveLoginHistory({
-        userId: (user as any)._id,
-        email: user.email,
-        name: (user as any).name || user.email,
-        role: user.role,
-        shopId: (user as any).shopId,
-        shopName: shop.name,
-        loginMethod: 'google',
-        status: 'otp_required',
-        ipAddress,
-        userAgent,
-      });
-
-      return {
-        requiresEmailVerification: true,
-        email: user.email,
-        userName: (user as any).name || user.email,
-        shopName: shop.name,
-        isNewUser: false,
-        googleProfile: null,
-        user: null,
-        shop: null,
-        tokens: null,
-        // AUTH-GOOGLE-OTP-HOTFIX1: `user` is null on the OTP path — the
-        // controller's cashier-flow role check reads the role from here so a
-        // legitimate cashier requiring OTP is not misclassified as an admin.
-        role: user.role,
-      };
-    }
-
-    // Record device when OTP is not required
-    if (this.deviceFingerprintService && userAgent && ipAddress) {
-      const fingerprint = this.deviceFingerprintService.generateFingerprint(userAgent, ipAddress);
-      await this.deviceFingerprintService.recordLoginAttempt(
-        (user as any)._id.toString(),
-        fingerprint,
-        ipAddress,
-        userAgent,
-        false, // OTP was not required
-      );
-    }
-
-    // Generate secure token pair (smart OTP skipped — device is trusted)
+    // A verified Google callback is sufficient for the linked identity.
+    // Do not promote this browser into the password OTP trust store: Google
+    // authentication and local password/device verification remain separate.
+    // Generate the existing secure token pair.
     let tokens: any = null;
     if (this.tokenService) {
       tokens = await this.tokenService.generateTokenPair(
@@ -848,6 +786,21 @@ export class AuthService {
       );
     }
 
+    if (tokens) {
+      await this.saveLoginHistory({
+        userId: (user as any)._id,
+        email: user.email,
+        name: (user as any).name || user.email,
+        role: user.role,
+        shopId: (user as any).shopId,
+        shopName: shop.name,
+        loginMethod: 'google',
+        status: 'success',
+        ipAddress,
+        userAgent,
+      });
+    }
+
     // Log login activity
     if (this.activityService) {
       await this.activityService.logActivity(
@@ -856,7 +809,7 @@ export class AuthService {
         (user as any).name || user.email,
         user.role,
         'login_google',
-        { email: user.email, method: 'Google OAuth', deviceTrusted: !requiresOtp },
+        { email: user.email, method: 'Google OAuth' },
         ipAddress,
         userAgent,
         (user as any).branchId?.toString(),
@@ -901,6 +854,10 @@ export class AuthService {
       throw new BadRequestException(phoneCheck.error || 'Please enter a valid phone number');
     }
 
+    // Recheck identity uniqueness after the onboarding form, before writes.
+    if (await this.usersService.findByGoogleId(googleProfile.googleId) || await this.usersService.findByEmail(googleProfile.email)) {
+      throw new BadRequestException('This account already exists. Sign in instead.');
+    }
     // Create shop
     const shopPayload: any = {
       name: shopData.shopName,
@@ -1029,8 +986,9 @@ export class AuthService {
     // Check if Google account is already linked to another user
     const existingGoogleUser = await this.usersService.findByGoogleId(googleProfile.googleId);
     if (existingGoogleUser) {
-      // Already linked - just log them in
-      return this.googleLoginWithTokens(googleProfile, ipAddress, userAgent);
+      // Returning users must complete the provider callback, not the
+      // initial cashier linking endpoint.
+      throw new UnauthorizedException('This Google account is already linked. Sign in with Google instead.');
     }
 
     // Find cashier by PIN in the specified shop

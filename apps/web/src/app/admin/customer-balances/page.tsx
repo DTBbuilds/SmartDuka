@@ -1,5 +1,5 @@
 'use client';
-import { useEffect,useState } from 'react';
+import { useCallback,useEffect,useState } from 'react';
 import Link from 'next/link';
 import { Button } from '@smartduka/ui';
 import { useAuth } from '@/lib/auth-context';
@@ -32,7 +32,8 @@ function Balances(){
  const {token,shop,user,isDemoMode}=useAuth();
  const [selected,setSelected]=useState<{shopId:string;row:Row}|null>(null),[notice,setNotice]=useState('');
  const [snapshot,setSnapshot]=useState<{shopId:string;data:Snapshot}|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState(false),[refresh,setRefresh]=useState(0);
- const allowed=!!token&&!!shop?.id&&shop.status==='active'&&!isDemoMode;
+ const allowed=!!token&&!!shop?.id&&shop.status==='active'&&!isDemoMode&&user?.role==='admin'&&user.shopId===shop.id;
+ const refreshBalances=useCallback(()=>{setSnapshot(null);setSelected(null);setNotice('');setRefresh(v=>v+1);},[]);
  useEffect(()=>{
   setSnapshot(null);setError(false);if(!allowed||!shop?.id){setLoading(false);return;}
   const id=shop.id,c=new AbortController();setLoading(true);
@@ -52,7 +53,7 @@ function Balances(){
  <header className="flex flex-wrap justify-between items-start gap-3"><div><h1 className="flex items-center gap-2 text-2xl font-bold"><ReceiptText aria-hidden="true" className="h-6 w-6 text-primary"/> Customer balance review</h1><p className="text-sm text-muted-foreground mt-1">Shop-wide recorded invoices and order payment evidence.</p></div><Button variant="outline" disabled={!allowed||loading} onClick={()=>setRefresh(v=>v+1)}><RefreshCw aria-hidden="true" className="mr-2 h-4 w-4"/>Refresh</Button></header>
  <POSHomeNotice title="Review payment evidence">Recorded amounts are not independent proof of payment or enforceable debt. Only record cash already received against an eligible standalone invoice. Pending POS orders and historical invoices remain review-only.</POSHomeNotice>
  {notice&&<p role="status" className="text-sm font-medium text-primary">{notice}</p>}
- {allowed&&token&&shop?.id&&actor&&<CustomerCashRepayment key={shop.id+':'+actor} token={token} shopId={shop.id} actor={actor} target={current??target} eligible={current?.canRecordCash===true&&!loading&&!error} onClose={()=>setSelected(null)} onSaved={()=>{setSelected(null);setNotice('Cash repayment recorded and confirmed.');setRefresh(v=>v+1);}}/>}
+ {allowed&&token&&shop?.id&&actor&&<CustomerCashRepayment key={shop.id+':'+actor} token={token} shopId={shop.id} actor={actor} target={current??target} eligible={current?.canRecordCash===true&&!loading&&!error} onClose={()=>setSelected(null)} onRefresh={refreshBalances} onSaved={()=>{refreshBalances();setNotice('Cash repayment recorded and confirmed.');}}/>}
  {!allowed?<POSHomeNotice title="Unavailable">An active shop admin account is required.</POSHomeNotice>:loading?<p role="status">Checking business records…</p>:error||!data?<POSHomeNotice title="Balance records unavailable" tone="warning">Refresh to retry. Unavailable is not zero.</POSHomeNotice>:<>
  <p className="text-sm text-muted-foreground">{data.linkedInvoiceCount} issued order-linked invoices excluded from standalone invoice review to prevent counting order copies twice. No combined debt total is calculated.</p>
  <ReviewRows rows={data.invoices} invoice truncated={data.invoiceTruncated} onSelect={actor&&shop?.id?row=>{setNotice('');setSelected({shopId:shop.id,row});}:undefined}/>
