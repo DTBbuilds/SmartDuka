@@ -34,7 +34,7 @@ describe('EMAIL-REPORTS-CORE1 durable report scheduler', () => {
     jest.useRealTimers();
   });
 
-  function boot(opts: { flag?: string; prefs?: any; shop?: any; sendResult?: any } = {}) {
+  function boot(opts: { flag?: string; actionsFlag?: string; prefs?: any; shop?: any; sendResult?: any } = {}) {
     const runs: any[] = [];
     let runSeq = 0;
 
@@ -156,7 +156,7 @@ describe('EMAIL-REPORTS-CORE1 durable report scheduler', () => {
 
     const configService = {
       get: jest.fn((key: string, dflt?: string) =>
-        key === 'REPORT_EMAILS_ENABLED' ? (opts.flag ?? 'false') : dflt,
+        key === 'REPORT_EMAILS_ENABLED' ? (opts.flag ?? 'false') : key === 'OWNER_ACTION_EMAILS_ENABLED' ? (opts.actionsFlag ?? 'false') : dflt,
       ),
     } as any;
 
@@ -194,6 +194,7 @@ describe('EMAIL-REPORTS-CORE1 durable report scheduler', () => {
       ),
     } as any;
 
+    const ownerActions = {insights:jest.fn().mockResolvedValue([{kind:'fact',text:'Owner action — review stock'}])};
     const scheduler = new ReportSchedulerService(
       runModel,
       prefsModel,
@@ -204,9 +205,10 @@ describe('EMAIL-REPORTS-CORE1 durable report scheduler', () => {
       renderer,
       narrative,
       emailService,
+      ownerActions as any,
     );
 
-    return { scheduler, runModel, runs, prefsModel, shopModel, preferencesService, reportsService, emailService, configService };
+    return { scheduler, runModel, runs, prefsModel, shopModel, preferencesService, reportsService, emailService, configService, ownerActions };
   }
 
   it('feature flag OFF (default): the tick does nothing', async () => {
@@ -234,6 +236,20 @@ describe('EMAIL-REPORTS-CORE1 durable report scheduler', () => {
     expect(emailService.sendEmail.mock.calls[0][0].attachments[0].contentType).toBe('application/pdf');
   });
 
+  it('F1 adds owner actions to one existing daily email only when both rollout and consent are true',async()=>{
+    const {scheduler,emailService,ownerActions}=boot({flag:'true',actionsFlag:'true',prefs:{ownerActionsEnabled:true}});
+    await scheduler.onModuleInit();await scheduler.createDueRuns();await scheduler.deliverPendingRuns();await scheduler.deliverPendingRuns();
+    expect(ownerActions.insights).toHaveBeenCalledWith(SHOP);
+    expect(emailService.sendEmail).toHaveBeenCalledTimes(1);
+    expect(emailService.sendEmail.mock.calls[0][0].text).toContain('Owner action — review stock');
+    expect(emailService.sendEmail.mock.calls[0][0].html).toContain('Owner action');
+  });
+  it.each([{actionsFlag:'false',consent:true},{actionsFlag:'true',consent:false}])('F1 excludes owner actions without rollout and explicit consent: %o',async({actionsFlag,consent})=>{
+    const {scheduler,emailService,ownerActions}=boot({flag:'true',actionsFlag,prefs:{ownerActionsEnabled:consent}});
+    await scheduler.onModuleInit();await scheduler.createDueRuns();await scheduler.deliverPendingRuns();
+    expect(ownerActions.insights).not.toHaveBeenCalled();expect(emailService.sendEmail).toHaveBeenCalledTimes(1);
+    expect(emailService.sendEmail.mock.calls[0][0].text).not.toContain('Owner action');
+  });
   it('duplicate prevention: a second tick does not create a second run for the same period', async () => {
     const { scheduler, runs, emailService } = boot({ flag: 'true' });
     await scheduler.onModuleInit();
