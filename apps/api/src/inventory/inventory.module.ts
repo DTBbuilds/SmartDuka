@@ -35,6 +35,6 @@ import { CloudinaryModule } from '../cloudinary/cloudinary.module';
   ],
   providers: [InventoryService, CategorySuggestionService, ExpiryTrackingService, InventoryRiskService, WriteOffService],
   controllers: [InventoryController, ExpiryTrackingController, InventoryRiskController, WriteOffController],
-  exports: [InventoryService, CategorySuggestionService, ExpiryTrackingService],
+  exports: [InventoryService, CategorySuggestionService, ExpiryTrackingService, InventoryRiskService, WriteOffService],
 })
 export class InventoryModule {}
