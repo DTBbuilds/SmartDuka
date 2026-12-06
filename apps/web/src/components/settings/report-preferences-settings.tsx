@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { config } from '@/lib/config';
 import { useAuth } from '@/lib/auth-context';
 import {
@@ -56,11 +56,13 @@ export function ReportPreferencesSettings() {
   const [actionPreview,setActionPreview]=useState<{actions:{id:string;priority:string;text:string;path:string}[];sources:Record<string,string>}|null>(null);
   const [actionLoading,setActionLoading]=useState(false);
   const [actionError,setActionError]=useState(false);
-  useEffect(()=>{setActionPreview(null);setActionError(false);},[token]);
+  const actionRequest=useRef<AbortController|null>(null);
+  useEffect(()=>{setActionPreview(null);setActionError(false);setActionLoading(false);return()=>{actionRequest.current?.abort();};},[token]);
   const loadActions=async()=>{
+    actionRequest.current?.abort();const request=new AbortController();actionRequest.current=request;
     setActionLoading(true);setActionError(false);setActionPreview(null);
-    try{const res=await fetch(config.apiUrl+'/reports/owner-actions/preview',{headers:{Authorization:'Bearer '+token},cache:'no-store'});if(!res.ok)throw new Error();const x=await res.json();if(x?.scope!=='owner-email-actions'||!Array.isArray(x.actions)||!x.sources||typeof x.sources!=='object'||!x.actions.every((a:any)=>typeof a.id==='string'&&typeof a.text==='string'&&['high','review'].includes(a.priority)))throw new Error();setActionPreview(x);}
-    catch{setActionError(true);}finally{setActionLoading(false);}
+    try{const res=await fetch(config.apiUrl+'/reports/owner-actions/preview',{headers:{Authorization:'Bearer '+token},cache:'no-store',signal:request.signal});if(!res.ok)throw new Error();const x=await res.json();if(x?.scope!=='owner-email-actions'||!Array.isArray(x.actions)||!x.sources||typeof x.sources!=='object'||!x.actions.every((a:any)=>typeof a.id==='string'&&typeof a.text==='string'&&['high','review'].includes(a.priority)))throw new Error();if(!request.signal.aborted)setActionPreview(x);}
+    catch{if(!request.signal.aborted)setActionError(true);}finally{if(!request.signal.aborted)setActionLoading(false);}
   };
 
   useEffect(() => {
