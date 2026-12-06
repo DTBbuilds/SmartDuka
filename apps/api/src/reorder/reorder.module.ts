@@ -30,6 +30,6 @@ import { Purchase, PurchaseSchema } from '../purchases/purchase.schema';
   ],
   providers: [ReorderService, ReplenishmentReviewService, DemandEvidenceService, PurchasePlanningService],
   controllers: [ReorderController],
-  exports: [ReorderService],
+  exports: [ReorderService, ReplenishmentReviewService],
 })
 export class ReorderModule {}
