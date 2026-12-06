@@ -39,6 +39,7 @@ interface ReportPreferences {
   monthly: FrequencyPref;
   recipientUserIds: string[];
   paused: boolean;
+  ownerActionsEnabled?: boolean;
   unsubscribedAt?: string | null;
 }
 
@@ -52,6 +53,15 @@ export function ReportPreferencesSettings() {
   const [previewFrequency, setPreviewFrequency] = useState<'daily' | 'weekly' | 'monthly'>('daily');
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [actionPreview,setActionPreview]=useState<{actions:{id:string;priority:string;text:string;path:string}[];sources:Record<string,string>}|null>(null);
+  const [actionLoading,setActionLoading]=useState(false);
+  const [actionError,setActionError]=useState(false);
+  useEffect(()=>{setActionPreview(null);setActionError(false);},[token]);
+  const loadActions=async()=>{
+    setActionLoading(true);setActionError(false);setActionPreview(null);
+    try{const res=await fetch(config.apiUrl+'/reports/owner-actions/preview',{headers:{Authorization:'Bearer '+token},cache:'no-store'});if(!res.ok)throw new Error();const x=await res.json();if(x?.scope!=='owner-email-actions'||!Array.isArray(x.actions)||!x.sources||typeof x.sources!=='object'||!x.actions.every((a:any)=>typeof a.id==='string'&&typeof a.text==='string'&&['high','review'].includes(a.priority)))throw new Error();setActionPreview(x);}
+    catch{setActionError(true);}finally{setActionLoading(false);}
+  };
 
   useEffect(() => {
     const load = async () => {
@@ -190,6 +200,12 @@ export function ReportPreferencesSettings() {
           ) : null}
 
           {freqRow('daily', 'Daily digest', 'Yesterday\u2019s business, delivered in your shop\u2019s local time.')}
+          <div className="rounded-lg border border-border p-4 space-y-3">
+            <label className="flex gap-3 items-start text-sm font-medium"><input type="checkbox" checked={prefs.ownerActionsEnabled===true} disabled={saving||!prefs.daily.enabled||user?.role!=='admin'} onChange={e=>save({ownerActionsEnabled:e.target.checked})}/><span>Include current owner actions in daily email<span className="block text-xs font-normal text-muted-foreground mt-1">Optional stock, expiry, write-off, customer balance and purchase review reminders. Requires daily digest and platform rollout. No extra emails are sent.</span></span></label>
+            <Button variant="outline" size="sm" disabled={actionLoading||user?.role!=='admin'} onClick={loadActions}>{actionLoading?'Checking…':'Preview owner actions (no email)'}</Button>
+            {actionError&&<p role="alert" className="text-sm text-muted-foreground">Action evidence unavailable. Try again.</p>}
+            {actionPreview&&<div className="space-y-2 text-sm"><p className="font-semibold">Current action preview</p>{actionPreview.actions.length===0?<p className="text-muted-foreground">No matching actions returned.</p>:<ul className="space-y-2">{actionPreview.actions.map(a=><li className="rounded-md border border-border p-2" key={a.id}><span className="font-semibold">{a.priority==='high'?'Priority review: ':'Review: '}</span>{a.text}</li>)}</ul>}<p className="text-xs text-muted-foreground">Source coverage: {Object.entries(actionPreview.sources).map(([k,v])=>k+' — '+v).join('; ')}. Unavailable evidence is not zero.</p></div>}
+          </div>
           {freqRow('weekly', 'Weekly digest', 'The last complete week, delivered on your chosen day.', (
             <select
               value={prefs.weekly.dayOfWeekLocal}
