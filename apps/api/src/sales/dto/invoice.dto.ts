@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsEnum, IsNumber, IsArray, IsDate, ValidateNested, Min, IsBoolean } from 'class-validator';
+import { IsString, IsOptional, IsEnum, IsNumber, IsArray, IsDate, ValidateNested, Min, IsBoolean, Matches } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class InvoiceItemDto {
@@ -122,6 +122,12 @@ export class CreateInvoiceDto {
 }
 
 export class RecordPaymentDto {
+  @Matches(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i)
+  requestId: string;
+
+  @Matches(/^[A-Z]{3}$/)
+  currency: string;
+
   @IsEnum(['cash', 'mpesa', 'card', 'bank_transfer', 'cheque', 'other'])
   method: 'cash' | 'mpesa' | 'card' | 'bank_transfer' | 'cheque' | 'other';
 

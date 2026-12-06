@@ -92,6 +92,15 @@ export class SalesController {
     }
   }
 
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Get('owner-daily-summary')
+  async getOwnerDailySummary(@CurrentUser() user: any, @Query('branchId') branchId?: string) {
+    if (user.role !== 'admin' || !user.shopId) throw new ForbiddenException('Shop admin required');
+    if (branchId !== undefined) await this.assertBranchAccess(user, branchId);
+    return this.salesService.getOwnerDailySummary(user.shopId, branchId);
+  }
+
   // CASHIER-P0 F-16: shop-wide revenue is business-sensitive — staff roles
   // only. Cashiers read their own numbers via GET /sales/cashier-stats.
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -367,7 +376,8 @@ export class SalesController {
 
   // ==================== INVOICE ENDPOINTS ====================
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
   @Post('invoices')
   async createInvoice(@Body() dto: CreateInvoiceDto, @CurrentUser() user: any) {
     if (dto.orderId) {
@@ -443,20 +453,23 @@ export class SalesController {
     res.send(html);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
   @Post('invoices/:id/send')
   async sendInvoice(@Param('id') id: string, @CurrentUser() user: any) {
     return this.invoiceService.sendInvoice(user.shopId, id);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
   @Post('invoices/:id/payment')
   async recordInvoicePayment(
     @Param('id') id: string,
     @Body() dto: RecordPaymentDto,
     @CurrentUser() user: any,
   ) {
-    return this.invoiceService.recordPayment(user.shopId, id, dto);
+    if(user.role !== 'admin' || !user.shopId || !user.sub) throw new ForbiddenException('Shop admin required');
+    return this.invoiceService.recordPayment(user.shopId, id, dto, user.sub);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
