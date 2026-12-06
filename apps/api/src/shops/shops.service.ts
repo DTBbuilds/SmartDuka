@@ -167,6 +167,18 @@ export class ShopsService {
         }
       }
 
+      // A concurrent first write-off may lock currency after the policy read.
+      // Match the lock and currency in the actual write, not only the preflight.
+      if (dto.currency !== undefined) {
+        const updated = await this.shopModel.findOneAndUpdate({
+          _id: new Types.ObjectId(shopId),
+          $or: [{writeOffCurrencyLocked: {$ne: true}}, {currency: dto.currency}],
+        }, updateData, {new: true, runValidators: true}).exec();
+        if (!updated && await this.shopModel.exists({_id: new Types.ObjectId(shopId)})) {
+          throw new BadRequestException('Currency change blocked by recorded write-off; create a new shop');
+        }
+        return updated;
+      }
       return await this.shopModel
         .findByIdAndUpdate(new Types.ObjectId(shopId), updateData, {
           new: true,
