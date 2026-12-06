@@ -60,6 +60,7 @@ export class ReportPreferencesService {
       timezone?: string;
       recipientUserIds?: string[];
       paused?: boolean;
+      ownerActionsEnabled?: boolean;
     },
   ): Promise<ReportPreferencesDocument> {
     const prefs = await this.getOrCreate(shopId);
@@ -75,6 +76,10 @@ export class ReportPreferencesService {
     }
     for (const key of ['daily', 'weekly', 'monthly'] as const) {
       if (patch[key]) Object.assign(prefs[key], patch[key]);
+    }
+    if (patch.ownerActionsEnabled !== undefined) {
+      if (typeof patch.ownerActionsEnabled !== 'boolean') throw new ForbiddenException('Boolean owner action preference required');
+      prefs.ownerActionsEnabled = patch.ownerActionsEnabled;
     }
     if (patch.paused !== undefined) {
       prefs.paused = patch.paused;
