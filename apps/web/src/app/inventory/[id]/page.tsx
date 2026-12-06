@@ -224,6 +224,7 @@ export default function ProductDetailsPage() {
             </div>
             <div className="flex flex-wrap gap-2">
               {user?.role === "admin" && !isDemoMode && <Button variant="outline" onClick={() => router.push(`/admin/inventory-risk/stocktake?productId=${encodeURIComponent(productId)}`)}>Physical stocktake</Button>}
+              {user?.role === "admin" && !isDemoMode && <Button variant="outline" onClick={() => router.push(`/admin/inventory-risk/write-offs?productId=${encodeURIComponent(productId)}`)}>Record write-off</Button>}
               <Button
                 variant="outline"
                 onClick={() => router.push(`/inventory/${productId}/edit`)}
