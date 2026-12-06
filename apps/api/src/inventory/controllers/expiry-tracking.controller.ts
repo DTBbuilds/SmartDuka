@@ -68,7 +68,8 @@ export class ExpiryTrackingController {
    */
   @Get('disposal-report')
   async getDisposalReport(@Request() req: { user: { shopId: string } }) {
-    return this.expiryService.generateDisposalReport(req.user.shopId);
+    const estimate = await this.expiryService.generateDisposalReport(req.user.shopId);
+    return {...estimate, scope:'estimated-expiry-exposure', isRecordedLoss:false, valuationBasis:'current-product-cost', notice:'Current stock exposure only; no write-off or historical financial loss is confirmed.'};
   }
 
   /**
