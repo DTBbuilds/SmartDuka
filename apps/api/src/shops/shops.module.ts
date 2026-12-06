@@ -44,6 +44,6 @@ import { Branch, BranchSchema } from '../branches/branch.schema';
   ],
   providers: [ShopsService, ReceiptSettingsService, CurrencyPolicyService, SetupJourneyService, OwnerActionsService],
   controllers: [ShopsController, ReceiptSettingsController, SetupJourneyController, OwnerActionsController],
-  exports: [ShopsService, ReceiptSettingsService, CurrencyPolicyService],
+  exports: [ShopsService, ReceiptSettingsService, CurrencyPolicyService, OwnerActionsService],
 })
 export class ShopsModule {}
