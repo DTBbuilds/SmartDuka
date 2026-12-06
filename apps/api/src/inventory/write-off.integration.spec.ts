@@ -37,5 +37,26 @@ describe('transactional write-off authority',()=>{
   expect((await products.findById(p._id))?.stock).toBe(10);
   expect(await audits.countDocuments()).toBe(0);
  });
+ it('competing distinct write-offs from one snapshot cannot both commit',async()=>{
+  const p=await seed(),v=await intent(p);
+  const result=await Promise.allSettled([record(p,v),record(p,{...v,requestId:'22345678-1234-1234-1234-123456789012'})]);
+  expect(result.filter(x=>x.status==='fulfilled')).toHaveLength(1);
+  expect((await products.findById(p._id))?.stock).toBe(7);
+  expect(await audits.countDocuments()).toBe(1);
+ });
+ it('reports only tenant-owned records and keeps legacy adjustments unvalued',async()=>{
+  const p=await seed(),v=await intent(p);await record(p,v);
+  await audits.create({shopId:shop,productId:p._id,adjustedBy:new Types.ObjectId(actor),quantityChange:-1,reason:'loss'});
+  const report=await service.report(String(shop)),foreign=await service.report(String(other));
+  expect(report.rows).toHaveLength(1);expect(report.legacyUnvaluedRecords).toBe(1);expect(report.totals?.KES.minor).toBe(3705);
+  expect(foreign.rows).toHaveLength(0);expect(foreign.legacyUnvaluedRecords).toBe(0);
+ });
+ it('does not publish partial totals beyond the review bound',async()=>{
+  const p=await seed(),v=await intent(p);await record(p,v);
+  const original=(await audits.findOne({shopId:shop}).lean().exec())!;
+  const {_id,mutationId,...fields}=original;
+  await audits.insertMany(Array.from({length:200},(_,i)=>({...fields,mutationId:'test:'+i,writeOffRequestId:'test:'+i})));
+  const report=await service.report(String(shop));expect(report.limited).toBe(true);expect(report.rows).toHaveLength(200);expect(report.totals).toBeNull();
+ });
  it('uses configured precision, not retail prices or implicit defaults',()=>{expect(recordedCostMinor(12.35,'KES')).toBe(1235);expect(recordedCostMinor(12.35,'JPY')).toBeNull();expect(recordedCostMinor(0,'AUD')).toBeNull();expect(recordedCostMinor(12,'UNKNOWN')).toBeNull();});
 });
