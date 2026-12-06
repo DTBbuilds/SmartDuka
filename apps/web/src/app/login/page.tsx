@@ -121,11 +121,13 @@ export default function LoginPage() {
   }, [googleError, expired, logoutReason]);
 
   const fetchShops = async () => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
     try {
       setLoadingShops(true);
       setShopLoadError(false);
       const base = config.apiUrl;
-      const res = await fetch(`${base}/shops`);
+      const res = await fetch(`${base}/shops`, { signal: controller.signal, cache: 'no-store' });
       const text = await res.text();
       const data = text ? JSON.parse(text) : [];
       
@@ -138,6 +140,7 @@ export default function LoginPage() {
       setShopLoadError(true);
       setShops([]);
     } finally {
+      window.clearTimeout(timeout);
       setLoadingShops(false);
     }
   };
