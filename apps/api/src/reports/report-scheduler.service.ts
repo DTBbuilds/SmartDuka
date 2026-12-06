@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Cron } from '@nestjs/schedule';
@@ -12,6 +12,7 @@ import { ReportRendererService, ReportMetrics } from './report-renderer.service'
 import { ReportNarrativeService } from './report-narrative.service';
 import { EmailService } from '../notifications/email.service';
 import { Shop } from '../shops/schemas/shop.schema';
+import { OwnerEmailActionsService } from './owner-email-actions.service';
 
 /**
  * EMAIL-REPORTS-CORE1 (Phase D) — DURABLE, IDEMPOTENT REPORT SCHEDULER.
@@ -58,6 +59,7 @@ export class ReportSchedulerService implements OnModuleInit {
     private readonly renderer: ReportRendererService,
     private readonly narrative: ReportNarrativeService,
     private readonly emailService: EmailService,
+    @Optional() private readonly ownerActions?: OwnerEmailActionsService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -379,6 +381,15 @@ export class ReportSchedulerService implements OnModuleInit {
     const metrics = await this.buildMetrics(run, shop);
     const withNarrative = await this.narrative.buildAiNarrativeIfEnabled(metrics);
     metrics.insights = withNarrative;
+    // F1: one existing daily email, not a second scheduler or send. Explicit
+    // per-shop consent plus an independent default-off rollout switch.
+    if (run.frequency === 'daily' && this.ownerActions && this.configService.get<string>('OWNER_ACTION_EMAILS_ENABLED','false') === 'true') {
+      const prefs = await this.preferencesService.getOrCreate(shopId);
+      if (prefs.daily?.enabled === true && prefs.ownerActionsEnabled === true && !prefs.paused && !prefs.unsubscribedAt) {
+        try { metrics.insights = [...metrics.insights, ...await this.ownerActions.insights(shopId)]; }
+        catch { metrics.insights = [...metrics.insights, {kind:'fact',text:'Current owner actions unavailable; review your dashboard.'}]; }
+      }
+    }
 
     const html = this.renderer.html(metrics);
     const text = this.renderer.text(metrics);
