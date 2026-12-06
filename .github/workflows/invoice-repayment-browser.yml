@@ -8,6 +8,7 @@ on:
       - 'apps/api/src/sales/**'
       - 'apps/api/src/financial/**'
       - 'scripts/test-invoice-repayment-browser.cjs'
+      - 'scripts/test-unified-loading-browser.cjs'
       - '.github/workflows/invoice-repayment-browser.yml'
 
 permissions:
@@ -50,6 +51,7 @@ jobs:
           done
           curl -fsS http://127.0.0.1:3000/ >/dev/null
           NODE_PATH="$RUNNER_TEMP/repayment-browser/node_modules" node scripts/test-invoice-repayment-browser.cjs
+          NODE_PATH="$RUNNER_TEMP/repayment-browser/node_modules" node scripts/test-unified-loading-browser.cjs
       - name: Upload local server log
         if: always()
         uses: actions/upload-artifact@v4
