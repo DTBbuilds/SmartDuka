@@ -65,6 +65,11 @@ export class WriteOffService {
     const replay=await this.audits.findOne({_id:id,shopId:tenant}).session(session).exec();if(replay){witness(replay);return;}
     const s=await this.snapshot(shopId,productId,session);
     if(s.systemQuantity!==v.systemQuantity||s.observedUpdatedAt!==v.observedUpdatedAt||s.currency!==v.currency||s.unitCostMinor!==v.unitCostMinor)throw new ConflictException('Stock or valuation snapshot changed; review again');
+    // Serialize currency changes against the actual shop document. Incrementing
+    // a version is unnecessary: the first lock is a real write; subsequent
+    // write-offs cannot change currency through the guarded update path.
+    const lock=await this.products.db.collection('shops').updateOne({_id:tenant,status:'active',currency:v.currency},{$set:{writeOffCurrencyLocked:true}},{session});
+    if(lock.matchedCount!==1)throw new ConflictException('Shop currency changed; review again');
     const changed=await this.products.updateOne({...scope,status:'active',deletedAt:null,stock:v.systemQuantity,updatedAt:new Date(v.observedUpdatedAt)},{$set:{stock:v.systemQuantity-v.quantity,updatedAt:new Date(Math.max(Date.now(),Date.parse(v.observedUpdatedAt)+1))}},{session,timestamps:false,runValidators:true}).exec();
     if(changed.modifiedCount!==1)throw new ConflictException('Stock changed; review again');
     await this.audits.create([{_id:id,shopId:tenant,productId:scope._id,adjustedBy:actor,quantityChange:-v.quantity,reason:v.reason==='damaged'?'damage':'loss',mutationId:'writeoff:'+String(id),writeOffRequestId:v.requestId,lossReason:v.reason,productNameSnapshot:s.name,stockBefore:s.systemQuantity,observedUpdatedAt:new Date(v.observedUpdatedAt),currencySnapshot:s.currency,currencyDecimals:s.currencyDecimals,unitCostMinor:s.unitCostMinor,lossMinor:loss,notes:v.notes||undefined}],{session});
