@@ -1,3 +1,9 @@
+import { ShopsModule } from '../shops/shops.module';
+import { InventoryModule } from '../inventory/inventory.module';
+import { ReorderModule } from '../reorder/reorder.module';
+import { FinancialModule } from '../financial/financial.module';
+import { OwnerEmailActionsService } from './owner-email-actions.service';
+import { OwnerEmailActionsController } from './owner-email-actions.controller';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { ReportsService } from './reports.service';
@@ -24,6 +30,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
       { name: ReportRun.name, schema: ReportRunSchema },
     ]),
     NotificationsModule,
+    ShopsModule, InventoryModule, ReorderModule, FinancialModule,
   ],
   providers: [
     ReportsService,
@@ -31,8 +38,9 @@ import { NotificationsModule } from '../notifications/notifications.module';
     ReportSchedulerService,
     ReportRendererService,
     ReportNarrativeService,
+    OwnerEmailActionsService,
   ],
-  controllers: [ReportsController, ReportPreferencesController],
+  controllers: [ReportsController, ReportPreferencesController, OwnerEmailActionsController],
   exports: [ReportsService, ReportPreferencesService, ReportSchedulerService],
 })
 export class ReportsModule {}

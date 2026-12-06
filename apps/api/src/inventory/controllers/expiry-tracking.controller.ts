@@ -1,5 +1,6 @@
 import {
   Controller,
+  ConflictException,
   Get,
   Post,
   Body,
@@ -67,7 +68,8 @@ export class ExpiryTrackingController {
    */
   @Get('disposal-report')
   async getDisposalReport(@Request() req: { user: { shopId: string } }) {
-    return this.expiryService.generateDisposalReport(req.user.shopId);
+    const estimate = await this.expiryService.generateDisposalReport(req.user.shopId);
+    return {...estimate, scope:'estimated-expiry-exposure', isRecordedLoss:false, valuationBasis:'current-product-cost', notice:'Current stock exposure only; no write-off or historical financial loss is confirmed.'};
   }
 
   /**
@@ -90,16 +92,8 @@ export class ExpiryTrackingController {
     @Param('id') productId: string,
     @Body() body: { reason?: string; method?: string },
   ) {
-    // This will be implemented with inventory adjustment service
-    // For now, return a placeholder response
-    return {
-      success: true,
-      message: 'Product marked for disposal',
-      productId,
-      disposedBy: req.user.userId,
-      reason: body.reason || 'Expired',
-      method: body.method || 'write_off',
-      timestamp: new Date().toISOString(),
-    };
+    // No durable write-off has been performed. Never acknowledge disposal
+    // until the canonical inventory mutation and audit are established.
+    throw new ConflictException('Disposal is not implemented; review the inventory record and use the authorized stock adjustment workflow');
   }
 }

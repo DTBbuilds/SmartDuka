@@ -267,6 +267,7 @@ describe('P0-11B shop authority', () => {
           then: (res: any, rej: any) => run().then(res, rej),
         };
       });
+      model.findOneAndUpdate = jest.fn((filter: any, update: any) => model.findByIdAndUpdate(filter._id, update));
       service = new ShopsService(model, currencyPolicy());
     });
 

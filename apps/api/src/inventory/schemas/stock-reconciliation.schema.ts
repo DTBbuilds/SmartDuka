@@ -28,6 +28,13 @@ export class StockReconciliation {
 
   @Prop()
   notes?: string;
+
+  // Explicit request identity and observed version for transactional stocktakes.
+  @Prop()
+  requestId?: string;
+
+  @Prop()
+  observedUpdatedAt?: Date;
 }
 
 export const StockReconciliationSchema = SchemaFactory.createForClass(StockReconciliation);

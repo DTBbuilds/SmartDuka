@@ -30,12 +30,18 @@ describe('QUALITY-CORE1 currency immutability policy', () => {
         .mockResolvedValue(existing.paymentTransactions ?? null),
       purchaseModel: jest.fn().mockResolvedValue(existing.purchases ?? null),
       shiftModel: jest.fn().mockResolvedValue(existing.shifts ?? null),
+      expenseModel: jest.fn().mockResolvedValue(existing.expenses ?? null),
+      invoiceModel: jest.fn().mockResolvedValue(existing.customerInvoices ?? null),
+      adjustmentModel: jest.fn().mockResolvedValue(existing.inventoryWriteOffs ?? null),
     };
     service = new CurrencyPolicyService(
       { exists: existsMocks.orderModel } as any,
       { exists: existsMocks.paymentTransactionModel } as any,
       { exists: existsMocks.purchaseModel } as any,
       { exists: existsMocks.shiftModel } as any,
+      { exists: existsMocks.expenseModel } as any,
+      { exists: existsMocks.invoiceModel } as any,
+      { exists: existsMocks.adjustmentModel } as any,
     );
   }
 
@@ -63,6 +69,25 @@ describe('QUALITY-CORE1 currency immutability policy', () => {
       await expect(
         service.assertCurrencyChangeAllowed(SHOP, 'KES', 'TZS'),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('a customer invoice locks currency even without a POS order', async () => {
+      boot({ customerInvoices: true });
+      await expect(service.assertCurrencyChangeAllowed(SHOP, 'KES', 'AUD')).rejects.toThrow(BadRequestException);
+      expect(existsMocks.invoiceModel).toHaveBeenCalledWith({shopId:expect.anything()});
+    });
+
+    it('an expense locks the currency even after a correction', async () => {
+      boot({ expenses: { _id: 'e1' } } as any);
+      await expect(service.assertCurrencyChangeAllowed(SHOP, 'KES', 'AUD')).rejects.toThrow(BadRequestException);
+      expect(existsMocks.expenseModel).toHaveBeenCalledWith({shopId:expect.anything()});
+    });
+
+    it('a write-off locks currency even if no other financial records exist', async () => {
+      boot({inventoryWriteOffs:true});
+      expect((await service.getCurrencyActivityStatus(SHOP)).evidence.inventoryWriteOffs).toBe(true);
+      await expect(service.assertCurrencyChangeAllowed(SHOP,'KES','AUD')).rejects.toThrow(BadRequestException);
+      expect(existsMocks.adjustmentModel).toHaveBeenCalledWith({shopId:expect.anything(),writeOffRequestId:{$exists:true}});
     });
 
     it('a purchase locks the currency', async () => {

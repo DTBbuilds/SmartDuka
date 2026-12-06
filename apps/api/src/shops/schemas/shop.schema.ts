@@ -36,6 +36,10 @@ export class Shop {
   @Prop({ enum: SUPPORTED_CURRENCIES, default: DEFAULT_CURRENCY, trim: true })
   currency: string;
 
+  // Set atomically with the first authorized write-off; never client-editable.
+  @Prop({ type: Boolean })
+  writeOffCurrencyLocked?: boolean;
+
   @Prop({ required: false, trim: true })
   kraPin?: string;
 

@@ -56,6 +56,10 @@ export class ReportPreferences {
   @Prop({ type: [Types.ObjectId], default: [] })
   recipientUserIds: Types.ObjectId[];
 
+  /** Explicit opt-in to current owner actions within the daily email digest. */
+  @Prop({ type: Boolean, default: false })
+  ownerActionsEnabled: boolean;
+
   /** Master pause switch (resume clears it). */
   @Prop({ default: false })
   paused: boolean;

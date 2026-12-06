@@ -66,7 +66,7 @@ interface StockMovement {
 }
 
 export default function ProductDetailsPage() {
-  const { token } = useAuth();
+  const { token, user, isDemoMode } = useAuth();
   const router = useRouter();
   const params = useParams();
   const productId = params.id as string;
@@ -222,7 +222,9 @@ export default function ProductDetailsPage() {
                 <p className="text-muted-foreground mt-1">SKU: {product.sku || "N/A"}</p>
               </div>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+              {user?.role === "admin" && !isDemoMode && <Button variant="outline" onClick={() => router.push(`/admin/inventory-risk/stocktake?productId=${encodeURIComponent(productId)}`)}>Physical stocktake</Button>}
+              {user?.role === "admin" && !isDemoMode && <Button variant="outline" onClick={() => router.push(`/admin/inventory-risk/write-offs?productId=${encodeURIComponent(productId)}`)}>Record write-off</Button>}
               <Button
                 variant="outline"
                 onClick={() => router.push(`/inventory/${productId}/edit`)}
