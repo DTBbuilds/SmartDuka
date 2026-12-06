@@ -33,7 +33,7 @@ export function CustomerCashRepayment({token,shopId,actor,target,eligible,onClos
    const {invoiceId,...body}=pending;
    const r=await fetch(config.apiUrl+'/sales/invoices/'+encodeURIComponent(invoiceId)+'/payment',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});
    if(!r.ok)throw new Error();
-   if(!confirmedCashDraft(await r.json(),pending,actor))throw new Error();
+   if(!confirmedCashDraft(await r.json(),pending,actor,shopId))throw new Error();
    sessionStorage.removeItem(key);
    if(live.current){setDraft(null);setAmount('');setConfirm(false);onSaved();}
   }catch{if(live.current)setError('Recording not confirmed. Review the invoice or retry this exact saved submission. Do not enter the same cash as a new repayment.');}
