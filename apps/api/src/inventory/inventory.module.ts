@@ -1,3 +1,5 @@
+import { WriteOffService } from './services/write-off.service';
+import { WriteOffController } from './controllers/write-off.controller';
 import { Module, forwardRef } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { InventoryService } from './inventory.service';
@@ -31,8 +33,8 @@ import { CloudinaryModule } from '../cloudinary/cloudinary.module';
     forwardRef(() => SubscriptionsModule),
     CloudinaryModule,
   ],
-  providers: [InventoryService, CategorySuggestionService, ExpiryTrackingService, InventoryRiskService],
-  controllers: [InventoryController, ExpiryTrackingController, InventoryRiskController],
+  providers: [InventoryService, CategorySuggestionService, ExpiryTrackingService, InventoryRiskService, WriteOffService],
+  controllers: [InventoryController, ExpiryTrackingController, InventoryRiskController, WriteOffController],
   exports: [InventoryService, CategorySuggestionService, ExpiryTrackingService],
 })
 export class InventoryModule {}
