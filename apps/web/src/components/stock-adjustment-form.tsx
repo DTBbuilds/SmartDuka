@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Link from "next/link";
 import { config } from "@/lib/config";
 import {
   Button,
@@ -163,13 +164,12 @@ export function StockAdjustmentForm({
               className="w-full px-3 py-2 border rounded-md text-sm mt-1"
             >
               <option value="correction">Correction</option>
-              <option value="damage">Damage</option>
-              <option value="loss">Loss</option>
               <option value="return">Return</option>
               <option value="other">Other</option>
             </select>
           </div>
 
+          <p className="text-sm text-muted-foreground">For damage, expiry, theft or other actual stock losses, use the <Link className="font-semibold text-primary underline" href={"/admin/inventory-risk/write-offs?productId="+encodeURIComponent(productId)}>recorded write-off workflow</Link>. Ordinary adjustments do not establish historical financial loss.</p>
           <div>
             <label className="text-sm font-medium">Notes (Optional)</label>
             <Textarea
