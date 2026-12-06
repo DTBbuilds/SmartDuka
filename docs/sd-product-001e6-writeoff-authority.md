@@ -17,3 +17,10 @@ Stacked on E5 PR #35 (1f85ee4). Draft only; no production deployment.
 - Review currency immutability policy for shops whose first monetary evidence is a write-off; close concurrent currency-change/write-off gap before release.
 - Review generic loss/damage adjustment paths and legacy expiry estimate labeling; do not allow users to mistake estimated exposure for recorded loss.
 - Batch, branch and variant disposal, approval/reversal, accounting recognition and complete historical valuation are excluded. Do not re-deduct stocktake discrepancies or infer legacy costs.
+
+## E6A verification and hardening
+- Baseline db0d181: GitHub Actions run #276 green (985 API, 64 web; API and web builds, security job and Vercel preview passed). No staging/production deployment.
+- Added write-off evidence to currency policy and an atomic shop currency lock within the write-off transaction; ordinary currency updates conditionally respect that lock, including stale policy preflight.
+- Added tests for both currency race orderings, competing write-offs, tenant report boundaries and bounded report completeness. Tests require new cumulative CI.
+- Ordinary web adjustment form now directs loss reasons to the authoritative write-off workflow; legacy expiry report explicitly identifies current-cost exposure. Legacy clients/API paths remain compatible and unvalued; direct legacy write-path cutover and retry compatibility still require review.
+- Browser acceptance, production replica-set compatibility, concurrent branch-scope changes, other financial activity currency races and complete release review remain outstanding. Do not merge or deploy based on baseline CI alone.
