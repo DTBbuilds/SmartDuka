@@ -23,7 +23,7 @@ interface LoadingScreenProps {
  */
 export function LoadingScreen({ 
   title = 'Loading SmartDuka',
-  description = 'Please wait...',
+  description = 'Preparing your workspace.',
   fullScreen = true,
   transparent = false,
   size = 'lg',
@@ -35,7 +35,7 @@ export function LoadingScreen({
       description={description}
       fullScreen={fullScreen}
       transparent={transparent}
-      size="lg"
+      size={size}
       className={cn(
         !fullScreen && 'absolute inset-0 min-h-[200px]',
         className

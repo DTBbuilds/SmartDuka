@@ -1,176 +1,41 @@
 'use client';
-import { SmartDukaLogo, SmartDukaWordmark } from '@/components/brand/smartduka-logo';
 
-import { useState, useEffect, useCallback } from 'react';
-import { cn } from '@/lib/utils';
+import { useEffect, useRef, useState } from 'react';
+import { CartLoader } from '@/components/ui/cart-loader';
 import { appInitializer, InitState } from '@/lib/app-initializer';
-import { ShoppingCart, WifiOff, RefreshCw } from 'lucide-react';
+import { SmartDukaLogo } from '@/components/brand/smartduka-logo';
 
 interface AppStartupScreenProps {
   onReady?: () => void;
 }
 
+/** Compatibility entry point for flows that genuinely require backend readiness.
+ * The public homepage no longer waits for this check.
+ */
 export function AppStartupScreen({ onReady }: AppStartupScreenProps) {
   const [state, setState] = useState<InitState>(appInitializer.getState());
-  const [fadeOut, setFadeOut] = useState(false);
-
+  const [attempt, setAttempt] = useState(0);
+  const readyCallback = useRef(onReady);
+  useEffect(() => { readyCallback.current = onReady; }, [onReady]);
   useEffect(() => {
+    let active = true;
     const unsubscribe = appInitializer.subscribe(setState);
-
-    appInitializer.initialize().then((success) => {
-      if (success && onReady) {
-        // Smooth fade-out before signaling ready
-        setFadeOut(true);
-        setTimeout(onReady, 600);
-      }
+    void (attempt ? appInitializer.retry() : appInitializer.initialize()).then(success => {
+      if (active && success) readyCallback.current?.();
     });
-
-    return unsubscribe;
-  }, [onReady]);
-
-  const handleRetry = useCallback(async () => {
-    const success = await appInitializer.retry();
-    if (success && onReady) {
-      setFadeOut(true);
-      setTimeout(onReady, 600);
-    }
-  }, [onReady]);
-
-  const isError = state.phase === 'error';
-  const isReady = state.phase === 'ready';
-  const progress = Math.round(state.progress);
-
-  return (
-    <div
-      className={cn(
-        'fixed inset-0 z-[100] flex items-center justify-center bg-white dark:bg-slate-950 transition-opacity duration-500',
-        fadeOut && 'opacity-0 pointer-events-none',
-      )}
-    >
-      {/* Subtle radial gradient background */}
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-orange-50/60 via-transparent to-transparent dark:from-orange-950/20 dark:via-transparent dark:to-transparent" />
-
-      <div className="relative flex flex-col items-center px-6 w-full max-w-sm">
-        {/* Logo mark */}
-        <div className="relative mb-10">
-          {/* Glow ring behind logo */}
-          <div
-            className={cn(
-              'absolute -inset-4 rounded-full transition-opacity duration-1000',
-              !isError && !isReady && 'opacity-100',
-              (isError || isReady) && 'opacity-0',
-            )}
-            style={{
-              background: 'radial-gradient(circle, rgba(249,115,22,0.15) 0%, transparent 70%)',
-            }}
-          />
-
-          {/* Logo container */}
-          <div className="relative h-20 w-20">
-            {/* Spinning arc — only while loading */}
-            {!isReady && !isError && (
-              <svg className="absolute inset-0 h-20 w-20 animate-spin" style={{ animationDuration: '1.8s' }} viewBox="0 0 80 80">
-                <circle
-                  cx="40" cy="40" r="37"
-                  fill="none"
-                  stroke="url(#arc-gradient)"
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                  strokeDasharray="120 200"
-                />
-                <defs>
-                  <linearGradient id="arc-gradient" x1="0%" y1="0%" x2="100%" y2="0%">
-                    <stop offset="0%" stopColor="#f97316" stopOpacity="0" />
-                    <stop offset="50%" stopColor="#f97316" />
-                    <stop offset="100%" stopColor="#f59e0b" />
-                  </linearGradient>
-                </defs>
-              </svg>
-            )}
-
-            {/* Success ring */}
-            {isReady && (
-              <svg className="absolute inset-0 h-20 w-20" viewBox="0 0 80 80">
-                <circle
-                  cx="40" cy="40" r="37"
-                  fill="none"
-                  stroke="#22c55e"
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                  className="animate-in zoom-in duration-300"
-                />
-              </svg>
-            )}
-
-            {/* Keep the approved mark unchanged; status is conveyed by the ring/text. */}
-            <div className="relative flex h-20 w-20 items-center justify-center">
-              <SmartDukaLogo markOnly size="xl" />
-            </div>
-          </div>
+    return () => { active = false; unsubscribe(); };
+  }, [attempt]);
+  if (state.phase === 'error') {
+    return <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-background p-6">
+      <div className="flex w-full max-w-xs flex-col items-center gap-4 text-center">
+        <SmartDukaLogo size="lg" />
+        <div role="alert" className="space-y-2">
+          <h1 className="text-xl font-semibold">Connection unavailable</h1>
+          <p className="text-sm text-muted-foreground">We couldn't reach SmartDuka. Check your connection and try again.</p>
         </div>
-
-        {/* Brand name */}
-        <h1 className="mb-1"><SmartDukaWordmark className="text-2xl" /></h1>
-        <p className="text-[13px] text-slate-400 dark:text-slate-500 mb-8">
-          Point of Sale & Inventory
-        </p>
-
-        {/* Progress bar — thin, elegant */}
-        {!isError && (
-          <div className="w-full max-w-[200px] mb-5">
-            <div className="h-[3px] rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-              <div
-                className={cn(
-                  'h-full rounded-full transition-all ease-out',
-                  isReady
-                    ? 'bg-green-500 duration-300'
-                    : 'bg-gradient-to-r from-orange-500 to-amber-400 duration-700',
-                )}
-                style={{ width: `${progress}%` }}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Phase text */}
-        {!isError && !isReady && (
-          <p className="text-sm text-slate-400 dark:text-slate-500 animate-pulse">
-            {state.phase === 'connecting' && 'Connecting...'}
-            {state.phase === 'authenticating' && 'Preparing workspace...'}
-            {state.phase === 'idle' && 'Starting...'}
-          </p>
-        )}
-
-        {isReady && (
-          <p className="text-sm text-green-600 dark:text-green-400 font-medium">
-            Welcome back
-          </p>
-        )}
-
-        {/* Error state */}
-        {isError && (
-          <div className="w-full space-y-4 mt-2">
-            <div className="flex items-center gap-3 p-4 bg-red-50 dark:bg-red-950/30 border border-red-100 dark:border-red-900/50 rounded-xl">
-              <WifiOff className="h-5 w-5 text-red-400 flex-shrink-0" />
-              <div>
-                <p className="text-sm font-medium text-red-700 dark:text-red-300">
-                  {state.error || 'Unable to connect'}
-                </p>
-                <p className="text-xs text-red-500/80 dark:text-red-400/60 mt-0.5">
-                  Check your connection and try again
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={handleRetry}
-              className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-xl text-sm font-semibold hover:bg-slate-800 dark:hover:bg-slate-100 transition-colors"
-            >
-              <RefreshCw className="h-4 w-4" />
-              Try Again
-            </button>
-          </div>
-        )}
+        <button type="button" onClick={() => setAttempt(value => value + 1)} className="min-h-12 w-full rounded-xl bg-primary px-4 font-semibold text-primary-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">Try again</button>
       </div>
-    </div>
-  );
+    </div>;
+  }
+  return <CartLoader fullScreen title={state.phase === 'connecting' ? 'Connecting to SmartDuka' : 'Opening SmartDuka'} description="Preparing your workspace." />;
 }
