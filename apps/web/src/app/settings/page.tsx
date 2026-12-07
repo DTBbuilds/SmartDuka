@@ -12,7 +12,6 @@ import { Store, User, Lock, Settings as SettingsIcon, ShieldAlert, CreditCard, C
 import { TableSkeleton } from "@/components/shared/loading-skeleton";
 import { useSubscription, useSubscriptionPlans, useBillingHistory, type BillingCycle, type SubscriptionPlan } from "@/hooks/use-subscription";
 import { MpesaSettings } from "@/components/settings/mpesa-settings";
-import { PaymentConfigs } from "@/components/settings/payment-configs";
 import { StripeConnectSettings } from "@/components/settings/stripe-connect-settings";
 import { StripePaymentForm } from "@/components/stripe-payment-form";
 import { useStripePayment } from "@/hooks/use-stripe-payment";
@@ -596,27 +595,7 @@ export default function SettingsPage() {
 
         {isKes && (
         <TabsContent value="mpesa">
-          <div className="space-y-8">
-            {/* Multiple Payment Configurations */}
-            <PaymentConfigs
-              token={token || ''}
-              onMessage={setMessage}
-            />
-
-            {/* Legacy Single Config (for backward compatibility) */}
-            <div className="border-t pt-8">
-              <h3 className="text-lg font-semibold mb-4 text-muted-foreground">
-                Legacy Configuration (Deprecated)
-              </h3>
-              <p className="text-sm text-muted-foreground mb-4">
-                This section is kept for backward compatibility. Please use the new configuration system above.
-              </p>
-              <MpesaSettings
-                token={token || ''}
-                onMessage={setMessage}
-              />
-            </div>
-          </div>
+          <MpesaSettings token={token || ''} onMessage={setMessage} />
         </TabsContent>
         )}
 

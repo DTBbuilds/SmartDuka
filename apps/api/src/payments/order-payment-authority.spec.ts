@@ -657,6 +657,20 @@ describe('P0-10C external payment initiation authority', () => {
     expect(voidResult.matchedCount).toBe(0);
   });
 
+  it('keeps the order pending after an unconfirmed STK dispatch and will not resend', async () => {
+    docs.push(makeOrder());
+    multiTenant.initiateSTKPush.mockResolvedValueOnce({
+      success: false, unresolved: true,
+    });
+    const first = await mpesa.initiatePayment(user, mpesaDto(ORDER_1, 100));
+    expect(first).toMatchObject({ success: false, status: 'PENDING', errorCode: 'MPESA_OUTCOME_UNKNOWN' });
+    expect(docs[0].payments[0].status).toBe('pending');
+    multiTenant.getUnresolvedOrderTransaction.mockResolvedValueOnce(null);
+    const second = await mpesa.initiatePayment(user, mpesaDto(ORDER_1, 100));
+    expect(second).toMatchObject({ success: false, errorCode: 'MPESA_OUTCOME_UNKNOWN' });
+    expect(multiTenant.initiateSTKPush).toHaveBeenCalledTimes(1);
+  });
+
   it('M-Pesa retry allowed only after terminal failure → second push succeeds', async () => {
     docs.push(makeOrder());
     // First attempt: provider definitively rejects (initiation-level failure)
@@ -760,6 +774,7 @@ describe('P0-10C external payment initiation authority', () => {
 
   describe('legacy /payments/stk-push surface', () => {
     let daraja: { initiateStkPush: jest.Mock };
+    let merchant: { initiateSTKPush: jest.Mock };
     let paymentsService: PaymentsService;
 
     const stkDto = (orderId: string, amount = 100) => ({
@@ -771,18 +786,15 @@ describe('P0-10C external payment initiation authority', () => {
     });
 
     beforeEach(() => {
-      daraja = {
-        initiateStkPush: jest.fn(async () => ({
-          MerchantRequestID: 'mr-1',
-          CheckoutRequestID: 'cr-9',
-          ResponseCode: '0',
-          CustomerMessage: 'Success',
-        })),
-      };
+      daraja = { initiateStkPush: jest.fn() };
+      merchant = { initiateSTKPush: jest.fn(async () => ({
+        success: true, merchantRequestId: 'mr-1', checkoutRequestId: 'cr-9', responseCode: '0',
+      })) };
       paymentsService = new PaymentsService(
         daraja as any,
         authority,
         { get: () => 'false' } as any,
+        merchant as any,
       );
     });
 
@@ -794,9 +806,10 @@ describe('P0-10C external payment initiation authority', () => {
         }),
       );
       await expect(
-        paymentsService.initiateStkPush(SHOP_A, stkDto(ORDER_1) as any),
+        paymentsService.initiateStkPush(SHOP_A, stkDto(ORDER_1), user.sub),
       ).rejects.toBeInstanceOf(ConflictException);
       expect(daraja.initiateStkPush).not.toHaveBeenCalled();
+      expect(merchant.initiateSTKPush).not.toHaveBeenCalled();
     });
 
     it('unresolved prior attempt → ConflictException, zero new STK pushes', async () => {
@@ -813,9 +826,10 @@ describe('P0-10C external payment initiation authority', () => {
         }),
       );
       await expect(
-        paymentsService.initiateStkPush(SHOP_A, stkDto(ORDER_1) as any),
+        paymentsService.initiateStkPush(SHOP_A, stkDto(ORDER_1), user.sub),
       ).rejects.toBeInstanceOf(ConflictException);
       expect(daraja.initiateStkPush).not.toHaveBeenCalled();
+      expect(merchant.initiateSTKPush).not.toHaveBeenCalled();
     });
 
     it('body amount/accountReference are never charged — order values win', async () => {
@@ -826,19 +840,22 @@ describe('P0-10C external payment initiation authority', () => {
       );
       // Tampered amount is rejected outright (tamper check on the allocation)
       await expect(
-        paymentsService.initiateStkPush(SHOP_A, stkDto(ORDER_1, 99999) as any),
+        paymentsService.initiateStkPush(SHOP_A, stkDto(ORDER_1, 99999), user.sub),
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(daraja.initiateStkPush).not.toHaveBeenCalled();
+      expect(merchant.initiateSTKPush).not.toHaveBeenCalled();
 
       const res = await paymentsService.initiateStkPush(
         SHOP_A,
         stkDto(ORDER_1),
+        user.sub,
       );
       expect(res.requestId).toBe('mr-1');
-      expect(daraja.initiateStkPush).toHaveBeenCalledTimes(1);
-      const sent = daraja.initiateStkPush.mock.calls[0][0];
+      expect(daraja.initiateStkPush).not.toHaveBeenCalled();
+      expect(merchant.initiateSTKPush).toHaveBeenCalledTimes(1);
+      const sent = merchant.initiateSTKPush.mock.calls[0][0];
       expect(sent.amount).toBe(100); // allocation amount, never body
-      expect(sent.accountReference).toBe('STK-2025-ORD'); // order-derived
+      expect(sent.orderNumber).toBe('STK-2025-ORD001'); // order-derived
     });
 
     it('cross-tenant order id → NotFound, zero provider calls', async () => {
@@ -849,9 +866,10 @@ describe('P0-10C external payment initiation authority', () => {
         }),
       );
       await expect(
-        paymentsService.initiateStkPush(SHOP_A, stkDto(ORDER_1) as any),
+        paymentsService.initiateStkPush(SHOP_A, stkDto(ORDER_1), user.sub),
       ).rejects.toBeInstanceOf(NotFoundException);
       expect(daraja.initiateStkPush).not.toHaveBeenCalled();
+      expect(merchant.initiateSTKPush).not.toHaveBeenCalled();
     });
   });
 
