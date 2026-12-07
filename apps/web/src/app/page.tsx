@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -8,7 +8,6 @@ import {
   Layers3, Package, ReceiptText, ScanLine, ShieldCheck, ShoppingCart,
   Store, TrendingUp, Users,
 } from 'lucide-react';
-import { AppStartupScreen } from '@/components/app-startup-screen';
 import { SmartDukaLogo } from '@/components/brand/smartduka-logo';
 import { CartLoader } from '@/components/ui/cart-loader';
 import { ThemeToggleOutline } from '@/components/theme-toggle';
@@ -95,17 +94,15 @@ function InterfacePreview() {
 export default function Home() {
   const router = useRouter();
   const { user, loading, isAuthenticated } = useAuth();
-  const [appReady, setAppReady] = useState(false);
 
   useEffect(() => {
-    if (!appReady || loading || !isAuthenticated || !user) return;
+    if (loading || !isAuthenticated || !user) return;
     if (user.role === 'admin') router.replace('/admin');
     if (user.role === 'cashier') router.replace('/cashier/dashboard');
     if (user.role === 'super_admin') router.replace('/super-admin');
-  }, [user, loading, isAuthenticated, router, appReady]);
+  }, [user, loading, isAuthenticated, router]);
 
-  if (!appReady) return <AppStartupScreen onReady={() => setAppReady(true)} />;
-  if (loading || (isAuthenticated && user)) return <CartLoader fullScreen title="Opening SmartDuka" />;
+  if (loading || (isAuthenticated && user)) return <CartLoader fullScreen title="Opening SmartDuka" description="Preparing your workspace." />;
 
   return (
     <div className="min-h-screen bg-background text-foreground">
