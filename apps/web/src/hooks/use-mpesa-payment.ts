@@ -551,17 +551,24 @@ export function useMpesaPayment(
           throw new Error('Invalid response from server');
         }
 
-        if (!response.ok || !data.success) {
+        if (!response.ok || !data.success || !data.transactionId) {
           // Handle specific error codes from backend
           const errorCode = (data as any).errorCode;
-          const errorMessage = (data as any).message || 'Failed to initiate payment';
+          const unknown = response.status >= 500 || response.status === 408 ||
+            errorCode === 'MPESA_OUTCOME_UNKNOWN' || (data.success && !data.transactionId);
+          const errorMessage = unknown
+            ? 'M-Pesa could not confirm whether payment was sent. Do not retry until it is checked.'
+            : (data as any).message || 'Failed to initiate payment';
           
           // Set appropriate error category based on backend error code
           let errorCategory: MpesaErrorCategory = 'system_error';
           let suggestedAction = 'Please try again';
           let canRetry = true;
           
-          if (errorCode === 'MPESA_NOT_CONFIGURED') {
+          if (unknown) {
+            suggestedAction = 'Ask the shop administrator to check the payment before retrying';
+            canRetry = false;
+          } else if (errorCode === 'MPESA_NOT_CONFIGURED') {
             errorCategory = 'system_error';
             suggestedAction = 'Go to Settings → Payments → M-Pesa to configure your credentials';
             canRetry = false;
@@ -621,9 +628,9 @@ export function useMpesaPayment(
         setErrorInfo({
           category: 'network_error',
           message: errorMessage,
-          userMessage: 'Unable to send payment request',
-          suggestedAction: 'Check your internet connection and try again',
-          canRetry: true,
+          userMessage: 'M-Pesa could not confirm whether payment was sent.',
+          suggestedAction: 'Ask the shop administrator to check the payment before retrying',
+          canRetry: false,
         });
         onError?.(errorMessage);
       }
@@ -644,6 +651,7 @@ export function useMpesaPayment(
       cleanup();
       setStatus('initiating');
       setError(null);
+      setErrorInfo(null);
 
       try {
         const response = await fetch(
@@ -674,8 +682,23 @@ export function useMpesaPayment(
           throw new Error('Invalid response from server');
         }
 
-        if (!response.ok) {
-          throw new Error((data as any).message || 'Failed to retry payment');
+        if (!response.ok || !data.success || !data.transactionId) {
+          const code = (data as any).errorCode;
+          const unresolved = response.status >= 500 || response.status === 408 ||
+            code === 'MPESA_OUTCOME_UNKNOWN' || (data.success && !data.transactionId);
+          const message = unresolved
+            ? 'M-Pesa could not confirm whether payment was sent. Do not retry until it is checked.'
+            : data.message || 'Failed to retry payment';
+          setStatus('failed');
+          setPhase('failed');
+          setError(message);
+          setErrorInfo({
+            category: 'system_error', message, userMessage: message,
+            suggestedAction: unresolved ? 'Ask the shop administrator to check the payment' : 'Check the payment details',
+            canRetry: !unresolved,
+          });
+          onError?.(message);
+          return;
         }
 
         // Update state
@@ -697,10 +720,17 @@ export function useMpesaPayment(
         // Start countdown and polling
         startCountdown(data.expiresAt);
         startPolling(data.transactionId);
-      } catch (err: any) {
+      } catch {
         setStatus('failed');
-        setError(err.message || 'Failed to retry payment');
-        onError?.(err.message || 'Failed to retry payment');
+        setPhase('failed');
+        const message = 'M-Pesa could not confirm whether payment was sent.';
+        setError(message);
+        setErrorInfo({
+          category: 'network_error', message, userMessage: message,
+          suggestedAction: 'Ask the shop administrator to check the payment before retrying',
+          canRetry: false,
+        });
+        onError?.(message);
       }
     },
     [token, transaction, cleanup, startCountdown, startPolling, onError],
