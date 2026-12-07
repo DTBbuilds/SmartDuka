@@ -45,6 +45,15 @@ export class CheckoutPaymentDto {
   @IsString()
   status?: string;
 
+  @IsOptional()
+  @IsString()
+  @Matches(/^[0-9]{5,12}$/)
+  manualAirtelTill?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  cashierConfirmedReceipt?: boolean;
+
   // M-Pesa specific fields
   @IsOptional()
   @IsString()

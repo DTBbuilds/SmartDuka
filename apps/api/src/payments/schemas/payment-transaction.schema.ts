@@ -30,6 +30,7 @@ export class PaymentTransaction {
       'card',
       'mpesa',
       'send_money',
+      'airtel_money',
       'qr',
       'stripe',
       'bank',
@@ -42,6 +43,7 @@ export class PaymentTransaction {
     | 'card'
     | 'mpesa'
     | 'send_money'
+    | 'airtel_money'
     | 'qr'
     | 'stripe'
     | 'bank'

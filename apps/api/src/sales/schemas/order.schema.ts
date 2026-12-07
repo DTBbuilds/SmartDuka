@@ -87,6 +87,9 @@ export class PaymentRecord {
   @Prop()
   mpesaReceiptNumber?: string;
 
+  @Prop()
+  manualAirtelTill?: string;
+
   /**
    * P0-10C: timestamp of the last durable provider-initiation claim on this
    * record. Set atomically before any provider call so a crash leaves visible,
@@ -238,6 +241,10 @@ export class Order {
 
   @Prop({ required: true, type: Types.ObjectId, ref: 'User' })
   userId: Types.ObjectId;
+
+  /** Normalized, shop-scoped receipt retained even when the order is voided. */
+  @Prop()
+  airtelReceiptKey?: string;
 
   @Prop({ required: true, unique: true, index: true })
   orderNumber: string;
@@ -435,6 +442,10 @@ export const OrderSchema = SchemaFactory.createForClass(Order);
 
 // Create indexes for multi-tenant queries
 OrderSchema.index({ shopId: 1, createdAt: -1 });
+OrderSchema.index(
+  { shopId: 1, airtelReceiptKey: 1 },
+  { unique: true, name: 'shop_airtel_receipt_unique', partialFilterExpression: { airtelReceiptKey: { $type: 'string' } } },
+);
 // Tenant-scoped checkout idempotency: one logical checkout per shop per key.
 // Partial so historical orders without the key remain outside the index —
 // a compound sparse index cannot express that (shopId is always present,

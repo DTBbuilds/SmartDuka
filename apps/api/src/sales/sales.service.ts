@@ -15,6 +15,7 @@ import { Shop } from '../shops/schemas/shop.schema';
 import { CheckoutDto } from './dto/checkout.dto';
 import { InventoryService } from '../inventory/inventory.service';
 import { ActivityService } from '../activity/activity.service';
+import { validateManualAirtel } from './manual-airtel';
 import { PaymentTransactionService } from '../payments/services/payment-transaction.service';
 import {
   PaginatedResponse,
@@ -338,6 +339,15 @@ export class SalesService {
       );
     }
 
+    const airtelReceipt = validateManualAirtel(dto, {
+      shopTill: shopSettings?.airtelMoneyTill,
+      currency: orderCurrency,
+      payable: finalTotal,
+    });
+    if (airtelReceipt && !(await this.manualAirtelAvailable())) {
+      throw new ConflictException('Airtel receipt recording is temporarily unavailable. Do not ask the customer to pay again.');
+    }
+
     // STEP 3f: CHECKOUT QUOTE INTEGRITY (POS-CURRENCY-CHECKOUT-P0).
     // The client confirms a quote on the payment modal; the server validates
     // its OWN authoritative total against that quote before creating anything.
@@ -381,7 +391,8 @@ export class SalesService {
       return {
         method: p.method,
         amount: p.amount,
-        reference: p.reference,
+        reference: p.method === 'airtel_money' ? airtelReceipt : p.reference,
+        manualAirtelTill: p.method === 'airtel_money' ? p.manualAirtelTill : undefined,
         status: isExternal ? 'pending' : 'completed',
         customerPhone: p.customerPhone,
         amountTendered: p.amountTendered,
@@ -514,6 +525,7 @@ export class SalesService {
         userId: new Types.ObjectId(userId),
         orderNumber,
         idempotencyKey: dto.idempotencyKey,
+        airtelReceiptKey: airtelReceipt,
         shiftId: shiftObjectId,
         items: authoritativeItems,
         subtotal,
@@ -554,6 +566,9 @@ export class SalesService {
           );
           return canonical;
         }
+      }
+      if (error?.code === 11000 && airtelReceipt && error?.keyPattern?.airtelReceiptKey) {
+        throw new ConflictException('This Airtel receipt is already attached to a sale in this shop. Check Orders before taking another payment.');
       }
       throw new InternalServerErrorException(
         `Failed to create order: ${error?.message || 'Unknown error'}`,
@@ -699,6 +714,7 @@ export class SalesService {
             | 'card'
             | 'mpesa'
             | 'send_money'
+            | 'airtel_money'
             | 'qr'
             | 'stripe'
             | 'bank'
@@ -730,6 +746,17 @@ export class SalesService {
   /**
    * DUPLICATE-SUBMISSION PROTECTION HELPERS
    */
+
+  async manualAirtelAvailable(): Promise<boolean> {
+    try {
+      const indexes = await this.orderModel.collection.listIndexes().toArray();
+      return indexes.some((i) => i.name === 'shop_airtel_receipt_unique' && i.unique === true &&
+        i.key?.shopId === 1 && i.key?.airtelReceiptKey === 1 &&
+        i.partialFilterExpression?.airtelReceiptKey?.$type === 'string');
+    } catch {
+      return false;
+    }
+  }
 
   private async findOrderByIdempotencyKey(
     shopId: string,
@@ -778,13 +805,15 @@ export class SalesService {
     // must resolve to the canonical original. Non-external amounts are tender
     // evidence and remain part of the fingerprint.
     const paymentIntentFingerprint = (
-      payments: Array<{ method?: string; amount?: number }>,
+      payments: Array<{ method?: string; amount?: number; reference?: string; manualAirtelTill?: string }>,
     ) =>
       [...(payments ?? [])]
         .map((p) =>
           EXTERNAL_SETTLEMENT_METHODS.has(p.method ?? '')
             ? `${p.method ?? ''}|hint`
-            : `${p.method ?? ''}|${p.amount ?? 0}`,
+            : p.method === 'airtel_money'
+              ? JSON.stringify([p.method, p.amount, p.reference?.trim().toUpperCase(), p.manualAirtelTill])
+              : `${p.method ?? ''}|${p.amount ?? 0}`,
         )
         .sort()
         .join(';');

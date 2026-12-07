@@ -1,4 +1,4 @@
-import { IsString, IsNumber, IsBoolean, IsArray, IsObject, IsOptional, Min, Max, ValidateNested } from 'class-validator';
+import { IsString, IsNumber, IsBoolean, IsArray, IsObject, IsOptional, Min, Max, Matches, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 
 class SocialMediaDto {
@@ -119,6 +119,11 @@ export class TaxSettingsDto {
 }
 
 export class UpdateShopSettingsDto {
+  @IsOptional()
+  @IsString()
+  @Matches(/^(?:[0-9]{5,12})?$/)
+  airtelMoneyTill?: string;
+
   // QUALITY-CORE1: nested tax settings. The previous DTO had no `tax`
   // property at all, so the global forbidNonWhitelisted ValidationPipe
   // rejected every tax-settings save from the admin UI.

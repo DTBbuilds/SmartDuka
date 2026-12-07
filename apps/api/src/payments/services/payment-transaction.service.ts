@@ -30,6 +30,7 @@ export interface CreatePaymentTransactionDto {
     | 'card'
     | 'mpesa'
     | 'send_money'
+    | 'airtel_money'
     | 'qr'
     | 'stripe'
     | 'bank'
@@ -62,6 +63,7 @@ export interface PaymentStatsDto {
     card: { count: number; amount: number };
     mpesa: { count: number; amount: number };
     send_money: { count: number; amount: number };
+    airtel_money: { count: number; amount: number };
     qr: { count: number; amount: number };
     stripe: { count: number; amount: number };
     bank: { count: number; amount: number };
@@ -499,6 +501,7 @@ export class PaymentTransactionService {
         card: { count: 0, amount: 0 },
         mpesa: { count: 0, amount: 0 },
         send_money: { count: 0, amount: 0 },
+        airtel_money: { count: 0, amount: 0 },
         qr: { count: 0, amount: 0 },
         stripe: { count: 0, amount: 0 },
         bank: { count: 0, amount: 0 },

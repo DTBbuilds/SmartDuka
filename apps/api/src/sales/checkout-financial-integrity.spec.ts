@@ -70,6 +70,8 @@ describe('QUALITY-CORE1 checkout financial integrity', () => {
       settings?: any;
       loyaltyRedeem?: jest.Mock;
       findOneResult?: any;
+      airtelIndexReady?: boolean;
+      duplicateAirtelReceipt?: boolean;
     } = {},
   ) {
     orderCtorArgs = [];
@@ -92,12 +94,19 @@ describe('QUALITY-CORE1 checkout financial integrity', () => {
         _id: '507f1f77bcf86cd799439060',
         ...arg,
         save: jest.fn().mockImplementation(async () => {
+          if (overrides.duplicateAirtelReceipt) {
+            throw Object.assign(new Error('duplicate receipt'), { code: 11000, keyPattern: { airtelReceiptKey: 1 } });
+          }
           Object.assign(doc, arg);
           return doc;
         }),
       };
       return doc;
     });
+    mockOrderModel.collection = { listIndexes: () => ({ toArray: async () => overrides.airtelIndexReady ? [{
+      name: 'shop_airtel_receipt_unique', key: { shopId: 1, airtelReceiptKey: 1 }, unique: true,
+      partialFilterExpression: { airtelReceiptKey: { $type: 'string' } },
+    }] : [] }) };
     mockOrderModel.find = jest.fn().mockReturnThis();
     mockOrderModel.findOne = jest
       .fn()
@@ -210,6 +219,40 @@ describe('QUALITY-CORE1 checkout financial integrity', () => {
       unitPrice,
     },
   ];
+
+  describe('manual Airtel Till via canonical checkout', () => {
+    const settings = { tax: { enabled: true, rate: 0.16 }, airtelMoneyTill: '123456' };
+    const dto = () => ({
+      items: incidentItems(),
+      idempotencyKey: 'airtel-checkout-test',
+      expectedTotal: INCIDENT_TOTAL,
+      payments: [{ method: 'airtel_money', amount: INCIDENT_TOTAL, reference: 'test123',
+        manualAirtelTill: '123456', cashierConfirmedReceipt: true }],
+    });
+
+    it('records cashier-confirmed receipt evidence as a separate tender', async () => {
+      await boot({ settings, airtelIndexReady: true });
+      const order = await service.checkout(SHOP, USER_A, undefined, dto(), 'Test cashier');
+      expect(order.paymentStatus).toBe('paid');
+      expect(order.cashierId?.toString()).toBe(USER_A);
+      expect(orderCtorArgs[0].airtelReceiptKey).toBe('TEST123');
+      expect(orderCtorArgs[0].payments).toMatchObject([{ method: 'airtel_money', reference: 'TEST123', manualAirtelTill: '123456' }]);
+      expect(paymentTxnArgs[0]).toMatchObject({ paymentMethod: 'airtel_money', referenceNumber: 'TEST123', status: 'completed' });
+    });
+
+    it('fails closed until the database receipt index is ready', async () => {
+      await boot({ settings });
+      await expect(service.checkout(SHOP, USER_A, undefined, dto())).rejects.toThrow('temporarily unavailable');
+      expect(orderCtorArgs).toHaveLength(0);
+    });
+
+    it('rejects a duplicate receipt before stock or payment side effects', async () => {
+      await boot({ settings, airtelIndexReady: true, duplicateAirtelReceipt: true });
+      await expect(service.checkout(SHOP, USER_A, undefined, dto())).rejects.toThrow('already attached');
+      expect(inventoryService.updateStock).not.toHaveBeenCalled();
+      expect(paymentTxnArgs).toHaveLength(0);
+    });
+  });
 
   describe('R2 — no silent phantom receivable (incident reproduction)', () => {
     it('STK-2026-JD2PTR fixture: send_money 805.00 tender against a 933.80 taxable basket is rejected, not born completed+partial', async () => {
