@@ -190,8 +190,8 @@ function POSContent() {
   // quote-integrity surface; gates the expectedTotal field so a web-first
   // deploy degrades gracefully against the old API.
   const [apiSupportsQuoteIntegrity, setApiSupportsQuoteIntegrity] = useState(false);
-  const [airtelReady, setAirtelReady] = useState(false);
-  const airtelAttempt = useRef<{ reference: string; till: string; submitted: boolean } | null>(null);
+  const [airtelSetup, setAirtelSetup] = useState<{ shopId: string; till: string } | null>(null);
+  const airtelAttempt = useRef<{ reference: string; till: string; submitted: boolean; shopId: string } | null>(null);
   const [airtelUnresolved, setAirtelUnresolved] = useState(false);
   const [businessTypeConfig, setBusinessTypeConfig] = useState<any>(null);
   const [orderType, setOrderType] = useState<string>('standard');
@@ -754,11 +754,12 @@ function POSContent() {
 
   // Fetch shop settings and business type config on mount
   useEffect(() => {
+    let cancelled = false;
+    setAirtelSetup(null);
     const fetchShopSettings = async () => {
       try {
         if (!shop?.id || !token) return;
         const base = config.apiUrl;
-        setAirtelReady(false);
         const [settingsRes, btConfigRes] = await Promise.all([
           fetch(`${base}/shop-settings/${shop.id}`, {
             headers: { Authorization: `Bearer ${token}` },
@@ -776,8 +777,10 @@ function POSContent() {
               headers: { Authorization: `Bearer ${token}` },
             }).then(async (response) => {
               const body = response.ok ? await response.json() : null;
-              setAirtelReady(body?.available === true);
-            }).catch(() => setAirtelReady(false));
+              if (!cancelled && body?.available === true) {
+                setAirtelSetup({ shopId: shop.id, till: data.airtelMoneyTill });
+              }
+            }).catch(() => {});
           }
         } else {
           // QUALITY-CORE1: a non-ok settings response previously left
@@ -830,6 +833,7 @@ function POSContent() {
     };
 
     fetchShopSettings();
+    return () => { cancelled = true; };
   }, [shop?.id, token]);
 
   // Fetch M-Pesa config status on mount
@@ -1143,7 +1147,7 @@ function POSContent() {
 
   // New checkout flow: clicking checkout opens payment method selection
   const handleCheckout = async () => {
-    if (airtelAttempt.current?.submitted) {
+    if (airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shop?.id) {
       setSelectedPaymentMethod('airtel_money');
       setShowPaymentConfirmation(true);
       return;
@@ -1271,12 +1275,12 @@ function POSContent() {
     setShowPaymentMethodModal(false);
     
     if (paymentMethod === 'airtel_money') {
-      if (!airtelReady || !shopSettings?.airtelMoneyTill || !referenceOrPhone || pendingOrderId) {
+      if (!airtelSetup || airtelSetup.shopId !== shop?.id || !referenceOrPhone || pendingOrderId) {
         setSelectedPaymentMethod(null);
         toast({ type: 'error', title: 'Airtel sale cannot be recorded', message: 'Check the existing payment before taking another.' });
         return;
       }
-      airtelAttempt.current = { reference: referenceOrPhone, till: shopSettings.airtelMoneyTill, submitted: false };
+      airtelAttempt.current = { reference: referenceOrPhone, till: airtelSetup.till, submitted: false, shopId: airtelSetup.shopId };
       setIsCheckoutMode(true);
       setCheckoutStep(1);
       setShowPaymentConfirmation(true);
@@ -1553,7 +1557,7 @@ function POSContent() {
 
   const handleConfirmPayment = async () => {
     const recordingAirtel = selectedPaymentMethod === 'airtel_money';
-    if (isCheckingOut || (!recordingAirtel && airtelAttempt.current?.submitted)) return;
+    if (isCheckingOut || (!recordingAirtel && airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shop?.id)) return;
     try {
       if (!token) {
         throw new Error('Authentication token not available. Please log in again.');
@@ -1591,7 +1595,7 @@ function POSContent() {
       
       if (recordingAirtel) {
         const attempt = airtelAttempt.current;
-        if (!attempt || pendingOrderId) throw new Error('Check the existing payment before taking another.');
+        if (!attempt || attempt.shopId !== shop?.id || pendingOrderId) throw new Error('Check the existing payment before taking another.');
         if (navigator.onLine === false) throw new Error('Reconnect, then record the same Airtel receipt. Do not take payment again.');
         if (loyaltyPointsToRedeem) throw new Error('Manual Airtel is not available with loyalty redemption.');
         paymentDetails.reference = attempt.reference;
@@ -1903,7 +1907,7 @@ function POSContent() {
   // payment method, or correct tender. Cart clearing is an explicit action
   // (Clear button / F4) or a post-success/post-offline-queue step.
   const resetCheckout = () => {
-    if (airtelAttempt.current?.submitted) return;
+    if (airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shop?.id) return;
     airtelAttempt.current = null;
     setAirtelUnresolved(false);
     setIsCheckoutMode(false);
@@ -2556,8 +2560,8 @@ function POSContent() {
         customerName={customerName || undefined}
         mpesaConfigStatus={mpesaConfigStatus}
         stripeConnectReady={stripeConnectReady}
-        airtelTill={airtelReady && !pendingOrderId && !loyaltyPointsToRedeem &&
-          (typeof navigator === 'undefined' || navigator.onLine) ? shopSettings?.airtelMoneyTill : undefined}
+        airtelTill={airtelSetup && airtelSetup.shopId === shop?.id && !pendingOrderId && !loyaltyPointsToRedeem &&
+          (typeof navigator === 'undefined' || navigator.onLine) ? airtelSetup.till : undefined}
         shopCurrency={shop?.currency}
         onConfirm={handlePaymentMethodConfirm}
         onCancel={() => setShowPaymentMethodModal(false)}
