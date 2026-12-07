@@ -38,7 +38,7 @@ interface Payment {
   orderId?: string;
   orderNumber?: string;
   amount: number;
-  paymentMethod: "mpesa" | "cash" | "card" | "other";
+  paymentMethod: "mpesa" | "airtel_money" | "cash" | "card" | "other";
   status: "pending" | "completed" | "failed";
   mpesaReceiptNumber?: string;
   mpesaTransactionId?: string;
