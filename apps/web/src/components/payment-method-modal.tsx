@@ -88,6 +88,7 @@ interface PaymentMethodModalProps {
   mpesaConfigStatus?: MpesaConfigStatus | null;
   stripeConnectReady?: boolean;
   shopCurrency?: string;
+  airtelTill?: string;
   onConfirm: (paymentMethod: string, amountTendered?: number, phoneNumber?: string) => void;
   onCancel: () => void;
   /**
@@ -140,6 +141,7 @@ export function PaymentMethodModal({
   mpesaConfigStatus,
   stripeConnectReady,
   shopCurrency,
+  airtelTill,
   onConfirm,
   onCancel,
   onPrepareCardOrder,
@@ -149,7 +151,10 @@ export function PaymentMethodModal({
 
   // Filter payment options: hide M-Pesa/Send Money for non-KES shops
   const isKes = shopCurrency === 'KES';
-  const filteredPaymentOptions = paymentOptions.filter(o => {
+  const availableOptions = isKes && airtelTill
+    ? [...paymentOptions, { id: 'airtel_money', label: 'Airtel Money', icon: Smartphone, description: 'Pay the shop Till', primary: true }]
+    : paymentOptions;
+  const filteredPaymentOptions = availableOptions.filter(o => {
     if (o.id === 'mpesa' || o.id === 'send_money') return isKes;
     return true;
   });
@@ -158,7 +163,7 @@ export function PaymentMethodModal({
   const [amountTendered, setAmountTendered] = useState<number>(0);
   const [phoneNumber, setPhoneNumber] = useState<string>(initialPhone || '');
   const [phoneError, setPhoneError] = useState<string>('');
-  const [step, setStep] = useState<'select' | 'cash-input' | 'mpesa-input' | 'card-input' | 'send-money-input'>('select');
+  const [step, setStep] = useState<'select' | 'cash-input' | 'mpesa-input' | 'card-input' | 'send-money-input' | 'airtel-input'>('select');
   const [sendMoneyReference, setSendMoneyReference] = useState<string>('');
   const [sendMoneyConfirmed, setSendMoneyConfirmed] = useState<boolean>(false);
   
@@ -197,6 +202,10 @@ export function PaymentMethodModal({
       // For M-Pesa, show phone input step
       setStep('mpesa-input');
       setPhoneError('');
+    } else if (methodId === 'airtel_money' && airtelTill) {
+      setStep('airtel-input');
+      setSendMoneyReference('');
+      setSendMoneyConfirmed(false);
     } else if (methodId === 'send_money') {
       // For Send Money, show confirmation step
       setStep('send-money-input');
@@ -698,6 +707,40 @@ export function PaymentMethodModal({
               onClose={handleBack}
               onError={handleStripeError}
             />
+          </>
+        ) : step === 'airtel-input' ? (
+          <>
+            <DialogHeader className="px-4 pt-4 pb-2 border-b">
+              <DialogTitle>Airtel Money Till</DialogTitle>
+              <DialogDescription>Manual payment. SmartDuka does not send a prompt.</DialogDescription>
+            </DialogHeader>
+            <div className="p-4 space-y-4">
+              <div className="rounded-lg border p-4 space-y-1">
+                <p>Shop Till: <strong>{airtelTill}</strong></p>
+                <p>Amount: <strong>{formatCurrency(total)}</strong></p>
+              </div>
+              <p className="text-sm">If another payment is still pending, check it first. The customer pays the Airtel Till from their own phone.</p>
+              <label className="block text-sm font-medium" htmlFor="airtel-receipt">Airtel receipt reference</label>
+              <Input id="airtel-receipt" value={sendMoneyReference} maxLength={40}
+                autoComplete="off" onChange={(event) => {
+                  setSendMoneyReference(event.target.value.toUpperCase());
+                  setSendMoneyConfirmed(false);
+                }} />
+              <label className="flex gap-2 text-sm">
+                <input type="checkbox" checked={sendMoneyConfirmed}
+                  onChange={(event) => setSendMoneyConfirmed(event.target.checked)} />
+                <span>I checked the shop’s own Airtel account and matched the reference, Till and full amount. No other payment is pending for this sale.</span>
+              </label>
+              <Button className="w-full" disabled={!airtelTill || !sendMoneyConfirmed || !/^[A-Z0-9]{5,40}$/.test(sendMoneyReference.trim())}
+                onClick={() => {
+                  if (!airtelTill || !sendMoneyConfirmed || !/^[A-Z0-9]{5,40}$/.test(sendMoneyReference.trim())) return;
+                  onConfirm('airtel_money', total, sendMoneyReference.trim());
+                  resetState();
+                }}>
+                Continue to record sale
+              </Button>
+              <Button variant="outline" className="w-full" onClick={handleBack}>Back</Button>
+            </div>
           </>
         ) : step === 'send-money-input' ? (
           <>

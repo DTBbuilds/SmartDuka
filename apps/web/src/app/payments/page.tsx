@@ -63,6 +63,7 @@ interface PaymentStats {
     cash: { count: number; amount: number };
     card: { count: number; amount: number };
     mpesa: { count: number; amount: number };
+    airtel_money?: { count: number; amount: number };
     other: { count: number; amount: number };
   };
 }
@@ -231,6 +232,7 @@ export default function PaymentsPage() {
 
   const getMethodIcon = (method: string) => {
     switch (method) {
+      case "airtel_money":
       case "mpesa":
         return <Smartphone className="h-3 w-3" />;
       case "cash":
@@ -244,6 +246,7 @@ export default function PaymentsPage() {
 
   const getMethodColor = (method: string) => {
     const colors: Record<string, string> = {
+      airtel_money: "bg-red-100 text-red-800 dark:bg-red-900/20 dark:text-red-400",
       mpesa: "bg-green-100 text-green-800 dark:bg-green-900/20 dark:text-green-400",
       cash: "bg-blue-100 text-blue-800 dark:bg-blue-900/20 dark:text-blue-400",
       card: "bg-purple-100 text-purple-800 dark:bg-purple-900/20 dark:text-purple-400",
@@ -333,7 +336,7 @@ export default function PaymentsPage() {
       render: (payment) => (
         <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium uppercase ${getMethodColor(payment.paymentMethod)}`}>
           {getMethodIcon(payment.paymentMethod)}
-          {payment.paymentMethod}
+          {payment.paymentMethod === "airtel_money" ? "Airtel Money" : payment.paymentMethod}
         </span>
       ),
       sortable: true,
@@ -535,6 +538,7 @@ export default function PaymentsPage() {
               >
                 <option value="all">All Methods</option>
                 <option value="mpesa">M-Pesa</option>
+                <option value="airtel_money">Airtel Money</option>
                 <option value="cash">Cash</option>
                 <option value="card">Card</option>
               </select>

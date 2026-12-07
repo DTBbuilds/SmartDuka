@@ -62,6 +62,7 @@ function getPaymentMethodLabel(method?: string): string {
   const labels: Record<string, string> = {
     cash: 'Cash',
     mpesa: 'M-Pesa',
+    airtel_money: 'Airtel Money',
     card: 'Card',
     qr: 'QR Pay',
     mixed: 'Mixed',

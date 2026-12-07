@@ -45,6 +45,7 @@ const formatTime = (date: Date) => {
 };
 
 const getPaymentLabel = (method?: string) => {
+  if (method === 'airtel_money') return 'Airtel Money';
   switch (method) {
     case 'mpesa': return '📱 M-Pesa';
     case 'cash': return '💵 Cash';

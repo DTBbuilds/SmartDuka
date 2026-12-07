@@ -35,6 +35,10 @@ export class ShopSettings extends Document {
     inclusive?: boolean;
   };
 
+  /** Optional shop-owned Airtel Money Till. Blank disables manual checkout. */
+  @Prop({ type: String })
+  airtelMoneyTill?: string;
+
   @Prop({ type: [String], default: [] })
   taxExemptProducts: string[];
 

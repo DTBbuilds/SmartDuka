@@ -169,6 +169,12 @@ export class SalesController {
    * deployment and would break checkout in a web-first deploy order.
    */
   @UseGuards(JwtAuthGuard)
+  @Get('manual-airtel-availability')
+  async manualAirtelAvailability() {
+    return { available: await this.salesService.manualAirtelAvailable() };
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Get('checkout-capabilities')
   @HttpCode(HttpStatus.OK)
   checkoutCapabilities() {

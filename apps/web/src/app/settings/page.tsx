@@ -11,6 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { Store, User, Lock, Settings as SettingsIcon, ShieldAlert, CreditCard, Crown, TrendingUp, Users, Package, Receipt, AlertCircle, Check, Clock, X, Phone, Smartphone, ChevronRight, ChevronLeft, Menu, FileText, Calendar, CreditCard as CardIcon, CheckCircle2, XCircle, ArrowRight, Info, Shield, Zap, Eye, Download, RefreshCw, ExternalLink, Copy, Banknote, Loader2, Keyboard } from "lucide-react";
 import { TableSkeleton } from "@/components/shared/loading-skeleton";
 import { useSubscription, useSubscriptionPlans, useBillingHistory, type BillingCycle, type SubscriptionPlan } from "@/hooks/use-subscription";
+import { AirtelTillSettings } from "@/components/settings/airtel-till-settings";
 import { MpesaSettings } from "@/components/settings/mpesa-settings";
 import { PaymentConfigs } from "@/components/settings/payment-configs";
 import { StripeConnectSettings } from "@/components/settings/stripe-connect-settings";
@@ -44,7 +45,10 @@ export default function SettingsPage() {
   const isKes = shop?.currency === 'KES';
   const settingsNavItems = [
     { id: 'shop', label: 'Shop Settings', icon: Store, description: 'Business information' },
-    ...(isKes ? [{ id: 'mpesa', label: 'M-Pesa', icon: Smartphone, description: 'Payment configuration' }] : []),
+    ...(isKes ? [
+      { id: 'mpesa', label: 'M-Pesa', icon: Smartphone, description: 'Payment configuration' },
+      { id: 'airtel', label: 'Airtel Money', icon: Smartphone, description: 'Shop Till for manual payments' },
+    ] : []),
     { id: 'stripe', label: 'Card Payments', icon: CreditCard, description: 'Stripe card payments' },
     { id: 'subscription', label: 'Plan', icon: Crown, description: 'Free plan details' },
     { id: 'profile', label: 'Profile', icon: User, description: 'Personal information' },
@@ -618,6 +622,12 @@ export default function SettingsPage() {
             </div>
           </div>
         </TabsContent>
+        )}
+
+        {isKes && shop?.id && token && (
+          <TabsContent value="airtel">
+            <AirtelTillSettings shopId={shop.id} token={token} />
+          </TabsContent>
         )}
 
         <TabsContent value="stripe">
