@@ -1,11 +1,8 @@
 import { ConflictException, Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InitiateStkDto } from './dto/initiate-stk.dto';
-import {
-  DarajaService,
-  StkPushRequest,
-  StkPushResponse,
-} from './daraja.service';
+import { DarajaService } from './daraja.service';
+import { MpesaMultiTenantService } from './services/mpesa-multi-tenant.service';
 import { OrderPaymentAuthorityService } from './services/order-payment-authority.service';
 import {
   mpesaInitiationBlockedForShop,
@@ -41,11 +38,14 @@ export class PaymentsService {
     private darajaService: DarajaService,
     private readonly orderPaymentAuthority: OrderPaymentAuthorityService,
     private readonly configService: ConfigService,
+    private readonly merchantMpesa: MpesaMultiTenantService,
   ) {}
 
   async initiateStkPush(
     shopId: string,
     dto: InitiateStkDto,
+    cashierId: string,
+    cashierName?: string,
   ): Promise<StkResponse> {
     // MPESA-P0 CONVERGENCE1: platform-level kill switch — the legacy
     // initiation surface honors the same pause as the primary paths.
@@ -78,40 +78,38 @@ export class PaymentsService {
     }
 
     try {
-      const request: StkPushRequest = {
+      const result = await this.merchantMpesa.initiateSTKPush({
+        shopId,
         phoneNumber: dto.phoneNumber,
         amount: claim.amount,
-        accountReference: claim.orderNumber.slice(0, 12) || 'Order',
-        transactionDesc:
-          dto.transactionDesc || `Payment for ${claim.orderNumber}`,
-        callbackUrl:
-          process.env.MPESA_CALLBACK_URL ||
-          'https://your-domain.com/payments/callback',
-      };
+        orderId: dto.orderId,
+        orderNumber: claim.orderNumber,
+        description: dto.transactionDesc,
+        cashierId,
+        cashierName,
+      });
 
-      const response: StkPushResponse =
-        await this.darajaService.initiateStkPush(request);
+      if (result.unresolved) {
+        throw new ConflictException('M-Pesa initiation is unresolved. Check payment before retrying.');
+      }
 
-      if (response.ResponseCode && response.ResponseCode !== '0') {
-        // Definitive provider rejection → release the claim to terminal
-        // 'failed' so the order becomes voidable/retryable.
-        await this.orderPaymentAuthority.markIntentFailed(
-          shopId,
-          dto.orderId,
-          'mpesa',
-        );
+      if (!result.success) {
+        await this.orderPaymentAuthority.markIntentFailed(shopId, dto.orderId, 'mpesa');
       }
 
       return {
-        requestId: response.MerchantRequestID,
-        responseCode: response.ResponseCode,
-        responseDescription: response.ResponseDescription,
-        customerMessage: response.CustomerMessage,
+        requestId: result.merchantRequestId || '',
+        responseCode: result.responseCode || (result.success ? '0' : 'FAILED'),
+        responseDescription: result.responseDescription || result.error || '',
+        customerMessage: result.success ? 'Check your phone for the M-Pesa prompt.' : result.error || '',
       };
     } catch (error: any) {
       // Ambiguous (network/timeout — request may have reached Daraja):
       // retain the unresolved intent; void stays blocked, no second push.
-      this.logger.error('STK Push failed', error?.message);
+      if (error instanceof BadRequestException) {
+        await this.orderPaymentAuthority.markIntentFailed(shopId, dto.orderId, 'mpesa');
+      }
+      this.logger.warn('Legacy merchant M-Pesa initiation did not complete');
       throw error;
     }
   }
