@@ -516,15 +516,13 @@ describe('QUALITY-CORE1 checkout financial integrity', () => {
       expect(order.paymentStatus).toBe('paid');
     });
 
-    it('settings lookup failure still applies the default 16% (fail-closed, existing behavior)', async () => {
+    it('settings lookup failure refuses checkout rather than inventing a tax rate', async () => {
       await boot();
       shopSettingsService.getByShopId.mockRejectedValue(new Error('db down'));
-      const order = await service.checkout(SHOP, USER_A, undefined, {
+      await expect(service.checkout(SHOP, USER_A, undefined, {
         items: incidentItems(),
         payments: [{ method: 'cash', amount: INCIDENT_TOTAL }],
-      });
-      expect(order.tax).toBe(128.8);
-      expect(order.total).toBe(933.8);
+      })).rejects.toThrow('Shop tax settings unavailable');
     });
 
     it('tenant tax isolation: two shops with different settings get different totals for the same basket', async () => {
