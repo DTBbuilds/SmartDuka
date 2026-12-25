@@ -8,6 +8,7 @@ import { Connection, createConnection, Types } from 'mongoose';
 import request from 'supertest';
 import { JwtStrategy } from '../auth/strategies/jwt.strategy';
 import { TokenService } from '../auth/token.service';
+import { SupportEmailWorker } from './support-email.worker';
 import { MessagingController } from './messaging.controller';
 import { MessagingService } from './messaging.service';
 import { ConversationSchema } from './schemas/conversation.schema';
@@ -37,6 +38,7 @@ describe('Support authenticated HTTP acceptance (disposable database)', () => {
         { provide: ConfigService, useValue: new ConfigService({ JWT_SECRET: secret }) },
         { provide: TokenService, useValue: { isSessionActive: async (id: string) => id === 'active' } },
         { provide: MessagingService, useValue: new MessagingService(conversations as any, messages as any) },
+        { provide: SupportEmailWorker, useValue: { health: async () => ({ enabled: false, recipientConfigured: false, providerReady: false, counts: {} }) } },
       ],
     }).compile();
     app = module.createNestApplication();
@@ -50,6 +52,8 @@ describe('Support authenticated HTTP acceptance (disposable database)', () => {
     await request(app.getHttpServer()).get(base + '/conversations').expect(401);
     await request(app.getHttpServer()).get(base + '/conversations').set('Authorization', auth('admin', shopA, ownerA, 'revoked')).expect(401);
     await request(app.getHttpServer()).get(base + '/super-admin/conversations').set('Authorization', auth('admin')).expect(403);
+    await request(app.getHttpServer()).get(base + '/super-admin/email-health').set('Authorization', auth('admin')).expect(403);
+    await request(app.getHttpServer()).get(base + '/super-admin/email-health').set('Authorization', auth('super_admin', shopA, operator)).expect(200);
     await request(app.getHttpServer()).post(base + '/conversations').set('Authorization', auth('cashier')).send({subject:'Fixture',initialMessage:'Help'}).expect(403);
   });
 
