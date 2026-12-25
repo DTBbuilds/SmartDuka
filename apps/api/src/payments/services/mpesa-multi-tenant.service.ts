@@ -800,6 +800,7 @@ export class MpesaMultiTenantService {
                     ? { mpesaReceiptNumber: receiptNumber, receiptSource: 'provider-query' }
                     : {}),
                   completedAt: new Date(),
+                  providerVerifiedAt: new Date(),
                   recoveredViaQuery: true,
                 },
               },

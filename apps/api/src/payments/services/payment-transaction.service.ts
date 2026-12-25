@@ -173,14 +173,18 @@ export class PaymentTransactionService {
       throw new BadRequestException('Payment record does not match the confirmed transaction');
     }
     if (existing.status !== 'completed' || dto.status !== 'completed') return existing;
-    if (existing.paymentMethod === 'mpesa' && !existing.mpesaReceiptNumber) {
-      await this.backfillMpesaReceipt(existing, dto.mpesaReceiptNumber);
-    }
+    // A historical ledger receipt may have come from an unsigned callback.
+    // Only the independently confirmed value in this delivery can be copied.
+    const confirmedReceipt = existing.paymentMethod === 'mpesa' &&
+      existing.mpesaTransactionId === dto.mpesaTransactionId &&
+      (!existing.mpesaReceiptNumber || existing.mpesaReceiptNumber === dto.mpesaReceiptNumber)
+        ? dto.mpesaReceiptNumber : undefined;
+    if (confirmedReceipt) await this.backfillMpesaReceipt(existing, confirmedReceipt);
     await this.syncOrderOnConfirmedPayment({
       shopId: String(existing.shopId), orderId: String(existing.orderId), orderNumber: existing.orderNumber,
       cashierId: String(existing.cashierId), cashierName: existing.cashierName, paymentMethod: existing.paymentMethod,
       amount: existing.amount, status: 'completed', mpesaTransactionId: existing.mpesaTransactionId,
-      mpesaReceiptNumber: existing.mpesaReceiptNumber, stripePaymentIntentId: existing.stripePaymentIntentId,
+      mpesaReceiptNumber: confirmedReceipt, stripePaymentIntentId: existing.stripePaymentIntentId,
     }, true);
     return existing;
   }
@@ -188,23 +192,29 @@ export class PaymentTransactionService {
   /**
    * MPESA-P0 CONVERGENCE1: backfill the M-Pesa receipt number onto an already
    * recorded payment when the first settlement (e.g. a status query without
-   * callback metadata) had none, and mirror it onto the order's embedded
-   * pending mpesa allocation. Never overwrites an existing receipt.
+   * metadata) had none. Only enrich a completed allocation with the same
+   * merchant, order, amount and checkout ID. Never overwrite an old value.
    */
   private async backfillMpesaReceipt(
     existing: PaymentTransactionDocument,
     receiptNumber?: string,
   ): Promise<void> {
-    if (!receiptNumber || existing.mpesaReceiptNumber) {
-      return;
-    }
+    if (!receiptNumber || !existing.mpesaTransactionId) return;
 
     try {
-      existing.mpesaReceiptNumber = receiptNumber;
-      if (!existing.referenceNumber) {
-        existing.referenceNumber = receiptNumber;
+      if (!existing.mpesaReceiptNumber) {
+        const result = await this.paymentTransactionModel.updateOne({
+          _id: existing._id, shopId: existing.shopId, orderId: existing.orderId,
+          mpesaTransactionId: existing.mpesaTransactionId,
+          status: 'completed', mpesaReceiptNumber: { $exists: false },
+        }, { $set: {
+          mpesaReceiptNumber: receiptNumber,
+          ...(!existing.referenceNumber ? { referenceNumber: receiptNumber } : {}),
+        } }).exec();
+        if (result.modifiedCount !== 1) return;
+        existing.mpesaReceiptNumber = receiptNumber;
+        if (!existing.referenceNumber) existing.referenceNumber = receiptNumber;
       }
-      await existing.save();
 
       await this.orderModel
         .updateOne(
@@ -221,6 +231,9 @@ export class PaymentTransactionService {
             arrayFilters: [
               {
                 'p.method': 'mpesa',
+                'p.status': 'completed',
+                'p.amount': existing.amount,
+                'p.mpesaCheckoutRequestId': existing.mpesaTransactionId,
                 'p.mpesaReceiptNumber': { $exists: false },
               },
             ],
@@ -301,6 +314,11 @@ export class PaymentTransactionService {
       // reconciliation, not another application of the same payment.
       const pending = (order.payments ?? []).filter(p => p.status === 'pending');
       const remaining = pending[0];
+      if (dto.paymentMethod === 'mpesa') {
+        const matching = pending.filter(p => p.method === 'mpesa');
+        if (matching.length > 1 || (matching[0]?.mpesaCheckoutRequestId &&
+            matching[0].mpesaCheckoutRequestId !== dto.mpesaTransactionId)) return;
+      }
       if (replay && (pending.length !== 1 || !remaining || remaining.method !== dto.paymentMethod || remaining.amount !== dto.amount || !Number.isFinite(dto.amount) || dto.amount <= 0 || confirmedTotal !== order.total || (order.payments ?? []).some(p => p !== remaining && p.status !== 'completed') || (dto.paymentMethod === 'stripe' && (!dto.stripePaymentIntentId || (remaining.stripePaymentIntentId && remaining.stripePaymentIntentId !== dto.stripePaymentIntentId))) || (dto.paymentMethod === 'mpesa' && (!dto.mpesaTransactionId || (remaining.mpesaReceiptNumber && remaining.mpesaReceiptNumber !== dto.mpesaReceiptNumber))))) return;
       const paymentStatus =
         confirmedTotal >= order.total
@@ -324,6 +342,9 @@ export class PaymentTransactionService {
             ...(isExternalMethod
               ? {
                   'payments.$[p].status': 'completed',
+                  ...(dto.paymentMethod === 'mpesa' && dto.mpesaTransactionId
+                    ? { 'payments.$[p].mpesaCheckoutRequestId': dto.mpesaTransactionId }
+                    : {}),
                   ...(dto.mpesaReceiptNumber
                     ? {
                         'payments.$[p].mpesaReceiptNumber':
@@ -793,9 +814,9 @@ export class PaymentTransactionService {
         case 'completed':
           return 'completed';
         case 'pending':
+        case 'expired':
           return 'pending';
         case 'failed':
-        case 'expired':
         case 'cancelled':
           return 'failed';
         default:
@@ -811,7 +832,7 @@ export class PaymentTransactionService {
       method: 'mpesa',
       status: mapMpesaStatus(t.status),
       reference:
-        t.mpesaReceiptNumber ||
+        (t.receiptSource === 'provider-query' && t.mpesaReceiptNumber) ||
         `TXN-${t._id.toString().slice(-8).toUpperCase()}`,
       timestamp: t.createdAt,
       orderNumber:

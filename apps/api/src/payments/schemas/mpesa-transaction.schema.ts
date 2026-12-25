@@ -139,6 +139,10 @@ export class MpesaTransaction {
   @Prop({ enum: ['provider-query'], required: false })
   receiptSource?: 'provider-query';
 
+  // Recorded only after a correlated shop query independently confirms success.
+  @Prop()
+  providerVerifiedAt?: Date;
+
   /**
    * M-Pesa Transaction ID
    */

@@ -87,6 +87,10 @@ export class PaymentRecord {
   @Prop()
   mpesaReceiptNumber?: string;
 
+  // Provider correlation for a late receipt, independent of the phone or amount.
+  @Prop()
+  mpesaCheckoutRequestId?: string;
+
   @Prop()
   manualAirtelTill?: string;
 

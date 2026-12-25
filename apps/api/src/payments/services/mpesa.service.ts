@@ -80,11 +80,13 @@ export class MpesaService {
       // lookup. Repairing the projection must also work during an outage.
       const receipt = transaction.receiptSource === 'provider-query' ? transaction.mpesaReceiptNumber : undefined;
       try {
-        if (!receipt && !transaction.mpesaReceiptNumber) {
+        if (!receipt) {
           const refreshed = await this.mpesaMultiTenantService.querySTKStatus(
             shopId, CheckoutRequestID, { converge: true },
           );
-          if (refreshed.success) return processed;
+          // A legacy terminal label by itself cannot create a new credit.
+          // Only a previously verified completion can repair during an outage.
+          if (refreshed.success || !transaction.providerVerifiedAt) return processed;
         }
         if (transaction.cashierId) {
           await this.paymentTransactionService.createTransaction({

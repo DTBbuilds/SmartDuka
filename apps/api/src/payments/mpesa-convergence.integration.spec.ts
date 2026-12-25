@@ -652,6 +652,12 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
     expect(reloaded.paymentStatus).toBe('paid');
     expect(reloaded.status).toBe('completed');
 
+    expect(reloaded.payments[0].mpesaCheckoutRequestId).toBe(crx);
+    // A historical allocation on the same sale must never inherit the receipt.
+    await orderModel.updateOne({ _id: order._id }, {
+      $push: { payments: { method: 'mpesa', amount: AMOUNT, status: 'failed', mpesaCheckoutRequestId: 'other' } },
+    });
+
     // Unsigned callbacks cannot add a reference, even to an existing success.
     await mpesaService.processCallback(successCallback(crx, 'UNTRUSTED'));
     expect((await reloadTxn(txn._id)).mpesaReceiptNumber).toBeFalsy();
@@ -669,6 +675,46 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
     expect(records[0].mpesaReceiptNumber).toBe('SGR51YAB3C');
     reloaded = await reloadOrder(order._id);
     expect(reloaded.payments[0].mpesaReceiptNumber).toBe('SGR51YAB3C');
+    expect(reloaded.payments[1].mpesaReceiptNumber).toBeUndefined();
+  });
+
+  it('requires fresh provider evidence before creating a payment from an unverified legacy completion', async () => {
+    const shop = await createShopWithMpesa('OLD');
+    const order = await createPendingOrder(shop._id, 'OLD');
+    const { checkoutRequestId: crx } = await initiateFor(shop, order);
+    await mpesaTxnModel.updateOne({ checkoutRequestId: crx }, {
+      $set: { status: 'completed', mpesaReceiptNumber: 'UNPROVEN' },
+    });
+    stageQuery(crx, { reject: new Error('provider unavailable') });
+    await mpesaService.processCallback(successCallback(crx, 'UNPROVEN'));
+    expect(await paymentRecords(crx)).toHaveLength(0);
+    expect((await reloadOrder(order._id)).paymentStatus).toBe('unpaid');
+    stageQuery(crx, { resultCode: 0 });
+    await mpesaService.processCallback(successCallback(crx, 'UNPROVEN'));
+    expect(await paymentRecords(crx)).toHaveLength(1);
+    const repaired = await reloadOrder(order._id);
+    expect(repaired.paymentStatus).toBe('paid');
+    expect(repaired.payments[0].mpesaReceiptNumber).toBeUndefined();
+  });
+
+  it('repairs a verified receiptless order during an outage without copying an unproven ledger receipt', async () => {
+    const shop = await createShopWithMpesa('LEDGER');
+    const order = await createPendingOrder(shop._id, 'LEDGER');
+    const { checkoutRequestId: crx } = await initiateFor(shop, order);
+    stageQuery(crx, { resultCode: 0 });
+    await mpesaService.processCallback(successCallback(crx));
+    await payTxnModel.updateOne({ mpesaTransactionId: crx }, { $set: { mpesaReceiptNumber: 'UNPROVEN' } });
+    await orderModel.updateOne({ _id: order._id }, {
+      $set: { status: 'pending', paymentStatus: 'unpaid', 'payments.0.status': 'pending' },
+    });
+    stageQuery(crx, { reject: new Error('provider unavailable') });
+    await mpesaService.processCallback(successCallback(crx));
+    const repaired = await reloadOrder(order._id);
+    expect(repaired.paymentStatus).toBe('paid');
+    expect(repaired.payments[0].mpesaReceiptNumber).toBeUndefined();
+    const records = await paymentRecords(crx);
+    expect(records).toHaveLength(1);
+    expect(records[0].mpesaReceiptNumber).toBe('UNPROVEN');
   });
 
   it('credits only provider evidence across success, failure and replay claims', async () => {
