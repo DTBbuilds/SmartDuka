@@ -24,11 +24,14 @@ export class Message {
   content: string;
 
   // Durable transactional notification intent; existing messages are not replayed.
-  @Prop({ enum: ['queued', 'sending', 'accepted', 'failed', 'unconfirmed'], index: true })
+  @Prop({ enum: ['queued', 'sending', 'accepted', 'delivered', 'failed', 'unconfirmed'], index: true })
   supportEmailState?: string;
 
   @Prop()
   supportEmailAttemptedAt?: Date;
+
+  @Prop()
+  supportEmailCheckedAt?: Date;
 
   @Prop({ default: 'sent' })
   status: MessageStatus;
@@ -68,4 +71,5 @@ export const MessageSchema = SchemaFactory.createForClass(Message);
 // Indexes
 MessageSchema.index({ conversationId: 1, createdAt: -1 });
 MessageSchema.index({ senderId: 1 });
+MessageSchema.index({ supportEmailState: 1, supportEmailCheckedAt: 1, _id: 1 });
 MessageSchema.index({ conversationId: 1, status: 1 });
