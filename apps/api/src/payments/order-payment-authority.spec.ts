@@ -269,6 +269,7 @@ describe('P0-10C external payment initiation authority', () => {
         isConfigured: true,
         isEnabled: true,
         isVerified: true,
+        canInitiate: true,
       })),
       initiateSTKPush: jest.fn(async () => ({
         success: true,
