@@ -597,7 +597,8 @@ export class MpesaMultiTenantService {
       const data = await response.json();
 
       if (
-        response.ok && String(data?.ResponseCode) === '0' &&
+        response.ok && (data?.ResponseCode === '0' || data?.ResponseCode === 0) &&
+        data?.errorCode == null &&
         typeof data.CheckoutRequestID === 'string' && data.CheckoutRequestID.trim() &&
         typeof data.MerchantRequestID === 'string' && data.MerchantRequestID.trim()
       ) {
@@ -617,15 +618,13 @@ export class MpesaMultiTenantService {
           expiresAt: transaction.expiresAt,
         };
       }
-      // An explicit rejection on the provider response is not the same as
-      // a timeout, gateway failure, or missing acceptance identifiers.
-      const code = data?.ResponseCode ?? data?.errorCode;
+      // Only a recognised request-validation rejection can release the
+      // order here. Unfamiliar numeric codes and contradictory IDs are not proof.
+      const code = data?.errorCode;
       if (
-        (response.ok || [400, 401, 403, 404, 422].includes(response.status)) &&
-        (typeof code === 'string' || typeof code === 'number') &&
-        /^\d+(?:\.\d+)*$/.test(String(code)) && !/^0+$/.test(String(code)) &&
-        ![17, 1037].includes(Number(code)) &&
-        !data?.CheckoutRequestID && !data?.MerchantRequestID
+        response.status === 400 && code === '400.002.02' &&
+        data?.ResponseCode == null && data?.CheckoutRequestID == null &&
+        data?.MerchantRequestID == null
       ) {
         transaction.status = MpesaTransactionStatus.FAILED;
         await transaction.save();
@@ -645,8 +644,7 @@ export class MpesaMultiTenantService {
    *
    * CASHIER-P0 F-08: `options.converge === false` turns this into a PURE
    * provider verification read — no transaction update, no order convergence,
-   * no intent release. Used by the callback path to confirm an untrusted
-   * callback against Daraja before any local state is mutated.
+   * no intent release. Callbacks request convergence using query evidence only.
    *
    * MPESA-P0 CONVERGENCE1 (converge mode — used by the reconciliation loop,
    * manual reconciliation and the transaction manager): the provider's

@@ -87,6 +87,9 @@ describe('merchant-owned M-Pesa checkout', () => {
 
   it.each([
     () => Response.json({ ResponseCode: '0' }),
+    () => Response.json({ ResponseCode: '98765' }),
+    () => Response.json({ errorCode: '400.002.02', MerchantRequestID: 'partial' }, { status: 400 }),
+    () => Response.json({ ResponseCode: '0', errorCode: '400.002.02', MerchantRequestID: 'mr', CheckoutRequestID: 'co' }),
     () => Response.json({ errorCode: '1' }, { status: 503 }),
     () => new Response('bad gateway', { status: 502 }),
     () => { throw new Error('socket lost'); },

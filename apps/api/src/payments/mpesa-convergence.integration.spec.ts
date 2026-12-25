@@ -1,3 +1,11 @@
+import { randomBytes } from 'node:crypto';
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { JwtModule, JwtService } from '@nestjs/jwt';
+import { PassportModule } from '@nestjs/passport';
+import { JwtStrategy } from '../auth/strategies/jwt.strategy';
+import { TokenService } from '../auth/token.service';
+import { MpesaController } from './mpesa.controller';
+import { MpesaTransactionManagerService } from './services/mpesa-transaction-manager.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   MongooseModule,
@@ -55,11 +63,13 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
 
   let mongo: MongoMemoryReplSet;
   let moduleRef: TestingModule;
+  let app: INestApplication;
   let connection: Connection;
 
   // Controllable config store — lets individual tests flip operational
   // switches (e.g. MPESA_PAYMENTS_PAUSED) without rebuilding the module.
   const configValues: Record<string, string> = {
+    JWT_SECRET: randomBytes(32).toString('hex'),
     MPESA_ENV: 'sandbox',
     MPESA_ENCRYPTION_KEY: 'c1'.repeat(32),
     MPESA_SHOP_ACTIVE_KEY_ID: 'next',
@@ -158,6 +168,8 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
 
     moduleRef = await Test.createTestingModule({
       imports: [
+        JwtModule.register({ secret: configValues.JWT_SECRET }),
+        PassportModule.register({ defaultStrategy: 'jwt' }),
         MongooseModule.forRoot(uri),
         MongooseModule.forFeature([
           {
@@ -169,7 +181,11 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
           { name: Order.name, schema: OrderSchema },
         ]),
       ],
+      controllers: [MpesaController],
       providers: [
+        JwtStrategy,
+        { provide: TokenService, useValue: { isSessionActive: async (id: string) => id === 'test-session' } },
+        { provide: MpesaTransactionManagerService, useValue: {} },
         PaymentTransactionService,
         OrderPaymentAuthorityService,
         MpesaMultiTenantService,
@@ -198,7 +214,11 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
       ],
     }).compile();
 
-    await moduleRef.init();
+    app = moduleRef.createNestApplication({ logger: false });
+    app.useGlobalPipes(new ValidationPipe({
+      whitelist: true, forbidNonWhitelisted: true, transform: true,
+    }));
+    await app.init();
 
     connection = moduleRef.get<Connection>(getConnectionToken(), {
       strict: false,
@@ -270,9 +290,9 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
 
   afterAll(async () => {
     fetchMock?.mockRestore();
-    await connection?.close();
+    if (app) await app.close();
+    else await moduleRef?.close();
     await mongo?.stop();
-    await moduleRef?.close();
   });
 
   beforeEach(async () => {
@@ -364,6 +384,43 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
     payTxnModel.find({ mpesaTransactionId: crx }).exec();
 
   // ---- tests --------------------------------------------------------------
+
+  it('enforces signed sessions, owner-only settings, sandbox pause and shop isolation over HTTP', async () => {
+    const shop = await createShopWithMpesa('HTTP');
+    const other = await createShopWithMpesa('OTHER');
+    const shopId = String(shop._id);
+    const api = require('supertest')(app.getHttpServer());
+    const jwt = app.get(JwtService);
+    const token = (id: string, role = 'cashier', sessionId = 'test-session') =>
+      'Bearer ' + jwt.sign({ sub: CASHIER_ID, email: 'test@example.invalid', role, shopId: id, sessionId }, { expiresIn: 120 });
+    const cashier = token(shopId);
+    const admin = token(shopId, 'admin');
+    const config = '/payments/mpesa/config';
+    const status = config + '/status';
+    await api.get(status).expect(401);
+    await api.get(status).set('Authorization', cashier + 'invalid').expect(401);
+    await api.get(status).set('Authorization', token(shopId, 'admin', 'revoked')).expect(401);
+    await api.get(config).set('Authorization', cashier).expect(403);
+    await api.put(config).set('Authorization', cashier).send({ enabled: true }).expect(403);
+    const settings = await api.get(config).set('Authorization', admin).expect(200);
+    const publicStatus = await api.get(status).set('Authorization', cashier).expect(200);
+    expect(publicStatus.body).toMatchObject({ shopId, canInitiate: false, environment: 'sandbox' });
+    for (const response of [settings, publicStatus]) {
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.text).not.toMatch(/consumerKey|consumerSecret|passkey|key-HTTP|secret-HTTP/i);
+    }
+    const order = await createPendingOrder(shop._id, 'HTTP');
+    const before = pushCounter;
+    const refused = await api.post('/payments/mpesa/initiate').set('Authorization', cashier)
+      .send({ phoneNumber: '254712345678', orderId: String(order._id), amount: AMOUNT }).expect(200);
+    expect(refused.body.success).toBe(false);
+    expect(pushCounter).toBe(before);
+    const payment = await initiateFor(shop, order);
+    const path = '/payments/mpesa/status/' + payment.transactionId;
+    await api.get(path).set('Authorization', token(String(other._id))).expect(404);
+    const own = await api.get(path).set('Authorization', cashier).expect(200);
+    expect(own.body).toMatchObject({ orderId: String(order._id), amount: AMOUNT, transactionId: payment.transactionId });
+  });
 
   it('initiation persists a resolvable transaction record (root-cause regression: uppercase PENDING enum save)', async () => {
     const shop = await createShopWithMpesa('A');

@@ -19,7 +19,7 @@ overrides:
   handlebars@>=4 <4.7.10: 4.7.10
   cross-spawn@>=7 <7.1.1: 7.1.1
   mongodb@>=6 <6.22.0: 6.22.0
-  mongodb@>=7 <7.8.0: 7.8.0
+  mongodb@>=7 <7.10.1: 7.10.1
   tar@>=7 <7.5.24: 7.5.24
   form-data@>=4 <4.0.6: 4.0.6
   ws@>=8 <8.23.0: 8.23.0
@@ -150,8 +150,8 @@ importers:
         specifier: ^5.1.16
         version: 5.1.16
       nodemailer:
-        specifier: ^7.0.13
-        version: 7.0.13
+        specifier: ^10.0.6
+        version: 10.6.11
       passport:
         specifier: ^0.7.0
         version: 0.7.0
@@ -5217,33 +5217,6 @@ packages:
       socks:
         optional: true
 
-  mongodb@7.8.0:
-    resolution: {integrity: sha512-p2NKagbQ41+daACG/ZSvhTzeAo+DoEyWE9Cmpf/SyP3pTC43+X0mwKE/44PpKtCxp5wOxnXz+t2pXEZRSkt9Yg==}
-    engines: {node: '>=20.19.0'}
-    peerDependencies:
-      '@aws-sdk/credential-providers': ^3.806.0
-      '@mongodb-js/zstd': ^7.0.0
-      gcp-metadata: ^7.0.1
-      kerberos: ^7.0.0
-      mongodb-client-encryption: ^7.2.0
-      snappy: ^7.3.2
-      socks: ^2.8.6
-    peerDependenciesMeta:
-      '@aws-sdk/credential-providers':
-        optional: true
-      '@mongodb-js/zstd':
-        optional: true
-      gcp-metadata:
-        optional: true
-      kerberos:
-        optional: true
-      mongodb-client-encryption:
-        optional: true
-      snappy:
-        optional: true
-      socks:
-        optional: true
-
   mongoose@8.24.15:
     resolution: {integrity: sha512-u3mYTQMI9MikXU0zIEwgp3ZKtZc+M4eZVBGjKv1xb9gj9UBiwWuZbpPCveGUyDnOobO/KKg8gpJkL6JBhxSXmQ==}
     engines: {node: '>=16.20.1'}
@@ -5393,9 +5366,9 @@ packages:
     resolution: {integrity: sha512-cStaBkGexA4a3nKGgUOEwSMTmRkRtj6KQGFAPpa/erYWTA72Hkc63mAP1pAC+TA96cdXdGbX5mKDojzdqRR1Kg==}
     engines: {node: '>=18'}
 
-  nodemailer@7.0.13:
-    resolution: {integrity: sha512-PNDFSJdP+KFgdsG3ZzMXCgquO7I6McjY2vlqILjtJd0hy8wEvtugS9xKRF2NWlPNGxvLCXlTNIae4serI7dinw==}
-    engines: {node: '>=6.0.0'}
+  nodemailer@10.6.11:
+    resolution: {integrity: sha512-Y5u2wkYQx/PmCG7UdN35eBSbp6SZV4fk59TRmgSWtqDFgoSZyOJI1tbCeCmyTUQGq/tmlS4Wl2an/reKg/g71Q==}
+    engines: {node: '>=20.0.0'}
 
   normalize-path@3.0.0:
     resolution: {integrity: sha512-6eZs5Ls3WtCisHWp9S2GUy8dqkpGi4BVSz3GaqiE6ezub0512ESztXUwUB6C6IKbQkY2Pnb/mD4WYojCRwcwLA==}
@@ -12729,7 +12702,7 @@ snapshots:
       find-cache-dir: 3.3.2
       follow-redirects: 1.16.2(debug@4.4.3)
       https-proxy-agent: 7.0.6
-      mongodb: 7.8.0
+      mongodb: 7.10.1
       new-find-package-json: 2.0.0
       semver: 7.8.6
       tar-stream: 3.2.2
@@ -12772,12 +12745,6 @@ snapshots:
       mongodb-connection-string-url: 3.0.2
 
   mongodb@7.10.1:
-    dependencies:
-      '@mongodb-js/saslprep': 1.6.1
-      bson: 7.4.0
-      mongodb-connection-string-url: 7.0.3
-
-  mongodb@7.8.0:
     dependencies:
       '@mongodb-js/saslprep': 1.6.1
       bson: 7.4.0
@@ -12956,7 +12923,7 @@ snapshots:
 
   node-releases@2.0.71: {}
 
-  nodemailer@7.0.13: {}
+  nodemailer@10.6.11: {}
 
   normalize-path@3.0.0: {}
 
