@@ -9,7 +9,7 @@ describe('merchant M-Pesa readiness and secret isolation', () => {
     consumerKey: 'encrypted-fixture', consumerKeyIv: 'iv', consumerKeyTag: 'tag',
     consumerSecret: 'encrypted-secret-fixture', consumerSecretIv: 'iv', consumerSecretTag: 'tag',
     passkey: 'encrypted-passkey-fixture', passkeyIv: 'iv', passkeyTag: 'tag',
-    verificationStatus: 'verified', verifiedEnvironment: 'production' };
+    verificationStatus: 'verified', verifiedEnvironment: 'production', credentialBindingVersion: 1, routingRevision: 'fixture-revision' };
   const fixture = (env: Record<string,string> = {}, overrides: Record<string,unknown> = {}, currency = 'KES') => {
     const values = { MPESA_ENV: 'production', MPESA_PAYMENTS_PAUSED: 'false', ...env } as Record<string,string>;
     const cfg = { get: (key: string, fallback?: string) => values[key] ?? fallback } as any;
@@ -29,6 +29,8 @@ describe('merchant M-Pesa readiness and secret isolation', () => {
     [{MPESA_ENCRYPTION_KEY:'missing'}, {}, 'KES'],
     [{}, {consumerSecretTag:undefined}, 'KES'],
     [{}, {verifiedEnvironment:'sandbox'}, 'KES'],
+    [{}, {credentialBindingVersion:undefined}, 'KES'],
+    [{}, {routingRevision:undefined}, 'KES'],
     [{}, {verifiedEnvironment:undefined}, 'KES'],
     [{}, {enabled:false}, 'KES'],
     [{}, {verificationStatus:'pending'}, 'KES'],
