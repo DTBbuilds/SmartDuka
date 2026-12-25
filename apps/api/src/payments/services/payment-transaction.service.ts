@@ -179,7 +179,10 @@ export class PaymentTransactionService {
       existing.mpesaTransactionId === dto.mpesaTransactionId &&
       (!existing.mpesaReceiptNumber || existing.mpesaReceiptNumber === dto.mpesaReceiptNumber)
         ? dto.mpesaReceiptNumber : undefined;
-    if (confirmedReceipt) await this.backfillMpesaReceipt(existing, confirmedReceipt);
+    if (confirmedReceipt && !existing.mpesaReceiptNumber) {
+      const recorded = await this.backfillMpesaReceipt(existing, confirmedReceipt);
+      if (!recorded) return existing;
+    }
     await this.syncOrderOnConfirmedPayment({
       shopId: String(existing.shopId), orderId: String(existing.orderId), orderNumber: existing.orderNumber,
       cashierId: String(existing.cashierId), cashierName: existing.cashierName, paymentMethod: existing.paymentMethod,
@@ -197,53 +200,25 @@ export class PaymentTransactionService {
    */
   private async backfillMpesaReceipt(
     existing: PaymentTransactionDocument,
-    receiptNumber?: string,
-  ): Promise<void> {
-    if (!receiptNumber || !existing.mpesaTransactionId) return;
-
+    receiptNumber: string,
+  ): Promise<boolean> {
+    if (!receiptNumber || !existing.mpesaTransactionId) return false;
     try {
-      if (!existing.mpesaReceiptNumber) {
-        const result = await this.paymentTransactionModel.updateOne({
-          _id: existing._id, shopId: existing.shopId, orderId: existing.orderId,
-          mpesaTransactionId: existing.mpesaTransactionId,
-          status: 'completed', mpesaReceiptNumber: { $exists: false },
-        }, { $set: {
-          mpesaReceiptNumber: receiptNumber,
-          ...(!existing.referenceNumber ? { referenceNumber: receiptNumber } : {}),
-        } }).exec();
-        if (result.modifiedCount !== 1) return;
-        existing.mpesaReceiptNumber = receiptNumber;
-        if (!existing.referenceNumber) existing.referenceNumber = receiptNumber;
-      }
-
-      await this.orderModel
-        .updateOne(
-          {
-            _id: existing.orderId,
-            shopId: existing.shopId,
-          },
-          {
-            $set: {
-              'payments.$[p].mpesaReceiptNumber': receiptNumber,
-            },
-          },
-          {
-            arrayFilters: [
-              {
-                'p.method': 'mpesa',
-                'p.status': 'completed',
-                'p.amount': existing.amount,
-                'p.mpesaCheckoutRequestId': existing.mpesaTransactionId,
-                'p.mpesaReceiptNumber': { $exists: false },
-              },
-            ],
-          },
-        )
-        .exec();
-    } catch (error: any) {
-      this.logger.error(
-        `Failed to backfill M-Pesa receipt on payment ${existing._id}: ${error?.message}`,
-      );
+      const result = await this.paymentTransactionModel.updateOne({
+        _id: existing._id, shopId: existing.shopId, orderId: existing.orderId,
+        mpesaTransactionId: existing.mpesaTransactionId,
+        status: 'completed', mpesaReceiptNumber: { $exists: false },
+      }, { $set: {
+        mpesaReceiptNumber: receiptNumber,
+        ...(!existing.referenceNumber ? { referenceNumber: receiptNumber } : {}),
+      } }).exec();
+      if (result.modifiedCount !== 1) return false;
+      existing.mpesaReceiptNumber = receiptNumber;
+      if (!existing.referenceNumber) existing.referenceNumber = receiptNumber;
+      return true;
+    } catch {
+      this.logger.error('M-Pesa receipt backfill requires reconciliation');
+      return false;
     }
   }
 
@@ -302,6 +277,28 @@ export class PaymentTransactionService {
         return;
       }
 
+      // A previously settled allocation may need only the late receipt.
+      // Reuse the scoped read so duplicate callbacks cause no additional writes.
+      if (replay && dto.paymentMethod === 'mpesa' && dto.mpesaTransactionId) {
+        const matched = (order.payments ?? []).filter(p =>
+          p.method === 'mpesa' && p.mpesaCheckoutRequestId === dto.mpesaTransactionId,
+        );
+        if (matched.length > 1) return;
+        const paid = matched[0];
+        if (paid?.status === 'completed') {
+          if (!paid.mpesaReceiptNumber && dto.mpesaReceiptNumber && paid.amount === dto.amount) {
+            await this.orderModel.updateOne({
+              _id: order._id, shopId: order.shopId, status: order.status,
+              payments: { $elemMatch: {
+                method: 'mpesa', status: 'completed', amount: dto.amount,
+                mpesaCheckoutRequestId: dto.mpesaTransactionId,
+                mpesaReceiptNumber: { $exists: false },
+              } },
+            }, { $set: { 'payments.$.mpesaReceiptNumber': dto.mpesaReceiptNumber } }).exec();
+          }
+          return;
+        }
+      }
       if (order.status !== 'pending') return;
 
       const alreadyConfirmed = (order.payments ?? [])
