@@ -381,7 +381,7 @@ describe('Stock mutation integrity (P0-1)', () => {
         { createTransaction: jest.fn() } as any, // payment transactions
         { deletePattern: jest.fn() } as any, // cache
         {
-          getByShopId: jest.fn().mockResolvedValue({ tax: { enabled: false } }),
+          getByShopId: jest.fn().mockResolvedValue({ tax: { enabled: false, rate: 0 } }),
         } as any,
         {} as any, // transactionService
         {} as any, // loyalty
