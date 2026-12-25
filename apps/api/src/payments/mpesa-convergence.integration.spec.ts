@@ -662,6 +662,9 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
     const other = await createShopWithMpesa('FOREIGN');
     const order = await createPendingOrder(shop._id, 'OWN');
     const { transactionId, checkoutRequestId: crx } = await initiateFor(shop, order);
+    const reserved = await mpesaTxnModel.findOne({ checkoutRequestId: crx });
+    expect(transactionId).toEqual(String(reserved._id));
+    expect(String(reserved.shopId)).toEqual(String(shop._id));
     await expect(mpesaService.assertOwnedTransaction(String(other._id), transactionId!)).rejects.toThrow('Transaction not found');
     await expect(mpesaService.assertOwnedTransaction(String(shop._id), transactionId!)).resolves.toBeUndefined();
     stageQuery(crx, { resultCode: 0 });

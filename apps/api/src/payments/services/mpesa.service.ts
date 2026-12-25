@@ -47,10 +47,13 @@ export class MpesaService {
   // This service used to send prompts with platform credentials. The
   // authenticated controllers now claim an order and reserve a shop attempt.
   async assertOwnedTransaction(shopId: string, transactionId: string): Promise<void> {
-    if (!/^[a-f0-9]{24}$/i.test(shopId) || !/^[a-f0-9]{24}$/i.test(transactionId) ||
-        !(await this.mpesaTransactionModel.exists({ _id: transactionId, shopId }))) {
+    if (!Types.ObjectId.isValid(shopId) || !Types.ObjectId.isValid(transactionId)) {
       throw new NotFoundException('Transaction not found');
     }
+    const owned = await this.mpesaTransactionModel.exists({
+      _id: new Types.ObjectId(transactionId), shopId: new Types.ObjectId(shopId),
+    }).exec();
+    if (!owned) throw new NotFoundException('Transaction not found');
   }
 
   /**
