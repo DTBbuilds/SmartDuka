@@ -272,15 +272,24 @@ describe('P0-3A checkout server authority', () => {
       expect(order.total).toBe(100);
     });
 
-    it('falls back to default rate when settings lookup fails', async () => {
+    it('refuses checkout when tax settings lookup fails', async () => {
       await boot();
       shopSettingsService.getByShopId.mockRejectedValue(new Error('db down'));
-      const order = await service.checkout(SHOP, USER_A, undefined, {
+      await expect(service.checkout(SHOP, USER_A, undefined, {
         items: [{ productId: PRODUCT, name: 'X', quantity: 1, unitPrice: 100 }],
         taxRate: 0,
-        payments: [{ method: 'cash', amount: 116 }],
+        payments: [{ method: 'cash', amount: 100 }],
+      })).rejects.toThrow('Shop tax settings unavailable');
+    });
+
+    it('does not apply a presumed rate to a new shop', async () => {
+      await boot({ settings: { tax: { enabled: false, rate: 0 } } });
+      const order = await service.checkout(SHOP, USER_A, undefined, {
+        items: [{ productId: PRODUCT, name: 'X', quantity: 1, unitPrice: 100 }],
+        payments: [{ method: 'cash', amount: 100 }],
       });
-      expect(order.tax).toBe(16);
+      expect(order.tax).toBe(0);
+      expect(order.total).toBe(100);
     });
   });
 
