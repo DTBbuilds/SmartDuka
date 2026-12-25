@@ -20,6 +20,7 @@ describe('Support email and tenant boundaries', () => {
   function fixture(senderType: 'admin' | 'super_admin') {
     const message = { _id: messageId, conversationId, senderType, content: 'private fixture text' };
     const messages = {
+      find: jest.fn().mockReturnValue({ sort: jest.fn().mockReturnValue({ limit: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ lean: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue([]) }) }) }) }) }),
       updateMany: jest.fn().mockResolvedValue({}),
       findOneAndUpdate: jest.fn().mockReturnValueOnce({ exec: jest.fn().mockResolvedValue(message) }).mockReturnValue({ exec: jest.fn().mockResolvedValue(null) }),
       updateOne: jest.fn().mockResolvedValue({}),
@@ -27,8 +28,9 @@ describe('Support email and tenant boundaries', () => {
     const conversations = { findById: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue({ _id: conversationId, shopId, adminUserId: ownerId }) }) };
     const users = { findOne: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ lean: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue({ email: 'owner@example.test' }) }) }) }) };
     const email = { getProviderStatus: jest.fn().mockReturnValue({ ready: true }), sendEmail: jest.fn().mockResolvedValue({ success: true }) };
-    const worker = new SupportEmailWorker(messages as any, conversations as any, users as any, email as any);
-    return { worker, messages, conversations, users, email };
+    const logs = { findOne: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ lean: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(null) }) }) }) };
+    const worker = new SupportEmailWorker(messages as any, conversations as any, users as any, email as any, logs as any);
+    return { worker, messages, conversations, users, email, logs };
   }
 
   it('does not send when disabled or operational recipient is missing', async () => {
@@ -78,6 +80,15 @@ describe('Support email and tenant boundaries', () => {
     await f.worker.deliverQueued();
     expect(f.messages.updateOne).toHaveBeenCalledWith(expect.objectContaining({ _id: messageId }), { $set: { supportEmailState: 'unconfirmed' } });
     expect(f.email.sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['delivered','delivered'], ['bounced','failed'], ['sent','accepted'], ['pending','unconfirmed']])('reconciles %s as %s without resending', async (status, state) => {
+    const f = fixture('admin');
+    f.messages.find.mockReturnValue({ sort: jest.fn().mockReturnValue({ limit: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ lean: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue([{ _id: messageId, supportEmailState: 'unconfirmed' }]) }) }) }) }) });
+    f.logs.findOne.mockReturnValue({ select: jest.fn().mockReturnValue({ lean: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue({ status }) }) }) });
+    await f.worker.reconcileDelivery();
+    expect(f.messages.updateOne).toHaveBeenCalledWith({ _id: messageId, supportEmailState: 'unconfirmed' }, { $set: { supportEmailState: state, supportEmailCheckedAt: expect.any(Date) } });
+    expect(f.email.sendEmail).not.toHaveBeenCalled();
   });
 
   it('rejects cross-tenant and missing-tenant read receipts before changing messages', async () => {
