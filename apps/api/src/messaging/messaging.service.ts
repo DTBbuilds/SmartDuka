@@ -40,7 +40,7 @@ export class MessagingService {
       });
     }
 
-    return saved;
+    return (await this.conversationModel.findById(saved._id)) ?? saved;
   }
 
   // Send a message
@@ -100,7 +100,9 @@ export class MessagingService {
     shopId: string,
     options: { status?: string; page?: number; limit?: number } = {},
   ) {
-    const { status, page = 1, limit = 20 } = options;
+    const { status } = options;
+    const page = Math.max(1, Math.min(10000, Number.isSafeInteger(options.page) ? options.page! : 1));
+    const limit = Math.max(1, Math.min(100, Number.isSafeInteger(options.limit) ? options.limit! : 20));
     const query: any = { shopId: new Types.ObjectId(shopId) };
     if (status) query.status = status;
 
@@ -121,7 +123,9 @@ export class MessagingService {
   async getSuperAdminConversations(
     options: { status?: string; priority?: string; page?: number; limit?: number } = {},
   ) {
-    const { status, priority, page = 1, limit = 20 } = options;
+    const { status, priority } = options;
+    const page = Math.max(1, Math.min(10000, Number.isSafeInteger(options.page) ? options.page! : 1));
+    const limit = Math.max(1, Math.min(100, Number.isSafeInteger(options.limit) ? options.limit! : 20));
     const query: any = {};
     if (status) query.status = status;
     if (priority) query.priority = priority;
@@ -147,7 +151,8 @@ export class MessagingService {
     shopId?: string,
     options: { page?: number; limit?: number } = {},
   ) {
-    const { page = 1, limit = 50 } = options;
+    const page = Math.max(1, Math.min(10000, Number.isSafeInteger(options.page) ? options.page! : 1));
+    const limit = Math.max(1, Math.min(100, Number.isSafeInteger(options.limit) ? options.limit! : 50));
 
     const conversation = await this.conversationModel.findById(conversationId);
     if (!conversation) {
@@ -212,7 +217,8 @@ export class MessagingService {
 
     // Reset unread count
     const updateField = userType === 'admin' ? 'unreadCountAdmin' : 'unreadCountSuperAdmin';
-    await this.conversationModel.findByIdAndUpdate(conversationId, { [updateField]: 0 });
+    // Do not erase a newer message's unread count if it arrived during this read.
+    await this.conversationModel.updateOne({ _id: conversation._id, lastMessageId: conversation.lastMessageId ?? null }, { $set: { [updateField]: 0 } });
 
     return { success: true };
   }
