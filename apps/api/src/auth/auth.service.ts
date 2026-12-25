@@ -211,6 +211,7 @@ export class AuthService {
         name: shop.name,
         status: shop.status,
         email: shop.email,
+        currency: shop.currency,
       },
       user: {
         id: (user as any)._id,
@@ -841,11 +842,15 @@ export class AuthService {
   }
 
   async registerShopWithGoogle(
-    googleProfile: { googleId: string; email: string; name: string; avatarUrl?: string },
+    googleProfile: { googleId: string; email: string; name: string; avatarUrl?: string; emailVerified?: boolean; emailAuthoritative?: boolean },
     shopData: { shopName: string; businessType: string; country: string; county: string; city: string; currency: string; address?: string; kraPin?: string; description?: string; phone?: string },
     ipAddress?: string,
     userAgent?: string,
   ) {
+    // Defense in depth: the controller redeems a server-issued, single-use proof.
+    if (googleProfile.emailVerified !== true || googleProfile.emailAuthoritative !== true) {
+      throw new UnauthorizedException('Verified Google identity is required');
+    }
     // Validate phone is provided (required for shop creation)
     if (!shopData.phone) {
       throw new BadRequestException('Phone number is required');
@@ -947,6 +952,7 @@ export class AuthService {
         name: shop.name,
         status: shop.status,
         email: shop.email,
+        currency: shop.currency,
       },
       user: {
         id: (user as any)._id,
