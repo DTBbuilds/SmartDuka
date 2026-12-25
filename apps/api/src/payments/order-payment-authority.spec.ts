@@ -313,6 +313,15 @@ describe('P0-10C external payment initiation authority', () => {
     amount,
   });
 
+  it('does not dispatch or claim a new STK intent when merchant checkout is unavailable', async () => {
+    multiTenant.getMpesaConfigStatus.mockResolvedValue({ isConfigured: true, isEnabled: true, isVerified: true, canInitiate: false, message: 'M-Pesa is paused' });
+    const claim = jest.spyOn(authority, 'claimExternalPaymentIntent');
+    const result = await mpesa.initiatePayment(user, mpesaDto(ORDER_1) as any);
+    expect(result).toMatchObject({ success: false, errorCode: 'MPESA_UNAVAILABLE' });
+    expect(claim).not.toHaveBeenCalled();
+    expect(multiTenant.initiateSTKPush).not.toHaveBeenCalled();
+  });
+
   // ── reproductions: the defects this phase closes ──
 
   it('rejects M-Pesa initiation for a void order; Daraja never called', async () => {
