@@ -210,6 +210,11 @@ function POSContent() {
     isVerified: boolean;
     isEnabled: boolean;
     shortCode?: string;
+    canInitiate?: boolean;
+    platformPaused?: boolean;
+    environment?: 'sandbox' | 'production';
+    credentialStorageReady?: boolean;
+    message?: string;
   } | null>(null);
   const [stripeConnectReady, setStripeConnectReady] = useState<boolean | undefined>(undefined);
   const [showMobileCart, setShowMobileCart] = useState(false);
@@ -829,30 +834,32 @@ function POSContent() {
     return () => { cancelled = true; };
   }, [shop?.id, token]);
 
-  // Fetch M-Pesa config status on mount
+  // Refresh on checkout and on return from the separate setup tab.
   useEffect(() => {
-    const fetchMpesaConfigStatus = async () => {
+    let active = true;
+    let request: AbortController | undefined;
+    const refresh = async () => {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      setMpesaConfigStatus(null);
+      if (!token || !shop?.id || shop.currency !== 'KES') return;
+      const timeout = window.setTimeout(() => controller.abort(), 10000);
       try {
-        if (!token) return;
         const res = await fetch(`${config.apiUrl}/payments/mpesa/config/status`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: controller.signal,
         });
-        if (res.ok) {
-          const statusText = await res.text();
-          const data = statusText ? JSON.parse(statusText) : null;
-          setMpesaConfigStatus(data);
-        }
-      } catch (err) {
-        console.error('Failed to fetch M-Pesa config status:', err);
-        // Assume not configured if fetch fails
-        setMpesaConfigStatus({ isConfigured: false, isVerified: false, isEnabled: false });
-      }
+        if (!res.ok) throw new Error('Status unavailable');
+        const data = await res.json();
+        if (active && request === controller && !controller.signal.aborted) setMpesaConfigStatus(data);
+      } catch {
+        if (active && request === controller) setMpesaConfigStatus(null);
+      } finally { window.clearTimeout(timeout); }
     };
-
-    fetchMpesaConfigStatus();
-  }, [token]);
+    void refresh();
+    window.addEventListener('focus', refresh);
+    return () => { active = false; request?.abort(); window.removeEventListener('focus', refresh); };
+  }, [token, shop?.id, shop?.currency, showPaymentMethodModal]);
 
   // Fetch Stripe Connect status on mount
   useEffect(() => {
@@ -1291,6 +1298,11 @@ function POSContent() {
       setCheckoutStep(1);
       setShowPaymentConfirmation(true);
     } else if (paymentMethod === 'mpesa' && referenceOrPhone) {
+      if (mpesaConfigStatus?.canInitiate !== true || pendingOrderId) {
+        setSelectedPaymentMethod(null);
+        toast({ type: 'error', title: 'M-Pesa unavailable', message: mpesaConfigStatus?.message || 'Check payment setup or any existing pending order.' });
+        return;
+      }
       const phoneNumber = referenceOrPhone;
       // For M-Pesa, create a pending order first, then show M-Pesa flow
       try {
