@@ -37,7 +37,7 @@ export function AuthGuard({
     // Check if user is authenticated
     if (!user) {
       // Preserve current path for redirect after login
-      const currentPath = typeof window !== 'undefined' ? window.location.pathname : '';
+      const currentPath = typeof window !== 'undefined' ? window.location.pathname + (window.location.pathname === '/inbox' ? window.location.search : '') : '';
       const redirectParam = currentPath && currentPath !== '/login' ? `?redirect=${encodeURIComponent(currentPath)}` : '';
       router.push(`/login${redirectParam}`);
       return;
