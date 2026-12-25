@@ -6,7 +6,7 @@ import {
 } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
 import { Connection, Types } from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 
 import { MpesaService } from './services/mpesa.service';
 import { MpesaMultiTenantService } from './services/mpesa-multi-tenant.service';
@@ -53,7 +53,7 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
   const CASHIER_ID = '507f1f77bcf86cd7994390a2';
   const AMOUNT = 1000;
 
-  let mongo: MongoMemoryServer;
+  let mongo: MongoMemoryReplSet;
   let moduleRef: TestingModule;
   let connection: Connection;
 
@@ -146,7 +146,7 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
   ];
 
   beforeAll(async () => {
-    mongo = await MongoMemoryServer.create();
+    mongo = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
     const uri = mongo.getUri('smartduka-mpesa-convergence');
 
     moduleRef = await Test.createTestingModule({
