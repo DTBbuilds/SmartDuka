@@ -295,7 +295,9 @@ export class MpesaTransactionManagerService {
       case MpesaTransactionStatus.COMPLETED:
         phase = 'completed';
         progress = 100;
-        message = `Payment successful! Receipt: ${transaction.mpesaReceiptNumber}`;
+        message = transaction.receiptSource === 'provider-query' && transaction.mpesaReceiptNumber
+          ? 'Payment successful. Receipt ' + transaction.mpesaReceiptNumber
+          : 'Payment successful. Receipt unavailable.';
         break;
 
       case MpesaTransactionStatus.FAILED:

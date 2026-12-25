@@ -72,8 +72,8 @@ export function isTerminalMpesaResultCode(
   resultCode: number | string | undefined | null,
 ): boolean {
   if (resultCode === undefined || resultCode === null) return false;
-  const code =
-    typeof resultCode === 'string' ? parseInt(resultCode, 10) : resultCode;
+  if (typeof resultCode === 'string' && !/^(0|[1-9]\d*)$/.test(resultCode)) return false;
+  const code = typeof resultCode === 'string' ? Number(resultCode) : resultCode;
   if (Number.isNaN(code)) return false;
   if (code === MpesaResultCode.SUCCESS) return false;
   return TERMINAL_MPESA_FAILURE_CODES.has(code);
@@ -135,6 +135,9 @@ export class MpesaTransaction {
    */
   @Prop({ required: false })
   mpesaReceiptNumber?: string;
+
+  @Prop({ enum: ['provider-query'], required: false })
+  receiptSource?: 'provider-query';
 
   /**
    * M-Pesa Transaction ID
@@ -216,21 +219,21 @@ export class MpesaTransaction {
   // ============================================
 
   /**
-   * Result code from M-Pesa callback
+   * Result code from the provider status query
    */
   @Prop({ required: false })
   mpesaResultCode?: number;
 
   /**
-   * Result description from M-Pesa callback
+   * Result description from the provider status query
    */
   @Prop({ required: false })
   mpesaResultDesc?: string;
 
   /**
-   * Raw callback payload for debugging
+   * Historical raw callbacks, excluded from normal reads. New callbacks only record timing.
    */
-  @Prop({ required: false, type: Object })
+  @Prop({ required: false, type: Object, select: false })
   callbackPayload?: Record<string, any>;
 
   // ============================================

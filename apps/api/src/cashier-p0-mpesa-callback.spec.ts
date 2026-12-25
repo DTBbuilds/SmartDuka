@@ -1,3 +1,4 @@
+import { MpesaMultiTenantService } from './payments/services/mpesa-multi-tenant.service';
 import { MpesaService } from './payments/services/mpesa.service';
 import { MpesaTransactionStatus } from './payments/schemas/mpesa-transaction.schema';
 
@@ -58,6 +59,7 @@ describe('CASHIER-P0 F-08 mpesa callback verification', () => {
       cashierId: { toString: () => '507f1f77bcf86cd7994390a2' },
       cashierName: 'Alice',
       checkoutRequestId: CRX,
+      merchantRequestId: 'MR-1',
       amount: 1000,
       status: MpesaTransactionStatus.PENDING,
       stkPushSentAt: new Date(),
@@ -66,10 +68,44 @@ describe('CASHIER-P0 F-08 mpesa callback verification', () => {
       }),
       ...transactionOverrides,
     };
-    mpesaTxnModel = { findOne: jest.fn().mockResolvedValue(transaction) };
+    mpesaTxnModel = {
+      findOne: jest.fn().mockResolvedValue(transaction),
+      updateOne: jest.fn(async (_scope, update) => {
+        Object.assign(transaction, update.$set);
+        return { modifiedCount: 1 };
+      }),
+    };
     querySTKStatus = jest.fn();
     createTransaction = jest.fn().mockResolvedValue({});
     markIntentFailed = jest.fn().mockResolvedValue({});
+
+    // Exercise the real settlement logic, with only the provider and
+    // persistence boundary replaced. Integration tests use a replica set.
+    const store = {
+      findOne: () => ({ exec: async () => transaction }),
+      updateOne: async () => ({ modifiedCount: 0 }),
+      findOneAndUpdate: (filter: any, pipeline: any) => ({ exec: async () => {
+        if (!filter.status.$in.includes(transaction.status)) return null;
+        Object.assign(transaction, pipeline[0].$set);
+        return transaction;
+      } }),
+    };
+    const merchant = new MpesaMultiTenantService(
+      {} as any, store as any, { get: () => 'sandbox' } as any, {} as any,
+      { createTransaction } as any, { markIntentFailed } as any,
+    );
+    jest.spyOn(merchant, 'getShopMpesaConfig').mockResolvedValue({
+      isConfigured: true, isVerified: true, type: 'paybill', shortCode: '123456',
+      consumerKey: 'test', consumerSecret: 'test', passkey: 'test', callbackUrl: 'https://example.test',
+    });
+    jest.spyOn(merchant, 'getAccessToken').mockResolvedValue('fixture');
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      const verdict = await querySTKStatus();
+      return Response.json({
+        ResultCode: verdict.resultCode, CheckoutRequestID: CRX, MerchantRequestID: 'MR-1',
+        MpesaReceiptNumber: verdict.receiptNumber,
+      });
+    });
 
     service = new MpesaService(
       mpesaTxnModel,
@@ -77,9 +113,11 @@ describe('CASHIER-P0 F-08 mpesa callback verification', () => {
       { createTransaction } as any,
       {} as any,
       { markIntentFailed } as any,
-      { querySTKStatus } as any,
+      merchant,
     );
   }
+
+  afterEach(() => jest.restoreAllMocks());
 
   it('provider-verified success completes the transaction and records payment', async () => {
     boot();
@@ -87,13 +125,14 @@ describe('CASHIER-P0 F-08 mpesa callback verification', () => {
       success: true,
       status: 'COMPLETED',
       resultCode: '0',
+      receiptNumber: 'PROVIDER01',
     });
 
     const result = await service.processCallback(callback(0, 1000));
 
     expect(result.ResultCode).toBe(0);
     expect(transaction.status).toBe(MpesaTransactionStatus.COMPLETED);
-    expect(transaction.mpesaReceiptNumber).toBe('RECEIPT01');
+    expect(transaction.mpesaReceiptNumber).toBe('PROVIDER01');
     expect(createTransaction).toHaveBeenCalledWith(
       expect.objectContaining({ paymentMethod: 'mpesa', status: 'completed' }),
     );
@@ -148,6 +187,7 @@ describe('CASHIER-P0 F-08 mpesa callback verification', () => {
     boot({
       status: MpesaTransactionStatus.COMPLETED,
       mpesaReceiptNumber: 'RECEIPT01',
+      receiptSource: 'provider-query',
     });
     querySTKStatus.mockResolvedValue({
       success: true,
@@ -167,7 +207,7 @@ describe('CASHIER-P0 F-08 mpesa callback verification', () => {
     expect(createTransaction).toHaveBeenCalledWith(expect.objectContaining({ shopId: SHOP_A, mpesaTransactionId: CRX, status: 'completed', amount: 1000, mpesaReceiptNumber: 'RECEIPT01' }));
   });
 
-  it('CONVERGENCE1: a late callback backfills a missing receipt on an already-completed transaction (bookkeeping only — still one payment record)', async () => {
+  it('a late callback cannot backfill a receipt absent from the provider result', async () => {
     // Query-settled completion carried no receipt; the late callback does.
     boot({ status: MpesaTransactionStatus.COMPLETED });
     querySTKStatus.mockResolvedValue({
@@ -180,13 +220,13 @@ describe('CASHIER-P0 F-08 mpesa callback verification', () => {
 
     expect(result.ResultDesc).toBe('Already processed');
     expect(transaction.status).toBe(MpesaTransactionStatus.COMPLETED);
-    expect(transaction.mpesaReceiptNumber).toBe('RECEIPT01');
+    expect(transaction.mpesaReceiptNumber).toBeUndefined();
     // Deduped createTransaction — receipt bookkeeping, never a second credit.
     expect(createTransaction).toHaveBeenCalledTimes(1);
     expect(createTransaction).toHaveBeenCalledWith(
       expect.objectContaining({
         mpesaTransactionId: CRX,
-        mpesaReceiptNumber: 'RECEIPT01',
+        mpesaReceiptNumber: undefined,
       }),
     );
   });

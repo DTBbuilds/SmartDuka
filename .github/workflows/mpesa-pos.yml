@@ -1,0 +1,33 @@
+name: Isolated M-Pesa checkout
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/api/src/payments/**'
+      - 'apps/api/src/shops/schemas/shop.schema.ts'
+      - 'apps/api/src/cashier-p0-mpesa-callback.spec.ts'
+      - 'apps/api/src/auth/**'
+      - '.github/workflows/mpesa-pos.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  payment-authority:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v2
+        with:
+          version: '9'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @smartduka/business-types build
+      - name: Run payment services and disposable replica-set acceptance
+        run: pnpm --filter @smartduka/api exec jest --runInBand --verbose src/payments/ src/cashier-p0-mpesa-callback.spec.ts

@@ -80,7 +80,9 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
   const stagedQueries = new Map<
     string,
     {
-      resultCode?: number | string;
+      resultCode?: unknown;
+      checkoutId?: string;
+      merchantId?: string;
       metadata?: Array<{ Name: string; Value?: string | number }>;
       reject?: Error;
     }
@@ -97,7 +99,9 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
   const stageQuery = (
     crx: string,
     scenario: {
-      resultCode?: number | string;
+      resultCode?: unknown;
+      checkoutId?: string;
+      merchantId?: string;
       metadata?: Array<{ Name: string; Value?: string | number }>;
       reject?: Error;
     },
@@ -110,7 +114,7 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
   ) => ({
     Body: {
       stkCallback: {
-        MerchantRequestID: 'MR-TEST-1',
+        MerchantRequestID: crx.replace('ws_CO_TEST_', 'MR_TEST_'),
         CheckoutRequestID: crx,
         ResultCode: 0,
         ResultDesc: 'The service request is processed successfully.',
@@ -130,7 +134,7 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
   const failureCallback = (crx: string, code = 1032) => ({
     Body: {
       stkCallback: {
-        MerchantRequestID: 'MR-TEST-1',
+        MerchantRequestID: crx.replace('ws_CO_TEST_', 'MR_TEST_'),
         CheckoutRequestID: crx,
         ResultCode: code,
         ResultDesc: 'Request cancelled by user',
@@ -244,6 +248,8 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
           if (scenario.reject) throw scenario.reject;
           const code = scenario.resultCode;
           return jsonRes({
+            CheckoutRequestID: scenario.checkoutId ?? body.CheckoutRequestID,
+            MerchantRequestID: scenario.merchantId ?? body.CheckoutRequestID.replace('ws_CO_TEST_', 'MR_TEST_'),
             ...(code !== undefined ? { ResultCode: code } : {}),
             ResultDesc:
               Number(code) === 0
@@ -562,7 +568,7 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
     expect(reloaded.paymentStatus).toBe('paid');
   });
 
-  it('missing receipt: reconciliation converges without a receipt; the late callback backfills it', async () => {
+  it('only an independently correlated status query can backfill a missing receipt', async () => {
     const shop = await createShopWithMpesa('I');
     const order = await createPendingOrder(shop._id, 'I');
     const { checkoutRequestId: crx } = await initiateFor(shop, order);
@@ -585,9 +591,14 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
     expect(reloaded.paymentStatus).toBe('paid');
     expect(reloaded.status).toBe('completed');
 
-    // The late callback delivers the receipt — bookkeeping backfilled,
-    // still exactly one payment record.
-    const ack = await mpesaService.processCallback(successCallback(crx));
+    // Unsigned callbacks cannot add a reference, even to an existing success.
+    await mpesaService.processCallback(successCallback(crx, 'UNTRUSTED'));
+    expect((await reloadTxn(txn._id)).mpesaReceiptNumber).toBeFalsy();
+    expect((await paymentRecords(crx))[0].mpesaReceiptNumber).toBeFalsy();
+    expect((await reloadOrder(order._id)).payments[0].mpesaReceiptNumber).toBeFalsy();
+
+    stageQuery(crx, { resultCode: 0, metadata: receiptMetadata('SGR51YAB3C') });
+    const ack = await mpesaService.processCallback(successCallback(crx, 'UNTRUSTED'));
     expect(ack.ResultDesc).toBe('Already processed');
 
     txn = await mpesaTxnModel.findOne({ checkoutRequestId: crx }).exec();
@@ -597,6 +608,67 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
     expect(records[0].mpesaReceiptNumber).toBe('SGR51YAB3C');
     reloaded = await reloadOrder(order._id);
     expect(reloaded.payments[0].mpesaReceiptNumber).toBe('SGR51YAB3C');
+  });
+
+  it('credits only provider evidence across success, failure and replay claims', async () => {
+    const shop = await createShopWithMpesa('PRV');
+    const order = await createPendingOrder(shop._id, 'PRV');
+    const { checkoutRequestId: crx } = await initiateFor(shop, order);
+    const callback = successCallback(crx, 'UNTRUSTED');
+    callback.Body.stkCallback.ResultDesc = 'Unverified description';
+    stageQuery(crx, { resultCode: '0', metadata: receiptMetadata('AUTHENTIC') });
+    await mpesaService.processCallback(callback);
+    await mpesaService.processCallback(failureCallback(crx));
+    await mpesaService.processCallback(successCallback(crx, 'UNTRUSTED2'));
+    const row = await mpesaTxnModel.findOne({ checkoutRequestId: crx }).select('+callbackPayload');
+    expect(row).toMatchObject({ status: 'completed', mpesaReceiptNumber: 'AUTHENTIC', receiptSource: 'provider-query' });
+    expect(row.callbackPayload).toBeUndefined();
+    expect(row.mpesaResultDesc).not.toBe('Unverified description');
+    const records = await paymentRecords(crx);
+    expect(records).toHaveLength(1);
+    expect(records[0].mpesaReceiptNumber).toBe('AUTHENTIC');
+    expect((await reloadOrder(order._id)).payments[0].mpesaReceiptNumber).toBe('AUTHENTIC');
+  });
+
+  it('retains an unresolved order on inconsistent IDs, amounts or malformed provider results', async () => {
+    const shop = await createShopWithMpesa('BAD');
+    const order = await createPendingOrder(shop._id, 'BAD');
+    const { checkoutRequestId: crx } = await initiateFor(shop, order);
+    const wrong = successCallback(crx);
+    wrong.Body.stkCallback.MerchantRequestID = 'unrelated';
+    stageQuery(crx, { resultCode: 0 });
+    const calls = fetchMock.mock.calls.length;
+    await mpesaService.processCallback(wrong);
+    expect(fetchMock.mock.calls.length).toBe(calls);
+    for (const scenario of [
+      { resultCode: 0, checkoutId: 'other' },
+      { resultCode: 1032, merchantId: 'other' },
+      { resultCode: 0, metadata: receiptMetadata('BADCREDIT', AMOUNT - 1) },
+      ...[false, true, [], {}, ' ', '0x0', '0.0', null, '1032x'].map(resultCode => ({ resultCode })),
+    ]) {
+      stageQuery(crx, scenario);
+      await mpesaService.processCallback(successCallback(crx));
+      const row = await mpesaTxnModel.findOne({ checkoutRequestId: crx });
+      expect(row.status).toBe('pending');
+      expect(row.mpesaReceiptNumber).toBeUndefined();
+      expect(row.mpesaResultCode).toBeUndefined();
+      expect(await paymentRecords(crx)).toHaveLength(0);
+      expect((await reloadOrder(order._id)).payments[0].status).toBe('pending');
+    }
+  });
+
+  it('isolates transaction controls and order history between shops', async () => {
+    const shop = await createShopWithMpesa('OWN');
+    const other = await createShopWithMpesa('FOREIGN');
+    const order = await createPendingOrder(shop._id, 'OWN');
+    const { transactionId, checkoutRequestId: crx } = await initiateFor(shop, order);
+    await expect(mpesaService.assertOwnedTransaction(String(other._id), transactionId!)).rejects.toThrow('Transaction not found');
+    await expect(mpesaService.assertOwnedTransaction(String(shop._id), transactionId!)).resolves.toBeUndefined();
+    stageQuery(crx, { resultCode: 0 });
+    await mpesaService.processCallback(failureCallback(crx));
+    const history = moduleRef.get(PaymentTransactionService);
+    expect(await history.getTransactionsByOrderId(String(other._id), String(order._id))).toHaveLength(0);
+    expect(await history.getTransactionsByOrderId(String(shop._id), String(order._id))).toHaveLength(1);
   });
 
   it('ambiguous provider outcome (missing ResultCode) is never treated as success or failure', async () => {
@@ -758,6 +830,8 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
       expect(result).toMatchObject({ success: false, unresolved: true });
       const saved = await mpesaTxnModel.findOne({ shopId: shop._id, orderId: order._id });
       expect(saved.status).toBe(MpesaTransactionStatus.CREATED);
+      expect(String(saved.cashierId)).toBe(CASHIER_ID);
+      expect(saved.cashierName).toBe('Cashier');
       expect(result.transactionId).toBe(String(saved._id));
       await expect(multiTenant.initiateSTKPush(params)).resolves.toMatchObject({
         success: false, unresolved: true, transactionId: result.transactionId,

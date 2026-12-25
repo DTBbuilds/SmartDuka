@@ -60,6 +60,12 @@ describe('merchant-owned M-Pesa checkout', () => {
     expect(records[0]).toMatchObject({ status: MpesaTransactionStatus.PENDING, isShopSpecific: true });
   });
 
+  it('refuses a missing cashier identity before OAuth', async () => {
+    await expect(service.initiateSTKPush({ ...data, cashierId: undefined })).rejects.toThrow('cashier required');
+    expect(request).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it('does not send an STK request when the amount would require rounding', async () => {
     await expect(service.initiateSTKPush({ ...data, amount: 100.1 })).rejects.toThrow('whole KES');
     expect(request).not.toHaveBeenCalled();

@@ -100,7 +100,7 @@ export class PaymentTransactionService {
         if (existing) {
           // MPESA-P0 CONVERGENCE1: a query-settled payment may be recorded
           // without a receipt (the STK query response carried none); when the
-          // callback later delivers the receipt, backfill it instead of
+          // provider query later delivers the receipt, backfill it instead of
           // silently dropping it.
           return this.replayConfirmedTransaction(existing, dto);
         }
