@@ -76,6 +76,11 @@ interface MpesaConfigStatus {
   isVerified: boolean;
   isEnabled: boolean;
   shortCode?: string;
+  canInitiate?: boolean;
+  platformPaused?: boolean;
+  environment?: 'sandbox' | 'production';
+  credentialStorageReady?: boolean;
+  message?: string;
 }
 
 interface PaymentMethodModalProps {
@@ -146,7 +151,9 @@ export function PaymentMethodModal({
   onCancel,
   onPrepareCardOrder,
 }: PaymentMethodModalProps) {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
+  const mpesaReady = mpesaConfigStatus?.canInitiate === true;
+  const ownerCanConfigure = user?.role === 'admin';
   const currencyConfig = getCurrencyConfig(shopCurrency);
 
   // Filter payment options: hide M-Pesa/Send Money for non-KES shops
@@ -183,19 +190,8 @@ export function PaymentMethodModal({
       setStep('cash-input');
       setAmountTendered(0);
     } else if (methodId === 'mpesa') {
-      // Check M-Pesa config status before proceeding
-      if (!mpesaConfigStatus?.isConfigured) {
-        setPhoneError('M-Pesa is not configured. Go to Settings → Payments → M-Pesa to set up your credentials.');
-        setStep('mpesa-input');
-        return;
-      }
-      if (!mpesaConfigStatus?.isEnabled) {
-        setPhoneError('M-Pesa payments are disabled. Enable M-Pesa in Settings → Payments.');
-        setStep('mpesa-input');
-        return;
-      }
-      if (!mpesaConfigStatus?.isVerified) {
-        setPhoneError('M-Pesa credentials not verified. Verify your credentials in Settings → Payments → M-Pesa.');
+      if (!mpesaReady) {
+        setPhoneError(mpesaConfigStatus?.message || 'M-Pesa availability could not be confirmed.');
         setStep('mpesa-input');
         return;
       }
@@ -322,6 +318,7 @@ export function PaymentMethodModal({
   };
 
   const handleMpesaConfirm = () => {
+    if (!mpesaReady) { setPhoneError(mpesaConfigStatus?.message || 'M-Pesa availability could not be confirmed.'); return; }
     if (!phoneNumber.trim()) {
       setPhoneError('Please enter a phone number');
       return;
@@ -411,11 +408,7 @@ export function PaymentMethodModal({
               <div className="grid grid-cols-2 gap-3">
                 {primaryOptions.map((option) => {
                   // Check if M-Pesa is not configured
-                  const isMpesaDisabled = option.id === 'mpesa' && (
-                    !mpesaConfigStatus?.isConfigured || 
-                    !mpesaConfigStatus?.isEnabled || 
-                    !mpesaConfigStatus?.isVerified
-                  );
+                  const isMpesaDisabled = option.id === 'mpesa' && !mpesaReady;
                   
                   return (
                     <button
@@ -429,7 +422,7 @@ export function PaymentMethodModal({
                     >
                       {isMpesaDisabled && (
                         <div className="absolute -top-2 -right-2 bg-amber-500 text-white text-[10px] px-1.5 py-0.5 rounded-full font-medium">
-                          Setup
+                          {mpesaConfigStatus?.isConfigured ? 'Unavailable' : 'Setup'}
                         </div>
                       )}
                       {/* Branded logo or icon */}
@@ -453,7 +446,7 @@ export function PaymentMethodModal({
                       <div className="text-center">
                         <p className="font-semibold text-sm">{option.label}</p>
                         {isMpesaDisabled ? (
-                          <p className="text-xs text-amber-600 dark:text-amber-400">Not configured</p>
+                          <p className="text-xs text-amber-600 dark:text-amber-400">{mpesaConfigStatus?.isConfigured ? 'Unavailable' : 'Setup required'}</p>
                         ) : option.description && (
                           <p className="text-xs text-muted-foreground">{option.description}</p>
                         )}
@@ -851,7 +844,7 @@ export function PaymentMethodModal({
 
             <div className="p-4 space-y-4">
               {/* M-Pesa Not Configured Warning - Block phone input */}
-              {(!mpesaConfigStatus?.isConfigured || !mpesaConfigStatus?.isEnabled || !mpesaConfigStatus?.isVerified) ? (
+              {!mpesaReady ? (
                 <div className="space-y-4">
                   <div className="p-4 rounded-lg bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800">
                     <div className="flex items-start gap-3">
@@ -861,38 +854,16 @@ export function PaymentMethodModal({
                       <div>
                         <p className="font-semibold text-amber-800 dark:text-amber-200">M-Pesa Not Available</p>
                         <p className="text-sm text-amber-700 dark:text-amber-300 mt-1">
-                          {!mpesaConfigStatus?.isConfigured 
-                            ? 'M-Pesa has not been set up for this shop yet.'
-                            : !mpesaConfigStatus?.isEnabled
-                            ? 'M-Pesa payments are currently disabled.'
-                            : 'M-Pesa credentials have not been verified.'}
+                          {mpesaConfigStatus?.message || 'Payment availability could not be confirmed. Try refreshing the POS.'}
                         </p>
                       </div>
                     </div>
                   </div>
 
-                  <div className="p-3 rounded-lg bg-muted/50 border border-border">
-                    <p className="text-sm font-medium mb-2">To enable M-Pesa payments:</p>
-                    <ol className="text-xs text-muted-foreground space-y-1 list-decimal list-inside">
-                      <li>Go to <strong>Settings → Payments → M-Pesa</strong></li>
-                      <li>Enter your Safaricom Daraja API credentials</li>
-                      <li>Verify your credentials</li>
-                      <li>Enable M-Pesa payments</li>
-                    </ol>
-                  </div>
-
-                  <div className="flex gap-2">
-                    <Button variant="outline" className="flex-1" onClick={handleBack}>
-                      <ArrowRight className="h-4 w-4 mr-2 rotate-180" />
-                      Back
-                    </Button>
-                    <Button 
-                      variant="default" 
-                      className="flex-1 bg-amber-600 hover:bg-amber-700"
-                      onClick={() => window.location.href = '/settings?tab=mpesa'}
-                    >
-                      Configure M-Pesa
-                    </Button>
+                  <p className="text-sm text-muted-foreground">{ownerCanConfigure ? 'Review merchant payment settings in a separate tab, then return here. Your current cart stays open.' : 'Ask your shop owner to review payment settings. You can select another available payment method.'}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="outline" className="flex-1" onClick={handleBack}>Back to payments</Button>
+                    {ownerCanConfigure && <a href="/settings?tab=mpesa" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 flex-1 items-center justify-center rounded-lg bg-primary px-3 text-center text-sm font-medium text-primary-foreground">Configure M-Pesa</a>}
                   </div>
                 </div>
               ) : (
