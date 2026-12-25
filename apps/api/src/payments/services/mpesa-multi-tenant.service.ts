@@ -230,12 +230,16 @@ export class MpesaMultiTenantService {
     const encryptedCredentials = !!(mpesaConfig?.consumerKeyIv && mpesaConfig.consumerKeyTag && mpesaConfig.consumerSecretIv && mpesaConfig.consumerSecretTag && mpesaConfig.passkeyIv && mpesaConfig.passkeyTag);
     const verifiedForEnvironment = isVerified && mpesaConfig?.verifiedEnvironment === environment;
     const boundCredentials = mpesaConfig?.credentialBindingVersion === 1 && !!mpesaConfig.routingRevision;
-    const canInitiate = hasCredentials && boundCredentials && isEnabled && verifiedForEnvironment && !platformPaused && credentialStorageReady && encryptedCredentials && environment === 'production' && shop.currency === 'KES';
+    let credentialsUsable = false;
+    if (hasCredentials && boundCredentials && credentialStorageReady && encryptedCredentials && mpesaConfig) {
+      try { this.encryptionService.decryptShopCredentials(shopId, mpesaConfig); credentialsUsable = true; } catch { /* invalid storage or binding; fail closed */ }
+    }
+    const canInitiate = hasCredentials && credentialsUsable && boundCredentials && isEnabled && verifiedForEnvironment && !platformPaused && credentialStorageReady && encryptedCredentials && environment === 'production' && shop.currency === 'KES';
     if (shop.currency !== 'KES') message = 'M-Pesa checkout is available for KES shops only.';
     else if (platformPaused) message = MPESA_PAUSE_MESSAGE;
     else if (environment !== 'production') message = 'M-Pesa is in sandbox mode. Real customer payments are unavailable.';
     else if (!credentialStorageReady) message = 'Secure credential storage is unavailable. Contact SmartDuka support.';
-    else if (hasCredentials && (!encryptedCredentials || !boundCredentials)) message = 'Saved credentials require secure replacement by the shop owner.';
+    else if (hasCredentials && (!encryptedCredentials || !boundCredentials || !credentialsUsable)) message = 'Saved credentials require secure replacement by the shop owner.';
     else if (isVerified && !verifiedForEnvironment) message = 'Merchant API verification is required for the current provider environment.';
     return {
       canInitiate, platformPaused, environment, credentialStorageReady, encryptedCredentials,
@@ -450,6 +454,16 @@ export class MpesaMultiTenantService {
     } catch {
       this.logger.error('M-Pesa attempt could not be recorded before dispatch');
       throw new BadRequestException('The M-Pesa attempt could not be saved. No payment was sent.');
+    }
+    // Re-read the merchant after the durable attempt exists. Never dispatch
+    // against a configuration that changed while OAuth or persistence ran.
+    if (config.routingRevision) {
+      const fresh = await this.shopModel.findById(shopId).exec();
+      if (!fresh || fresh.mpesaConfig?.routingRevision !== config.routingRevision || fresh.mpesaConfig.enabled !== true || mpesaInitiationBlockedForShop(this.configService, shopId)) {
+        transaction.status = MpesaTransactionStatus.FAILED;
+        await transaction.save();
+        return { success: false, error: 'Merchant payment configuration changed. No payment was sent.' };
+      }
     }
     const unresolved = () => ({
       success: false,
@@ -1019,6 +1033,9 @@ export class MpesaMultiTenantService {
         status: { $in: [MpesaTransactionStatus.CREATED, MpesaTransactionStatus.PENDING, MpesaTransactionStatus.EXPIRED] },
       });
       if (unresolved) throw new ConflictException('Resolve outstanding M-Pesa payments before replacing merchant routing or credentials.');
+      if (stored?.enabled && stored.consumerKey && stored.consumerSecret && stored.passkey) {
+        throw new ConflictException('Disable merchant checkout before changing payment routing or credentials.');
+      }
     }
     const updateData: Record<string, unknown> = { 'mpesaConfig.updatedAt': new Date() };
     for (const field of ['type', 'shortCode', 'accountPrefix', 'enabled'] as const) {
