@@ -100,6 +100,8 @@ export class Shop {
     enabled?: boolean;
     // Last verification date
     verifiedAt?: Date;
+    // API credential verification is specific to the provider environment.
+    verifiedEnvironment?: 'sandbox' | 'production';
     // Verification status
     verificationStatus?: 'pending' | 'verified' | 'failed';
     // Last test transaction date
