@@ -38,7 +38,7 @@ interface MpesaPaymentFlowEnhancedProps {
   amount: number;
   customerName?: string;
   phoneNumber?: string;
-  onSuccess: (receiptNumber: string) => void;
+  onSuccess: (receiptNumber?: string) => void;
   onCancel: () => void;
   onBack?: () => void;
   formatCurrency?: (value: number) => string;
@@ -169,9 +169,8 @@ export function MpesaPaymentFlowEnhanced({
   } = useMpesaPayment({
     onSuccess: (txn) => {
       setStep('success');
-      if (txn.mpesaReceiptNumber) {
-        onSuccess(txn.mpesaReceiptNumber);
-      }
+      // The authenticated status can confirm payment without a receipt.
+      onSuccess(txn.mpesaReceiptNumber);
     },
     onError: () => {
       setStep('error');
@@ -516,10 +515,11 @@ export function MpesaPaymentFlowEnhanced({
                 <Button
                   variant="outline"
                   className="w-full"
-                  onClick={handleRetry}
+                  disabled={!transaction?.transactionId}
+                  onClick={() => void queryStatus()}
                 >
                   <RefreshCw className="h-4 w-4 mr-2" />
-                  Try Different Number
+                  Check payment status
                 </Button>
                 {canCancel && (
                   <Button
@@ -600,9 +600,7 @@ export function MpesaPaymentFlowEnhanced({
               <Button
                 className="w-full h-14 text-lg font-semibold bg-green-600 hover:bg-green-700 rounded-xl"
                 onClick={() => {
-                  if (transaction?.mpesaReceiptNumber) {
-                    onSuccess(transaction.mpesaReceiptNumber);
-                  }
+                  if (transaction?.status === 'completed') onSuccess(transaction.mpesaReceiptNumber);
                 }}
               >
                 <Check className="h-5 w-5 mr-2" />

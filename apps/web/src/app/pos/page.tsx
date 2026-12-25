@@ -205,7 +205,8 @@ function POSContent() {
   // from the checkout response — never the client-quoted total.
   const [mpesaAmount, setMpesaAmount] = useState<number | null>(null);
   const [pendingOrderId, setPendingOrderId] = useState<string | null>(null);
-  const [mpesaConfigStatus, setMpesaConfigStatus] = useState<{
+  const [mpesaStatus, setMpesaConfigStatus] = useState<{
+    shopId: string;
     isConfigured: boolean;
     isVerified: boolean;
     isEnabled: boolean;
@@ -244,6 +245,9 @@ function POSContent() {
   }, []);
 
   const { user, shop, token, logout } = useAuth();
+  const mpesaConfigStatus = shop?.id && user?.shopId === shop.id && mpesaStatus?.shopId === shop.id
+    ? mpesaStatus : null;
+  const mpesaSubmitting = useRef(false);
   const formatCurrency = useCallback((value: number) => formatMoney(value, shop?.currency), [shop?.currency]);
   const { currentBranch } = useBranch();
   const { toasts, toast, dismiss } = useToast();
@@ -270,7 +274,8 @@ function POSContent() {
     {
       ...POS_SHORTCUTS.CLEAR_CART,
       callback: () => {
-        if (showPaymentMethodModal || showMpesaFlow || showPaymentConfirmation) {
+        if (mpesaSubmitting.current || showMpesaFlow) return;
+        if (showPaymentMethodModal || showPaymentConfirmation) {
           // Cancel current modal
           setShowPaymentMethodModal(false);
           setShowMpesaFlow(false);
@@ -843,7 +848,7 @@ function POSContent() {
       const controller = new AbortController();
       request = controller;
       setMpesaConfigStatus(null);
-      if (!token || !shop?.id || shop.currency !== 'KES') return;
+      if (!token || !shop?.id || user?.shopId !== shop.id || shop.currency !== 'KES') return;
       const timeout = window.setTimeout(() => controller.abort(), 10000);
       try {
         const res = await fetch(`${config.apiUrl}/payments/mpesa/config/status`, {
@@ -851,7 +856,15 @@ function POSContent() {
         });
         if (!res.ok) throw new Error('Status unavailable');
         const data = await res.json();
-        if (active && request === controller && !controller.signal.aborted) setMpesaConfigStatus(data);
+        if (active && request === controller && !controller.signal.aborted) setMpesaConfigStatus(
+          data?.shopId === shop.id ? {
+            ...data,
+            canInitiate: data.canInitiate === true && data.platformPaused === false &&
+              data.environment === 'production' && data.isConfigured === true &&
+              data.isVerified === true && data.isEnabled === true &&
+              data.credentialStorageReady === true && data.encryptedCredentials === true,
+          } : null,
+        );
       } catch {
         if (active && request === controller) setMpesaConfigStatus(null);
       } finally { window.clearTimeout(timeout); }
@@ -859,7 +872,7 @@ function POSContent() {
     void refresh();
     window.addEventListener('focus', refresh);
     return () => { active = false; request?.abort(); window.removeEventListener('focus', refresh); };
-  }, [token, shop?.id, shop?.currency, showPaymentMethodModal]);
+  }, [token, user?.shopId, shop?.id, shop?.currency, showPaymentMethodModal]);
 
   // Fetch Stripe Connect status on mount
   useEffect(() => {
@@ -1147,6 +1160,7 @@ function POSContent() {
 
   // New checkout flow: clicking checkout opens payment method selection
   const handleCheckout = async () => {
+    if (mpesaSubmitting.current || showMpesaFlow) return;
     if (airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shop?.id) {
       setSelectedPaymentMethod('airtel_money');
       setShowPaymentConfirmation(true);
@@ -1298,11 +1312,12 @@ function POSContent() {
       setCheckoutStep(1);
       setShowPaymentConfirmation(true);
     } else if (paymentMethod === 'mpesa' && referenceOrPhone) {
-      if (mpesaConfigStatus?.canInitiate !== true || pendingOrderId) {
+      if (mpesaConfigStatus?.canInitiate !== true || pendingOrderId || mpesaSubmitting.current) {
         setSelectedPaymentMethod(null);
         toast({ type: 'error', title: 'M-Pesa unavailable', message: mpesaConfigStatus?.message || 'Check payment setup or any existing pending order.' });
         return;
       }
+      mpesaSubmitting.current = true;
       const phoneNumber = referenceOrPhone;
       // For M-Pesa, create a pending order first, then show M-Pesa flow
       try {
@@ -1362,18 +1377,21 @@ function POSContent() {
         if (!res.ok) {
           throw new Error(order?.message ?? `Failed to create order (${res.status})`);
         }
-        setPendingOrderId(order._id || order.id);
         // QUALITY-CORE1 R1: charge the server-derived allocation, not the
         // client quote — they differ whenever client tax settings, loyalty
         // redemption, or product prices diverged from server truth.
         const serverAllocation = (order.payments ?? []).find(
           (p: any) => p.method === 'mpesa',
         );
-        setMpesaAmount(
-          typeof serverAllocation?.amount === 'number'
-            ? serverAllocation.amount
-            : null,
-        );
+        const orderId = order._id || order.id;
+        if (!orderId || (order.shopId && order.shopId !== shop?.id) ||
+            serverAllocation?.status !== 'pending' ||
+            !Number.isSafeInteger(serverAllocation.amount) || serverAllocation.amount <= 0 ||
+            serverAllocation.amount > 150000 || serverAllocation.amount !== total - loyaltyPointsToRedeem) {
+          throw new Error('Check the saved order and payment amount before continuing. No prompt was requested.');
+        }
+        setPendingOrderId(orderId);
+        setMpesaAmount(serverAllocation.amount);
         setMpesaPhoneNumber(phoneNumber);
         setShowMpesaFlow(true);
         setIsCheckingOut(false);
@@ -1383,6 +1401,8 @@ function POSContent() {
         setFeedbackType('error');
         setFeedbackMessage(err?.message || 'Failed to create order');
         toast({ type: 'error', title: 'Order failed', message: err?.message });
+      } finally {
+        mpesaSubmitting.current = false;
       }
     } else if (paymentMethod === 'card' || paymentMethod === 'stripe') {
       // P0-10D: the canonical pending order AND the Stripe PaymentIntent
@@ -1421,7 +1441,7 @@ function POSContent() {
   };
 
   // Handle M-Pesa payment success
-  const handleMpesaSuccess = async (receiptNumber: string) => {
+  const handleMpesaSuccess = async (receiptNumber?: string) => {
     await handleExternalPaymentSuccess('mpesa', 'M-Pesa', receiptNumber);
   };
 

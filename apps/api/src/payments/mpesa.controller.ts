@@ -489,7 +489,8 @@ export class MpesaController {
   @Header('Cache-Control', 'no-store')
   @Get('config/status')
   async getMpesaConfigStatus(@CurrentUser() user: JwtPayload) {
-    return this.mpesaMultiTenantService.getMpesaConfigStatus(user.shopId);
+    const status = await this.mpesaMultiTenantService.getMpesaConfigStatus(user.shopId);
+    return { ...status, shopId: user.shopId };
   }
 
   /**

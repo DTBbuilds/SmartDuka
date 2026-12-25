@@ -368,6 +368,10 @@ export function useMpesaPayment(
       if (remaining <= 0) {
         cleanup();
         setStatus('expired');
+        setErrorInfo({
+          category: 'timeout', message: 'Outcome pending', userMessage: 'Payment still needs verification',
+          suggestedAction: 'Check payment status before taking any other payment.', canRetry: false,
+        });
         onExpired?.();
       }
     };
@@ -385,6 +389,7 @@ export function useMpesaPayment(
   const pollStatus = useCallback(
     async (transactionId: string) => {
       if (!token) return;
+      const polling = abortControllerRef.current;
 
       try {
         const response = await fetch(
@@ -424,6 +429,7 @@ export function useMpesaPayment(
           console.error('Failed to parse status response:', text.substring(0, 200));
           return; // Skip this poll, try again next interval
         }
+        if (polling?.signal.aborted || data.transactionId !== transactionId) return;
         setTransaction(data);
         setTimeRemaining(data.timeRemaining);
 
@@ -461,8 +467,8 @@ export function useMpesaPayment(
             category: 'timeout',
             message: 'Transaction timed out',
             userMessage: 'Payment request expired',
-            suggestedAction: 'Please try again and respond to the M-Pesa prompt quickly',
-            canRetry: true,
+            suggestedAction: 'Check payment status before taking any other payment.',
+            canRetry: false,
           });
           onExpired?.();
         }
@@ -814,7 +820,7 @@ export function useMpesaPayment(
   const isPending = status === 'pending';
   const isCompleted = status === 'completed';
   const isFailed = status === 'failed' || status === 'expired';
-  const canRetry = isFailed && (errorInfo?.canRetry ?? true);
+  const canRetry = status === 'failed' && errorInfo?.canRetry === true;
   const canCancel = isPending || status === 'initiating';
   const progress = calculateProgress();
   const phaseMessage = getPhaseMessage(phase);
