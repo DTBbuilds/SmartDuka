@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'crypto';
-import { Injectable, BadRequestException, ConflictException, Logger } from '@nestjs/common';
+import { Injectable, BadRequestException, ConflictException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
@@ -449,11 +449,28 @@ export class MpesaMultiTenantService {
       isShopSpecific: true, // All configs are now shop-specific
     });
 
+    // The shared shop write and attempt insert must commit together. Both
+    // routing edits and reservations write the same fence, so MongoDB retries
+    // a conflicting transaction with a fresh snapshot. Never call the provider
+    // from inside a transaction callback (it may execute more than once).
     try {
-      await transaction.save();
-    } catch {
-      this.logger.error('M-Pesa attempt could not be recorded before dispatch');
-      throw new BadRequestException('The M-Pesa attempt could not be saved. No payment was sent.');
+      await this.shopModel.db.transaction(async session => {
+        const fence = await this.shopModel.updateOne({
+          _id: shopId,
+          'mpesaConfig.enabled': true,
+          'mpesaConfig.verificationStatus': 'verified',
+          'mpesaConfig.shortCode': config.shortCode,
+          'mpesaConfig.routingRevision': config.routingRevision ?? { $exists: false },
+        }, { $inc: { mpesaAuthorityRevision: 1 } }, { session });
+        if (fence.matchedCount !== 1) throw new ConflictException('Merchant configuration changed. No payment was sent.');
+        await transaction.save({ session });
+      }, { readPreference: 'primary', writeConcern: { w: 'majority' } });
+    } catch (error) {
+      if (error instanceof ConflictException) throw error;
+      this.logger.warn('Atomic M-Pesa attempt reservation could not be confirmed');
+      // If commit acknowledgement is lost, retain the order intent for review.
+      // Do not dispatch, silently retry or fall back to standalone writes.
+      throw new ServiceUnavailableException('Attempt reservation unavailable. No payment was sent; check the order before retrying.');
     }
     // Re-read the merchant after the durable attempt exists. Never dispatch
     // against a configuration that changed while OAuth or persistence ran.
@@ -1021,44 +1038,48 @@ export class MpesaMultiTenantService {
       enabled?: boolean;
     },
   ): Promise<ShopDocument | null> {
-    const current = await this.shopModel.findById(shopId).exec();
-    if (!current) throw new BadRequestException('Shop not found');
-    const stored = current.mpesaConfig;
-    const replaceCredentials = ['consumerKey', 'consumerSecret', 'passkey'].some(field => config[field as 'consumerKey' | 'consumerSecret' | 'passkey'] !== undefined);
-    const routingChanged = replaceCredentials || (config.type !== undefined && config.type !== stored?.type)
-      || (config.shortCode !== undefined && config.shortCode !== stored?.shortCode);
-    if (routingChanged) {
-      const unresolved = await this.transactionModel.exists({
-        shopId: new Types.ObjectId(shopId),
-        status: { $in: [MpesaTransactionStatus.CREATED, MpesaTransactionStatus.PENDING, MpesaTransactionStatus.EXPIRED] },
-      });
-      if (unresolved) throw new ConflictException('Resolve outstanding M-Pesa payments before replacing merchant routing or credentials.');
-      if (stored?.enabled && stored.consumerKey && stored.consumerSecret && stored.passkey) {
-        throw new ConflictException('Disable merchant checkout before changing payment routing or credentials.');
+    return this.shopModel.db.transaction(async session => {
+      const fence = await this.shopModel.updateOne({ _id: shopId }, { $inc: { mpesaAuthorityRevision: 1 } }, { session });
+      if (fence.matchedCount !== 1) throw new BadRequestException('Shop not found');
+      const current = await this.shopModel.findById(shopId).session(session).exec();
+      if (!current) throw new BadRequestException('Shop not found');
+      const stored = current.mpesaConfig;
+      const replaceCredentials = ['consumerKey', 'consumerSecret', 'passkey'].some(field => config[field as 'consumerKey' | 'consumerSecret' | 'passkey'] !== undefined);
+      const routingChanged = replaceCredentials || (config.type !== undefined && config.type !== stored?.type)
+        || (config.shortCode !== undefined && config.shortCode !== stored?.shortCode);
+      if (routingChanged) {
+        const unresolved = await this.transactionModel.exists({
+          shopId: new Types.ObjectId(shopId),
+          status: { $in: [MpesaTransactionStatus.CREATED, MpesaTransactionStatus.PENDING, MpesaTransactionStatus.EXPIRED] },
+        }).session(session);
+        if (unresolved) throw new ConflictException('Resolve outstanding M-Pesa payments before replacing merchant routing or credentials.');
+        if (stored?.enabled && stored.consumerKey && stored.consumerSecret && stored.passkey) {
+          throw new ConflictException('Disable merchant checkout before changing payment routing or credentials.');
+        }
       }
-    }
-    const updateData: Record<string, unknown> = { 'mpesaConfig.updatedAt': new Date() };
-    for (const field of ['type', 'shortCode', 'accountPrefix', 'enabled'] as const) {
-      if (config[field] !== undefined) updateData[`mpesaConfig.${field}`] = config[field];
-    }
-    if (routingChanged) {
-      updateData['mpesaConfig.verificationStatus'] = 'pending';
-      updateData['mpesaConfig.routingRevision'] = randomUUID();
-    }
-    if (replaceCredentials) {
-      if (!config.consumerKey?.trim() || !config.consumerSecret?.trim() || !config.passkey?.trim()) {
-        throw new BadRequestException('Replace all three merchant credentials together.');
+      const updateData: Record<string, unknown> = { 'mpesaConfig.updatedAt': new Date() };
+      for (const field of ['type', 'shortCode', 'accountPrefix', 'enabled'] as const) {
+        if (config[field] !== undefined) updateData[`mpesaConfig.${field}`] = config[field];
       }
-      const encrypted = this.encryptionService.encryptShopCredentials(shopId, {
-        consumerKey: config.consumerKey, consumerSecret: config.consumerSecret, passkey: config.passkey,
-      });
-      for (const [field, value] of Object.entries(encrypted)) updateData[`mpesaConfig.${field}`] = value;
-    }
-    const updated = await this.shopModel.findOneAndUpdate({
-      _id: shopId, 'mpesaConfig.updatedAt': stored?.updatedAt ?? { $exists: false },
-    }, { $set: updateData }, { new: true, runValidators: true });
-    if (!updated) throw new ConflictException('Merchant configuration changed. Reload settings.');
-    return updated;
+      if (routingChanged) {
+        updateData['mpesaConfig.verificationStatus'] = 'pending';
+        updateData['mpesaConfig.routingRevision'] = randomUUID();
+      }
+      if (replaceCredentials) {
+        if (!config.consumerKey?.trim() || !config.consumerSecret?.trim() || !config.passkey?.trim()) {
+          throw new BadRequestException('Replace all three merchant credentials together.');
+        }
+        const encrypted = this.encryptionService.encryptShopCredentials(shopId, {
+          consumerKey: config.consumerKey, consumerSecret: config.consumerSecret, passkey: config.passkey,
+        });
+        for (const [field, value] of Object.entries(encrypted)) updateData[`mpesaConfig.${field}`] = value;
+      }
+      const updated = await this.shopModel.findOneAndUpdate({
+        _id: shopId, 'mpesaConfig.updatedAt': stored?.updatedAt ?? { $exists: false },
+      }, { $set: updateData }, { new: true, runValidators: true, session });
+      if (!updated) throw new ConflictException('Merchant configuration changed. Reload settings.');
+      return updated;
+    }, { readPreference: 'primary', writeConcern: { w: 'majority' } });
   }
 
   /**
