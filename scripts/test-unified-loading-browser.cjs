@@ -32,7 +32,9 @@ const origin = 'http://127.0.0.1:3000';
       // Shop discovery must not block the login form or new registration.
       const loader = page.locator('[data-smartduka-loader="inline"]').filter({hasText:'Loading shop directory…'});
       await loader.waitFor({timeout:10000});
-      await page.getByRole('heading', { name: /Welcome back to your shop/i }).waitFor();
+      await page.getByRole('group', { name: 'Sign in as' }).waitFor({timeout:10000});
+      await page.getByRole('button', { name: 'Shop owner', exact: true }).waitFor();
+      await page.getByRole('link', { name: 'Create your shop', exact: true }).waitFor();
       assert.equal(await page.locator('[data-smartduka-loader="screen"]').count(), 0);
       const headerMark = page.locator('header img[src*="smartduka-mark.svg"]');
       await headerMark.waitFor();
