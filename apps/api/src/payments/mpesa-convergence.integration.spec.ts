@@ -741,6 +741,21 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
     expect(await mpesaTxnModel.countDocuments({ shopId: shop._id, orderId: order._id })).toBe(1);
   });
 
+  it('rolls back the shared fence if the transaction attempt cannot be persisted', async () => {
+    const shop = await createShopWithMpesa('R4');
+    const order = await createPendingOrder(shop._id, 'R4');
+    const before = pushCounter;
+    const baseline = await shopModel.findById(shop._id).exec();
+    const save = jest.spyOn(mpesaTxnModel.prototype, 'save').mockRejectedValueOnce(new Error('fixture write failure'));
+    try {
+      await expect(multiTenant.initiateSTKPush({ shopId: String(shop._id), orderId: String(order._id), orderNumber: order.orderNumber, amount: AMOUNT, phoneNumber: '254712345678', cashierId: CASHIER_ID })).rejects.toThrow('No payment was sent');
+      const after = await shopModel.findById(shop._id).exec();
+      expect(after.mpesaAuthorityRevision).toBe(baseline.mpesaAuthorityRevision);
+      expect(await mpesaTxnModel.countDocuments({ shopId: shop._id, orderId: order._id })).toBe(0);
+      expect(pushCounter).toBe(before);
+    } finally { save.mockRestore(); }
+  });
+
   it('stale pre-reservation configuration is rejected after a concurrent disable', async () => {
     const shop = await createShopWithMpesa('R3');
     const order = await createPendingOrder(shop._id, 'R3');
