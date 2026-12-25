@@ -58,7 +58,7 @@ export class MpesaEncryptionService implements OnModuleInit {
    * @param plaintext - The string to encrypt
    * @returns Encrypted data with IV and auth tag
    */
-  encrypt(plaintext: string): {
+  encrypt(plaintext: string, binding?: string): {
     encrypted: string;
     iv: string;
     tag: string;
@@ -72,6 +72,7 @@ export class MpesaEncryptionService implements OnModuleInit {
       const iv = crypto.randomBytes(16);
       const cipher = crypto.createCipheriv(this.algorithm, this.key, iv);
       
+      if (binding) cipher.setAAD(Buffer.from(binding, 'utf8'));
       let encrypted = cipher.update(plaintext, 'utf8', 'hex');
       encrypted += cipher.final('hex');
       
@@ -97,8 +98,8 @@ export class MpesaEncryptionService implements OnModuleInit {
    * @param tag - The authentication tag (hex)
    * @returns Decrypted plaintext
    */
-  decrypt(encrypted: string, iv: string, tag: string): string {
-    if (!iv && !tag) return encrypted; // historical, unencrypted records only
+  decrypt(encrypted: string, iv: string, tag: string, binding?: string): string {
+    if (!iv && !tag && !binding) return encrypted; // historical, unencrypted records only
     if (!iv || !tag || !this.isEncryptionEnabled() || !this.key) {
       throw new ServiceUnavailableException('M-Pesa credentials cannot be decrypted.');
     }
@@ -110,6 +111,7 @@ export class MpesaEncryptionService implements OnModuleInit {
         Buffer.from(iv, 'hex'),
       );
       
+      if (binding) decipher.setAAD(Buffer.from(binding, 'utf8'));
       decipher.setAuthTag(Buffer.from(tag, 'hex'));
       
       let decrypted = decipher.update(encrypted, 'hex', 'utf8');
@@ -120,6 +122,35 @@ export class MpesaEncryptionService implements OnModuleInit {
       this.logger.error('Decryption failed: ' + error.message);
       throw new Error('Failed to decrypt credential');
     }
+  }
+
+  private shopBinding(shopId: string, field: string): string {
+    if (!/^[0-9a-f]{24}$/i.test(shopId)) throw new ServiceUnavailableException('Invalid credential owner');
+    return JSON.stringify(['smartduka', 'mpesa', 'shop-credential-v1', shopId.toLowerCase(), field]);
+  }
+
+  encryptShopCredentials(shopId: string, credentials: { consumerKey: string; consumerSecret: string; passkey: string }) {
+    const result: Record<string, string | number> = { credentialBindingVersion: 1 };
+    for (const field of ['consumerKey', 'consumerSecret', 'passkey'] as const) {
+      if (!credentials[field]?.trim()) throw new ServiceUnavailableException('All three credentials are required');
+      const value = this.encrypt(credentials[field], this.shopBinding(shopId, field));
+      result[field] = value.encrypted;
+      result[field + 'Iv'] = value.iv;
+      result[field + 'Tag'] = value.tag;
+    }
+    return result;
+  }
+
+  decryptShopCredentials(shopId: string, config: Record<string, any>, allowLegacy = false) {
+    if (config.credentialBindingVersion === undefined && allowLegacy) return this.decryptMpesaConfig(config);
+    if (config.credentialBindingVersion !== 1) throw new ServiceUnavailableException('Merchant credentials require secure replacement');
+    const result: Record<string, any> = { ...config };
+    for (const field of ['consumerKey', 'consumerSecret', 'passkey'] as const) {
+      if (!config[field] || !config[field + 'Iv'] || !config[field + 'Tag']) throw new ServiceUnavailableException('Incomplete encrypted credentials');
+      result[field] = this.decrypt(config[field], config[field + 'Iv'], config[field + 'Tag'], this.shopBinding(shopId, field));
+      delete result[field + 'Iv']; delete result[field + 'Tag'];
+    }
+    return result;
   }
 
   /**
