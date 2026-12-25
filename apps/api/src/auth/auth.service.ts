@@ -9,7 +9,7 @@ import { ShopSettingsService } from '../shop-settings/shop-settings.service';
 import { SystemEventManagerService } from '../notifications/system-event-manager.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { BillingCycle } from '../subscriptions/schemas/subscription.schema';
-import { RegisterShopDto } from './dto/register-shop.dto';
+import { RegisterShopDto, RegistrationTaxDto } from './dto/register-shop.dto';
 import { LoginDto } from './dto/login.dto';
 import { TokenService } from './token.service';
 import { OtpService } from './services/otp.service';
@@ -83,7 +83,7 @@ export class AuthService {
 
     // Initialize shop settings with receipt info from registration
     try {
-      await this.shopSettingsService.syncReceiptSettingsFromShop((shop as any).shopId);
+      await this.shopSettingsService.syncReceiptSettingsFromShop(String((shop as any)._id));
     } catch (err) {
       console.error('Failed to initialize shop settings:', err);
     }
@@ -91,7 +91,7 @@ export class AuthService {
     // Apply business type configuration profile
     try {
       await this.shopSettingsService.applyBusinessTypeConfig(
-        (shop as any).shopId,
+        String((shop as any)._id),
         dto.shop.businessType,
       );
       this.logger.log(`Business type config applied for shop ${shop.name}: ${dto.shop.businessType}`);
@@ -138,6 +138,9 @@ export class AuthService {
         // Don't fail registration if subscription creation fails - will default to trial
       }
     }
+
+    // Persist tax choice before granting access, using the internal shop ID.
+    await this.shopSettingsService.initializeRegistrationTax(String((shop as any)._id), dto.shop.taxSetup);
 
     // Create admin user for shop (email already verified via OTP)
     const user = await this.usersService.create({
@@ -843,7 +846,7 @@ export class AuthService {
 
   async registerShopWithGoogle(
     googleProfile: { googleId: string; email: string; name: string; avatarUrl?: string; emailVerified?: boolean; emailAuthoritative?: boolean },
-    shopData: { shopName: string; businessType: string; country: string; county: string; city: string; currency: string; address?: string; kraPin?: string; description?: string; phone?: string },
+    shopData: { shopName: string; businessType: string; country: string; county: string; city: string; currency: string; address?: string; kraPin?: string; description?: string; phone?: string; taxSetup?: RegistrationTaxDto },
     ipAddress?: string,
     userAgent?: string,
   ) {
@@ -885,7 +888,7 @@ export class AuthService {
 
     // Initialize shop settings with receipt info from registration
     try {
-      await this.shopSettingsService.syncReceiptSettingsFromShop((shop as any).shopId);
+      await this.shopSettingsService.syncReceiptSettingsFromShop(String((shop as any)._id));
     } catch (err) {
       console.error('Failed to initialize shop settings:', err);
     }
@@ -893,13 +896,15 @@ export class AuthService {
     // Apply business type configuration profile
     try {
       await this.shopSettingsService.applyBusinessTypeConfig(
-        (shop as any).shopId,
+        String((shop as any)._id),
         shopData.businessType,
       );
       this.logger.log(`Business type config applied for shop ${shop.name}: ${shopData.businessType}`);
     } catch (err) {
       this.logger.error('Failed to apply business type config:', err);
     }
+
+    await this.shopSettingsService.initializeRegistrationTax(String((shop as any)._id), shopData.taxSetup);
 
     // Create admin user with Google auth
     const user = await this.usersService.createGoogleUser({
