@@ -99,6 +99,33 @@ export class ShopsService {
     }
   }
 
+  // Registration-only transition, never exposed as an owner-callable route.
+  // A fresh pending shop remains inaccessible until its persisted verified
+  // admin exists. Legacy pending/rejected/suspended shops are not migrated.
+  async activateNewRegistration(
+    shopId: string,
+    owner: { _id: unknown; shopId: unknown; email: string; role: string; status: string; emailVerified: boolean },
+    method: 'email_otp' | 'google',
+  ): Promise<ShopDocument> {
+    const ownerId = String(owner?._id);
+    if (!Types.ObjectId.isValid(shopId) || !Types.ObjectId.isValid(ownerId)
+      || String(owner.shopId) !== shopId || owner.role !== 'admin'
+      || owner.status !== 'active' || owner.emailVerified !== true
+      || !['email_otp', 'google'].includes(method)) {
+      throw new BadRequestException('Verified shop owner required');
+    }
+    const shop = await this.shopModel.findOneAndUpdate({
+      _id: new Types.ObjectId(shopId), email: owner.email, status: 'pending',
+      ownerId: null, deletedAt: null, isFlagged: { $ne: true },
+      rejectionDate: null, suspensionDate: null, verificationBy: null,
+    }, {
+      $set: { status: 'active', ownerId: new Types.ObjectId(ownerId),
+        registrationActivatedAt: new Date(), registrationActivationMethod: method },
+    }, { new: true, runValidators: true }).exec();
+    if (!shop) throw new BadRequestException('Shop activation could not be confirmed. Contact support.');
+    return shop;
+  }
+
   async findById(shopId: string): Promise<ShopDocument | null> {
     return this.shopModel.findById(new Types.ObjectId(shopId)).exec();
   }
