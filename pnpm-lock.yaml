@@ -44,7 +44,7 @@ importers:
         specifier: ^2.2.6
         version: 2.2.6(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       mongodb:
-        specifier: ^7.8.0
+        specifier: 7.10.1
         version: 7.10.1
     devDependencies:
       baseline-browser-mapping:
