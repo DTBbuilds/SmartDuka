@@ -31,6 +31,7 @@ export interface Message {
   status: 'sent' | 'delivered' | 'read';
   attachments: { name: string; url: string; type: string; size: number }[];
   isSystemMessage: boolean;
+  supportEmailState?: 'queued' | 'sending' | 'accepted' | 'failed' | 'unconfirmed';
   createdAt: string;
   updatedAt: string;
 }
@@ -79,6 +80,7 @@ export async function getAdminConversations(
   if (options.limit) params.set('limit', options.limit.toString());
 
   const res = await fetch(`${API_BASE}/messaging/conversations?${params}`, {
+    cache: 'no-store',
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) throw new Error(`Failed to fetch conversations: ${res.status}`);
@@ -111,6 +113,7 @@ export async function getAdminMessages(
   if (options.limit) params.set('limit', options.limit.toString());
 
   const res = await fetch(`${API_BASE}/messaging/conversations/${conversationId}/messages?${params}`, {
+    cache: 'no-store',
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) throw new Error(`Failed to fetch messages: ${res.status}`);
@@ -120,6 +123,7 @@ export async function getAdminMessages(
 export async function markAdminMessagesRead(token: string, conversationId: string): Promise<void> {
   const res = await fetch(`${API_BASE}/messaging/conversations/${conversationId}/read`, {
     method: 'POST',
+    cache: 'no-store',
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) throw new Error(`Failed to mark as read: ${res.status}`);
@@ -127,6 +131,7 @@ export async function markAdminMessagesRead(token: string, conversationId: strin
 
 export async function getAdminUnreadCount(token: string): Promise<{ unreadCount: number }> {
   const res = await fetch(`${API_BASE}/messaging/unread-count`, {
+    cache: 'no-store',
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) throw new Error(`Failed to fetch unread count: ${res.status}`);
@@ -145,6 +150,7 @@ export async function getSuperAdminConversations(
   if (options.limit) params.set('limit', options.limit.toString());
 
   const res = await fetch(`${API_BASE}/messaging/super-admin/conversations?${params}`, {
+    cache: 'no-store',
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) throw new Error(`Failed to fetch conversations: ${res.status}`);
@@ -177,6 +183,7 @@ export async function getSuperAdminMessages(
   if (options.limit) params.set('limit', options.limit.toString());
 
   const res = await fetch(`${API_BASE}/messaging/super-admin/conversations/${conversationId}/messages?${params}`, {
+    cache: 'no-store',
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) throw new Error(`Failed to fetch messages: ${res.status}`);
@@ -186,6 +193,7 @@ export async function getSuperAdminMessages(
 export async function markSuperAdminMessagesRead(token: string, conversationId: string): Promise<void> {
   const res = await fetch(`${API_BASE}/messaging/super-admin/conversations/${conversationId}/read`, {
     method: 'POST',
+    cache: 'no-store',
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) throw new Error(`Failed to mark as read: ${res.status}`);
@@ -210,6 +218,7 @@ export async function updateConversation(
 
 export async function getSuperAdminUnreadCount(token: string): Promise<{ unreadCount: number }> {
   const res = await fetch(`${API_BASE}/messaging/super-admin/unread-count`, {
+    cache: 'no-store',
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) throw new Error(`Failed to fetch unread count: ${res.status}`);
