@@ -31,6 +31,8 @@ import {
   Conversation,
   Message,
   getSuperAdminConversations,
+  getSupportEmailHealth,
+  SupportEmailHealth,
   sendSuperAdminMessage,
   getSuperAdminMessages,
   markSuperAdminMessagesRead,
@@ -49,6 +51,8 @@ function SuperAdminInboxContent() {
   const [sending, setSending] = useState(false);
   const [newMessage, setNewMessage] = useState('');
   const [listError, setListError] = useState(false);
+  const [emailHealth, setEmailHealth] = useState<SupportEmailHealth | null>(null);
+  const [healthError, setHealthError] = useState(false);
   const [threadError, setThreadError] = useState(false);
   const selection = useRef<string | null>(null);
   const requestVersion = useRef(0);
@@ -66,6 +70,21 @@ function SuperAdminInboxContent() {
   
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    const refresh = async () => {
+      if (document.hidden) return;
+      try {
+        const value = await getSupportEmailHealth(token);
+        if (active) { setEmailHealth(value); setHealthError(false); }
+      } catch { if (active) setHealthError(true); }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 30000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [token]);
 
   // Load conversations
   const loadConversations = useCallback(async () => {
@@ -269,6 +288,21 @@ function SuperAdminInboxContent() {
         </div>
 
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>Counts below reflect the current page and filters.</span><a href="/super-admin/support" className="underline">Legacy formal tickets</a><Button variant="outline" size="sm" onClick={loadConversations}>Refresh</Button></div>
+        <section aria-label="Support email health" className="mb-4 rounded-xl border bg-card p-4">
+          <h2 className="font-semibold">Email notification health</h2>
+          {healthError ? <p role="alert" className="text-sm text-destructive">Unable to confirm notification health. Check again before relying on email alerts.</p> : !emailHealth ? <p className="text-sm text-muted-foreground">Checking notification health…</p> : <>
+            <p className="mt-1 text-sm">{!emailHealth.enabled ? 'Email notifications are disabled.' : !emailHealth.recipientConfigured || !emailHealth.providerReady ? 'Email notifications are configured incompletely. Review settings.' : 'Email worker enabled; recipient and provider configured. Actual delivery requires provider evidence.'}</p>
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 text-sm">
+              {[
+                ['Queued / sending', (emailHealth.counts.queued || 0) + (emailHealth.counts.sending || 0)],
+                ['Provider accepted', emailHealth.counts.accepted || 0],
+                ['Reported delivered', emailHealth.counts.delivered || 0],
+                ['Needs review', (emailHealth.counts.unconfirmed || 0) + (emailHealth.counts.failed || 0)],
+              ].map(([label, value]) => <div key={label} className="min-w-0 rounded-lg bg-muted p-2"><p className="text-xs text-muted-foreground">{label}</p><p className="text-lg font-semibold">{value}</p></div>)}
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">Checked {new Date(emailHealth.asOf).toLocaleString()} · <a href="/super-admin/emails" className="underline">Email audit log</a></p>
+          </>}
+        </section>
         {/* Stats */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
           <Card>
