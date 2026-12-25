@@ -10,6 +10,8 @@ import {
   CSVParseResult,
 } from "@/lib/csv-parser-enhanced";
 import { config } from "@/lib/config";
+import { BASIC_PRODUCT_CSV } from "@/lib/workspace-guide";
+import { formatMoney } from "@/lib/currency";
 
 interface Category {
   _id: string;
@@ -38,17 +40,21 @@ interface CSVImportModalProps {
   isOpen: boolean;
   onClose: () => void;
   onImport: (products: any[], options?: ImportOptions) => Promise<ImportResult | void>;
+  currency?: string;
   token?: string; // For loading categories
   categories?: Category[]; // Pre-loaded categories (optional)
 }
 
-export function CSVImportModal({ isOpen, onClose, onImport, token, categories: preloadedCategories }: CSVImportModalProps) {
+export function CSVImportModal({ isOpen, onClose, onImport, token, currency, categories: preloadedCategories }: CSVImportModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [parseResult, setParseResult] = useState<CSVParseResult | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [parsing, setParsing] = useState(false);
+  const [reviewed, setReviewed] = useState(false);
+  const busy = useRef(false);
   const [loadingStatus, setLoadingStatus] = useState<string>("");
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [categories, setCategories] = useState<Category[]>(preloadedCategories || []);
@@ -92,81 +98,59 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, categories: p
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
-    if (selectedFile) {
-      setFile(selectedFile);
-      setErrors([]);
-      setWarnings([]);
-      setImportResult(null);
-      setParseResult(null);
-      
-      // Pre-parse to show preview
-      setLoadingStatus("Parsing CSV...");
+    if (!selectedFile || busy.current) return;
+    busy.current = true;
+    setFile(selectedFile); setErrors([]); setWarnings([]); setImportResult(null);
+    setParseResult(null); setReviewed(false); setParsing(true);
+    try {
       const result = await parseProductsCSV(selectedFile);
-      setParseResult(result);
-      setErrors(result.errors);
-      setWarnings(result.warnings || []);
-      setLoadingStatus("");
-    }
+      setParseResult(result); setErrors(result.errors); setWarnings(result.warnings || []);
+    } catch {
+      setErrors(['Unable to read this CSV. Save your spreadsheet as CSV and try again.']);
+    } finally { busy.current = false; setParsing(false); }
   };
 
   const handleImport = async () => {
-    if (!file || !parseResult?.data) return;
-
+    if (busy.current || !reviewed || !file || !parseResult?.data?.length || importResult) return;
+    busy.current = true;
     try {
-      setIsLoading(true);
-      setLoadingStatus("Uploading products...");
-
-      // Call the import handler with options
+      setIsLoading(true); setLoadingStatus("Saving products…");
       const importRes = await onImport(parseResult.data, options);
-      if (importRes) {
-        setImportResult(importRes);
-        // Add any server-side errors
-        if (importRes.errors?.length) {
-          setErrors(prev => [...prev, ...importRes.errors!]);
-        }
-      } else {
-        setImportResult({ 
-          imported: parseResult.data.length, 
-          updated: 0, 
-          skipped: 0, 
-          categoriesCreated: [], 
-          categorySuggestions: {} 
-        });
+      if (!importRes || !['imported', 'updated', 'skipped'].every(key => Number.isSafeInteger(importRes[key as 'imported' | 'updated' | 'skipped']) && importRes[key as 'imported' | 'updated' | 'skipped'] >= 0)) {
+        throw new Error('Import result could not be confirmed. Check the catalogue before retrying the same file.');
       }
-      setFile(null);
-      setParseResult(null);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
-
-      // Close after a short delay to show success
-      setTimeout(() => {
-        onClose();
-        setImportResult(null);
-        setErrors([]);
-        setWarnings([]);
-      }, 3000);
+      setImportResult(importRes);
+      if (importRes.errors?.length) setErrors(prev => [...prev, ...importRes.errors!]);
+      setFile(null); setParseResult(null); setReviewed(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
     } catch (err: any) {
-      setErrors([err?.message || "Failed to import products"]);
-    } finally {
-      setIsLoading(false);
-      setLoadingStatus("");
-    }
+      setErrors([err?.message || "Import could not be confirmed. Check your catalogue before retrying."]);
+    } finally { busy.current = false; setIsLoading(false); setLoadingStatus(""); }
+  };
+
+  const close = () => {
+    if (busy.current) return;
+    setFile(null); setParseResult(null); setImportResult(null);
+    setErrors([]); setWarnings([]); setReviewed(false);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    onClose();
   };
 
   const handleDownloadTemplate = () => {
-    const template = getCSVTemplate();
+    const template = getCSVTemplate(false).replace("Selling Price (KES)*", "Selling Price*").replace("Cost Price (KES)", "Cost Price");
     downloadCSV(template, "products-template.csv");
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-md">
+    <Dialog open={isOpen} onOpenChange={open => { if (!open) close(); }}>
+      <DialogContent className="w-[calc(100%-2rem)] max-w-lg max-h-[85dvh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Import Products from CSV</DialogTitle>
+          <DialogTitle>Import your products</DialogTitle>
         </DialogHeader>
 
         <div className="space-y-4">
+          <p className="text-sm text-muted-foreground">1. Download a blank template. 2. Add your own product rows and save as CSV. 3. Upload, check the preview and confirm.</p>
+          <p className="text-xs text-muted-foreground">Prices use {currency || 'your shop’s currency'}. Enter actual stock, and keep barcodes as text to preserve leading zeros.</p>
           {/* Template Download */}
           <div className="rounded-md border border-dashed border-slate-300 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-900">
             <p className="text-sm text-muted-foreground mb-2">
@@ -179,10 +163,13 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, categories: p
               className="w-full"
             >
               <Download className="h-4 w-4 mr-2" />
-              Download Template
+              Download full template
             </Button>
           </div>
 
+          <Button type="button" variant="outline" className="w-full min-h-11" onClick={() => downloadCSV(BASIC_PRODUCT_CSV, "smartduka-starter-products.csv")} disabled={isLoading || parsing}>
+            Download simple starter template
+          </Button>
           {/* File Upload */}
           <div>
             <input
@@ -196,10 +183,11 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, categories: p
               size="sm"
               variant="outline"
               onClick={() => fileInputRef.current?.click()}
+              disabled={isLoading || parsing}
               className="w-full"
             >
               <Upload className="h-4 w-4 mr-2" />
-              {file ? file.name : "Select CSV File"}
+              {parsing ? "Reading CSV…" : file ? file.name : "Select CSV File"}
             </Button>
           </div>
 
@@ -215,6 +203,10 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, categories: p
             </div>
           )}
 
+          {!!parseResult?.data?.length && !importResult && <div className="rounded-lg border p-3">
+            <p className="text-sm font-semibold">Preview · first {Math.min(5, parseResult.data.length)} valid rows</p>
+            <div className="mt-2 divide-y">{parseResult.data.slice(0, 5).map((row, i) => <div key={i} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 py-2 text-sm"><span className="break-words">{row.name}</span><span className="text-right">{formatMoney(row.price, currency)}<span className="block text-xs text-muted-foreground">Stock: {row.stock ?? 0}</span></span></div>)}</div>
+          </div>}
           {/* Warnings */}
           {warnings.length > 0 && !importResult && (
             <div className="rounded-md border border-yellow-500/40 bg-yellow-500/10 p-3">
@@ -241,7 +233,7 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, categories: p
               <div className="flex gap-2 mb-2">
                 <AlertCircle className="h-4 w-4 text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5" />
                 <p className="text-xs font-medium text-red-600 dark:text-red-400">
-                  {errors.length} error{errors.length !== 1 ? "s" : ""} found (will be skipped)
+                  {errors.length} error{errors.length !== 1 ? "s" : ""} found · review details
                 </p>
               </div>
               <ul className="text-xs text-red-600 dark:text-red-400 space-y-1 ml-6 max-h-20 overflow-y-auto">
@@ -321,7 +313,7 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, categories: p
                   <input
                     type="checkbox"
                     checked={options.updateExisting}
-                    onChange={(e) => setOptions({ ...options, updateExisting: e.target.checked })}
+                    onChange={(e) => { setReviewed(false); setOptions({ ...options, updateExisting: e.target.checked }); }}
                     className="rounded border-slate-300"
                   />
                   <span>Update existing products (by SKU/barcode)</span>
@@ -336,12 +328,12 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, categories: p
               <div className="flex gap-2">
                 <CheckCircle className="h-4 w-4 text-green-600 dark:text-green-400 flex-shrink-0 mt-0.5" />
                 <div className="text-xs text-green-600 dark:text-green-400">
-                  <p className="font-medium">Import Complete!</p>
+                  <p className="font-medium">Import results</p>
                   <ul className="mt-1 space-y-0.5">
                     <li>• {importResult.imported} products imported</li>
                     {importResult.updated > 0 && <li>• {importResult.updated} products updated</li>}
-                    {importResult.skipped > 0 && <li>• {importResult.skipped} duplicates skipped</li>}
-                    {importResult.categoriesCreated.length > 0 && (
+                    {importResult.skipped > 0 && <li>• {importResult.skipped} rows skipped</li>}
+                    {(importResult.categoriesCreated?.length ?? 0) > 0 && (
                       <li>• {importResult.categoriesCreated.length} categories created: {importResult.categoriesCreated.slice(0, 3).join(", ")}{importResult.categoriesCreated.length > 3 ? "..." : ""}</li>
                     )}
                   </ul>
@@ -350,22 +342,26 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, categories: p
             </div>
           )}
 
+          {!!parseResult?.data?.length && !importResult && <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} disabled={isLoading} className="mt-1" />
+            <span>I reviewed the file and import options.{errors.length > 0 ? ' I understand only valid rows will be submitted.' : ''}{options.updateExisting ? ' Existing matching products may be updated.' : ''}</span>
+          </label>}
           {/* Actions */}
           <div className="flex gap-2">
             <Button
               size="sm"
               variant="outline"
-              onClick={onClose}
+              onClick={close}
               className="flex-1"
               disabled={isLoading}
             >
               <X className="h-4 w-4 mr-2" />
-              Cancel
+              {importResult ? "Done" : "Cancel"}
             </Button>
             <Button
               size="sm"
               onClick={handleImport}
-              disabled={!parseResult?.data || isLoading || !!importResult}
+              disabled={!parseResult?.data?.length || !reviewed || isLoading || parsing || !!importResult}
               className="flex-1"
             >
               {isLoading ? (loadingStatus || "Importing...") : `Import ${parseResult?.validRows || 0} Products`}
