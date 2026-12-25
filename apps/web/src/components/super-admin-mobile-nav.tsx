@@ -80,7 +80,7 @@ const superAdminNavSections: NavSection[] = [
   {
     title: 'Support & Settings',
     items: [
-      { name: 'Support Tickets', href: '/super-admin/support', icon: MessageSquare },
+      { name: 'Support Tickets', href: '/super-admin/inbox', icon: MessageSquare },
       { name: 'Settings', href: '/super-admin/settings', icon: Settings },
     ],
   },
