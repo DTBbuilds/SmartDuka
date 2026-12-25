@@ -21,119 +21,102 @@ export class MpesaEncryptionService implements OnModuleInit {
   private readonly logger = new Logger(MpesaEncryptionService.name);
   private readonly algorithm = 'aes-256-gcm';
   private key: Buffer | null = null;
-  private isConfigured = false;
+  private readonly shopKeys = new Map<string, Buffer>();
+  private activeShopKeyId?: string;
 
   constructor(private readonly configService: ConfigService) {}
 
   onModuleInit() {
-    this.initializeKey();
-  }
-
-  /**
-   * Initialize encryption key from environment
-   */
-  private initializeKey(): void {
-    this.key = null;
-    this.isConfigured = false;
-    const keyHex = this.configService.get<string>('MPESA_ENCRYPTION_KEY');
-    if (!keyHex || !/^[a-fA-F0-9]{64}$/.test(keyHex)) {
-      this.logger.warn('M-Pesa credential writes are disabled: missing or invalid encryption key');
+    // The existing key remains the only reader for v1 and system credentials.
+    // Named keys apply only to merchant records. Never try every available key.
+    this.shopKeys.clear();
+    this.activeShopKeyId = undefined;
+    const oldKey = this.configService.get<string>('MPESA_ENCRYPTION_KEY');
+    this.key = oldKey && /^[a-f0-9]{64}$/i.test(oldKey) ? Buffer.from(oldKey, 'hex') : null;
+    if (this.key) this.shopKeys.set('legacy', this.key);
+    const active = this.configService.get<string>('MPESA_SHOP_ACTIVE_KEY_ID');
+    const encoded = this.configService.get<string>('MPESA_SHOP_KEYS_JSON');
+    if (active === undefined && encoded === undefined) {
+      if (this.key) this.activeShopKeyId = 'legacy';
       return;
     }
-
-    this.key = Buffer.from(keyHex, 'hex');
-    this.isConfigured = true;
+    try {
+      if (!active || !encoded || active === 'legacy') throw new Error();
+      const keys: unknown = JSON.parse(encoded);
+      if (!keys || Array.isArray(keys) || typeof keys !== 'object') throw new Error();
+      const entries = Object.entries(keys);
+      if (!entries.length || entries.length > 32) throw new Error();
+      for (const [id, hex] of entries) {
+        if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(id) || id === 'legacy' ||
+            typeof hex !== 'string' || !/^[a-f0-9]{64}$/i.test(hex)) throw new Error();
+        this.shopKeys.set(id, Buffer.from(hex, 'hex'));
+      }
+      if (!this.shopKeys.has(active)) throw new Error();
+      this.activeShopKeyId = active;
+    } catch {
+      this.shopKeys.clear();
+      if (this.key) this.shopKeys.set('legacy', this.key);
+      this.logger.warn('Invalid merchant encryption configuration. Merchant writes are disabled.');
+    }
   }
 
-  /**
-   * Check if encryption is properly configured
-   */
   isEncryptionEnabled(): boolean {
-    return this.isConfigured && this.key !== null;
+    return !!this.key;
   }
 
-  /**
-   * Encrypt a plaintext string
-   * 
-   * @param plaintext - The string to encrypt
-   * @returns Encrypted data with IV and auth tag
-   */
-  encrypt(plaintext: string, binding?: string): {
-    encrypted: string;
-    iv: string;
-    tag: string;
-    isEncrypted: boolean;
-  } {
-    if (!this.isEncryptionEnabled() || !this.key) {
-      throw new ServiceUnavailableException('M-Pesa credential storage is not configured.');
-    }
-
-    try {
-      const iv = crypto.randomBytes(16);
-      const cipher = crypto.createCipheriv(this.algorithm, this.key, iv);
-      
-      if (binding) cipher.setAAD(Buffer.from(binding, 'utf8'));
-      let encrypted = cipher.update(plaintext, 'utf8', 'hex');
-      encrypted += cipher.final('hex');
-      
-      const tag = cipher.getAuthTag();
-
-      return {
-        encrypted,
-        iv: iv.toString('hex'),
-        tag: tag.toString('hex'),
-        isEncrypted: true,
-      };
-    } catch (error: any) {
-      this.logger.error('Encryption failed: ' + error.message);
-      throw new Error('Failed to encrypt credential');
-    }
+  isShopEncryptionEnabled(): boolean {
+    return !!this.activeShopKeyId && this.shopKeys.has(this.activeShopKeyId);
   }
 
-  /**
-   * Decrypt an encrypted string
-   * 
-   * @param encrypted - The encrypted hex string
-   * @param iv - The initialization vector (hex)
-   * @param tag - The authentication tag (hex)
-   * @returns Decrypted plaintext
-   */
+  encrypt(plaintext: string, binding?: string) {
+    return this.seal(plaintext, this.key, binding);
+  }
+
+  private seal(plaintext: string, key: Buffer | null | undefined, binding?: string) {
+    if (!key) throw new ServiceUnavailableException('M-Pesa credential storage is not configured.');
+    const iv = crypto.randomBytes(16);
+    const cipher = crypto.createCipheriv(this.algorithm, key, iv, { authTagLength: 16 });
+    if (binding) cipher.setAAD(Buffer.from(binding, 'utf8'));
+    const encrypted = cipher.update(plaintext, 'utf8', 'hex') + cipher.final('hex');
+    return { encrypted, iv: iv.toString('hex'), tag: cipher.getAuthTag().toString('hex'), isEncrypted: true };
+  }
+
   decrypt(encrypted: string, iv: string, tag: string, binding?: string): string {
-    if (!iv && !tag && !binding) return encrypted; // historical, unencrypted records only
-    if (!iv || !tag || !this.isEncryptionEnabled() || !this.key) {
-      throw new ServiceUnavailableException('M-Pesa credentials cannot be decrypted.');
-    }
+    if (!iv && !tag && !binding) return encrypted;
+    return this.open(encrypted, iv, tag, this.key, binding);
+  }
 
+  private open(encrypted: string, iv: string, tag: string, key: Buffer | null | undefined, binding?: string) {
     try {
-      const decipher = crypto.createDecipheriv(
-        this.algorithm,
-        this.key,
-        Buffer.from(iv, 'hex'),
-      );
-      
+      if (!key || typeof iv !== 'string' || typeof tag !== 'string' || typeof encrypted !== 'string' ||
+          !/^[a-f0-9]{32}$/i.test(iv) || !/^[a-f0-9]{32}$/i.test(tag) ||
+          !/^(?:[a-f0-9]{2})+$/i.test(encrypted)) throw new Error();
+      const decipher = crypto.createDecipheriv(this.algorithm, key, Buffer.from(iv, 'hex'), { authTagLength: 16 });
       if (binding) decipher.setAAD(Buffer.from(binding, 'utf8'));
       decipher.setAuthTag(Buffer.from(tag, 'hex'));
-      
-      let decrypted = decipher.update(encrypted, 'hex', 'utf8');
-      decrypted += decipher.final('utf8');
-      
-      return decrypted;
-    } catch (error: any) {
-      this.logger.error('Decryption failed: ' + error.message);
-      throw new Error('Failed to decrypt credential');
+      return decipher.update(encrypted, 'hex', 'utf8') + decipher.final('utf8');
+    } catch {
+      throw new ServiceUnavailableException('M-Pesa credentials cannot be decrypted.');
     }
   }
 
-  private shopBinding(shopId: string, field: string): string {
+  private shopBinding(shopId: string, field: string, keyId?: string, setId?: string) {
     if (!/^[0-9a-f]{24}$/i.test(shopId)) throw new ServiceUnavailableException('Invalid credential owner');
-    return JSON.stringify(['smartduka', 'mpesa', 'shop-credential-v1', shopId.toLowerCase(), field]);
+    return JSON.stringify(keyId
+      ? ['smartduka', 'mpesa', 'shop-credential-v2', shopId.toLowerCase(), field, keyId, setId]
+      : ['smartduka', 'mpesa', 'shop-credential-v1', shopId.toLowerCase(), field]);
   }
 
   encryptShopCredentials(shopId: string, credentials: { consumerKey: string; consumerSecret: string; passkey: string }) {
-    const result: Record<string, string | number> = { credentialBindingVersion: 1 };
+    const keyId = this.activeShopKeyId;
+    if (!keyId) throw new ServiceUnavailableException('M-Pesa credential storage is not configured.');
+    const setId = crypto.randomUUID();
+    const result: Record<string, string | number> = {
+      credentialBindingVersion: 2, credentialKeyId: keyId, credentialSetId: setId,
+    };
     for (const field of ['consumerKey', 'consumerSecret', 'passkey'] as const) {
       if (!credentials[field]?.trim()) throw new ServiceUnavailableException('All three credentials are required');
-      const value = this.encrypt(credentials[field], this.shopBinding(shopId, field));
+      const value = this.seal(credentials[field], this.shopKeys.get(keyId), this.shopBinding(shopId, field, keyId, setId));
       result[field] = value.encrypted;
       result[field + 'Iv'] = value.iv;
       result[field + 'Tag'] = value.tag;
@@ -142,13 +125,20 @@ export class MpesaEncryptionService implements OnModuleInit {
   }
 
   decryptShopCredentials(shopId: string, config: Record<string, any>, allowLegacy = false) {
-    if (config.credentialBindingVersion === undefined && allowLegacy) return this.decryptMpesaConfig(config);
-    if (config.credentialBindingVersion !== 1) throw new ServiceUnavailableException('Merchant credentials require secure replacement');
-    const result: Record<string, any> = { ...config };
+    const { credentialBindingVersion: version, credentialKeyId: keyId, credentialSetId: setId } = config;
+    if (version === undefined && allowLegacy && keyId === undefined && setId === undefined) {
+      return this.decryptMpesaConfig(config);
+    }
+    const v1 = version === 1 && keyId === undefined && setId === undefined;
+    const v2 = version === 2 && typeof keyId === 'string' && this.shopKeys.has(keyId) &&
+      typeof setId === 'string' && /^[a-f0-9-]{36}$/i.test(setId);
+    if (!v1 && !v2) throw new ServiceUnavailableException('Merchant credentials require secure replacement');
+    const result: Record<string, string> = {};
+    const key = v1 ? this.key : this.shopKeys.get(keyId);
     for (const field of ['consumerKey', 'consumerSecret', 'passkey'] as const) {
-      if (!config[field] || !config[field + 'Iv'] || !config[field + 'Tag']) throw new ServiceUnavailableException('Incomplete encrypted credentials');
-      result[field] = this.decrypt(config[field], config[field + 'Iv'], config[field + 'Tag'], this.shopBinding(shopId, field));
-      delete result[field + 'Iv']; delete result[field + 'Tag'];
+      result[field] = this.open(config[field], config[field + 'Iv'], config[field + 'Tag'],
+        key, this.shopBinding(shopId, field, keyId, setId));
+      if (!result[field].trim()) throw new ServiceUnavailableException('Empty merchant credential');
     }
     return result;
   }

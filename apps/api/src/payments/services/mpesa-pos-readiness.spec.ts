@@ -11,11 +11,15 @@ describe('merchant M-Pesa readiness and secret isolation', () => {
     passkey: 'encrypted-passkey-fixture', passkeyIv: 'iv', passkeyTag: 'tag',
     verificationStatus: 'verified', verifiedEnvironment: 'production', credentialBindingVersion: 1, routingRevision: 'fixture-revision' };
   const fixture = (env: Record<string,string> = {}, overrides: Record<string,unknown> = {}, currency = 'KES') => {
-    const values = { MPESA_ENV: 'production', MPESA_PAYMENTS_PAUSED: 'false', ...env } as Record<string,string>;
+    const values = { API_BASE_URL: 'https://api.example.test', MPESA_ENV: 'production', MPESA_PAYMENTS_PAUSED: 'false', ...env } as Record<string,string>;
     const cfg = { get: (key: string, fallback?: string) => values[key] ?? fallback } as any;
     const shop = { currency, mpesaConfig: { ...config, ...overrides } };
-    const encryption = { isEncryptionEnabled: () => values.MPESA_ENCRYPTION_KEY !== 'missing', decryptShopCredentials: () => { if (overrides.consumerKey === 'tampered') throw new Error('invalid binding'); return {}; } } as unknown as MpesaEncryptionService;
-    return new MpesaMultiTenantService({findById:()=>({exec:async()=>shop})} as any, {} as any, cfg, encryption, {} as any, {} as any);
+    const encryption = { isShopEncryptionEnabled: () => values.MPESA_ENCRYPTION_KEY !== 'missing', decryptShopCredentials: () => { if (overrides.consumerKey === 'tampered') throw new Error('invalid binding'); return {}; } } as unknown as MpesaEncryptionService;
+    return new MpesaMultiTenantService({findById:()=>({select:()=>({exec:async()=>shop})}),
+      db:{db:{admin:()=>({command:async()=>({
+        isWritablePrimary:true,logicalSessionTimeoutMinutes:30,maxWireVersion:17,
+        setName: values.FIXTURE_DB === 'standalone' ? undefined : 'rs0',
+      })})}}} as any, {} as any, cfg, encryption, {} as any, {} as any);
   };
   it('returns only metadata for an eligible merchant, not stored credentials', async () => {
     const status = await fixture().getMpesaConfigStatus(id);
@@ -26,6 +30,8 @@ describe('merchant M-Pesa readiness and secret isolation', () => {
   it.each([
     [{MPESA_PAYMENTS_PAUSED:'true'}, {}, 'KES'],
     [{MPESA_ENV:'sandbox'}, {}, 'KES'],
+    [{FIXTURE_DB:'standalone'}, {}, 'KES'],
+    [{API_BASE_URL:'http://localhost:5000'}, {}, 'KES'],
     [{MPESA_ENCRYPTION_KEY:'missing'}, {}, 'KES'],
     [{}, {consumerSecretTag:undefined}, 'KES'],
     [{}, {consumerKey:'tampered'}, 'KES'],

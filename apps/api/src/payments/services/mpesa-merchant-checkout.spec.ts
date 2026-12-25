@@ -31,7 +31,7 @@ describe('merchant-owned M-Pesa checkout', () => {
     shop = { mpesaConfig: { enabled: true, type: 'paybill', shortCode: '123456', consumerKey: 'test-key', consumerSecret: 'test-secret', passkey: 'test-passkey', verificationStatus: 'verified' } };
     const cfg = configured({ MPESA_PAYMENTS_PAUSED: 'false', MPESA_ENV: 'sandbox' });
     service = new MpesaMultiTenantService(
-      { findById: () => ({ exec: async () => shop }), updateOne: jest.fn().mockResolvedValue({ matchedCount: 1 }), db: { transaction: async (fn: (session: object) => Promise<unknown>) => fn({ fixture: true }) } } as any,
+      { findById: () => ({ select: () => ({ exec: async () => shop }) }), updateOne: jest.fn().mockResolvedValue({ matchedCount: 1 }), db: { transaction: async (fn: (session: object) => Promise<unknown>) => fn({ fixture: true }) } } as any,
       Model as any, cfg, new MpesaEncryptionService(cfg), {} as any, {} as any,
     );
     request = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
@@ -128,6 +128,41 @@ describe('merchant-owned M-Pesa checkout', () => {
     expect(() => encryption.decryptShopCredentials(shopId, { ...encrypted, credentialBindingVersion: undefined })).toThrow();
     expect(() => encryption.decryptShopCredentials(shopId, { ...encrypted, passkeyTag: undefined })).toThrow();
     expect(encryption.encryptShopCredentials(shopId, values).consumerKey).not.toBe(encrypted.consumerKey);
+  });
+
+  it('selects exactly the recorded shop key, detects substituted sets and supports staged rotation', () => {
+    const keys = { old: 'a1'.repeat(32), current: 'b2'.repeat(32), alias: 'a1'.repeat(32) };
+    const serviceFor = (active: string, allowed: Record<string,string>) => {
+      const enc = new MpesaEncryptionService(configured({
+        MPESA_SHOP_ACTIVE_KEY_ID: active, MPESA_SHOP_KEYS_JSON: JSON.stringify(allowed),
+      }));
+      enc.onModuleInit();
+      return enc;
+    };
+    const credentials = { consumerKey: 'sample-key', consumerSecret: 'sample-secret', passkey: 'sample-pass' };
+    const old = serviceFor('old', keys);
+    const first = old.encryptShopCredentials(shopId, credentials);
+    const next = serviceFor('current', keys);
+    const replacement = next.encryptShopCredentials(shopId, credentials);
+    expect(first).toMatchObject({ credentialBindingVersion: 2, credentialKeyId: 'old' });
+    expect(replacement).toMatchObject({ credentialBindingVersion: 2, credentialKeyId: 'current' });
+    expect(next.decryptShopCredentials(shopId, first)).toEqual(credentials);
+    expect(() => next.decryptShopCredentials(shopId, { ...first, credentialKeyId: 'alias' })).toThrow();
+    expect(() => next.decryptShopCredentials(shopId, { ...first, credentialSetId: replacement.credentialSetId })).toThrow();
+    expect(() => next.decryptShopCredentials(shopId, { ...first, consumerKeyTag: String(first.consumerKeyTag).slice(0, 24) })).toThrow();
+    expect(() => next.decryptShopCredentials(shopId, { ...first, credentialBindingVersion: 1 }, true)).toThrow();
+    const retired = serviceFor('current', { current: keys.current });
+    expect(() => retired.decryptShopCredentials(shopId, first, true)).toThrow();
+    expect(retired.decryptShopCredentials(shopId, replacement)).toEqual(credentials);
+  });
+
+  it.each(['{}', 'bad-json', '[]', '{"missing":"xyz"}'])('rejects invalid explicit key configuration, even with an old key present', encoded => {
+    const enc = new MpesaEncryptionService(configured({
+      MPESA_ENCRYPTION_KEY: '7a'.repeat(32), MPESA_SHOP_ACTIVE_KEY_ID: 'missing', MPESA_SHOP_KEYS_JSON: encoded,
+    }));
+    enc.onModuleInit();
+    expect(enc.isShopEncryptionEnabled()).toBe(false);
+    expect(() => enc.encryptShopCredentials(shopId, { consumerKey: 'k', consumerSecret: 's', passkey: 'p' })).toThrow();
   });
 
   it('encrypts new credentials and refuses to treat incomplete ciphertext as plaintext', () => {

@@ -61,6 +61,9 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
   // switches (e.g. MPESA_PAYMENTS_PAUSED) without rebuilding the module.
   const configValues: Record<string, string> = {
     MPESA_ENV: 'sandbox',
+    MPESA_ENCRYPTION_KEY: 'c1'.repeat(32),
+    MPESA_SHOP_ACTIVE_KEY_ID: 'next',
+    MPESA_SHOP_KEYS_JSON: JSON.stringify({ next: 'd2'.repeat(32) }),
     MPESA_PAYMENTS_PAUSED: 'false',
     MPESA_RECONCILIATION_ENABLED: 'true',
   };
@@ -298,8 +301,7 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
       mpesaConfig: {
         type: 'paybill',
         shortCode: '174379',
-        // Plaintext credentials (no IV/tag) — the encryption service passes
-        // them through when no key is configured, keeping the real code path.
+        // Legacy plaintext is allowed only by these sandbox fixtures.
         consumerKey: `key-${suffix}`,
         consumerSecret: `secret-${suffix}`,
         passkey: `passkey-${suffix}`,
@@ -845,6 +847,59 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
     }
   });
 
+  it('rewraps only authenticated, disabled and drained records with fresh verification required', async () => {
+    const shop = await createShopWithMpesa('ROTATE');
+    const shopId = String(shop._id);
+    const enc = moduleRef.get(MpesaEncryptionService);
+    const secrets = { consumerKey: 'sample-key', consumerSecret: 'sample-secret', passkey: 'sample-pass' };
+    const bound: Record<string, unknown> = {
+      shortCode: '174379', enabled: false, routingRevision: 'v1', credentialBindingVersion: 1,
+      verificationStatus: 'verified', verifiedEnvironment: 'sandbox',
+    };
+    for (const [field, value] of Object.entries(secrets)) {
+      const encrypted = enc.encrypt(value, JSON.stringify(['smartduka', 'mpesa', 'shop-credential-v1', shopId, field]));
+      bound[field] = encrypted.encrypted;
+      bound[field + 'Iv'] = encrypted.iv;
+      bound[field + 'Tag'] = encrypted.tag;
+    }
+    await shopModel.updateOne({ _id: shop._id }, { $set: { mpesaConfig: bound } });
+    const before = fetchMock.mock.calls.length;
+    await multiTenant.rewrapShopCredentials(shopId);
+    expect(fetchMock.mock.calls.length).toBe(before);
+    const saved = (await shopModel.findById(shop._id).select('+mpesaConfig').lean()).mpesaConfig;
+    expect(saved).toMatchObject({ credentialBindingVersion: 2, credentialKeyId: 'next', enabled: false, verificationStatus: 'pending' });
+    expect(saved.routingRevision).not.toBe('v1');
+    expect(saved.verifiedEnvironment).toBeUndefined();
+    expect(enc.decryptShopCredentials(shopId, saved)).toEqual(secrets);
+    expect(await shopModel.findById(shop._id).lean()).not.toHaveProperty('mpesaConfig');
+    expect(JSON.stringify(await multiTenant.getMpesaConfigStatus(shopId))).not.toContain(secrets.consumerKey);
+    await expect(multiTenant.verifyShopMpesaCredentials(shopId)).resolves.toMatchObject({ success: true });
+    await multiTenant.updateShopMpesaConfig(shopId, { enabled: true });
+    await expect(multiTenant.rewrapShopCredentials(shopId)).rejects.toThrow('Disable merchant checkout');
+    const order = await createPendingOrder(shop._id, 'ROTATE');
+    const { transactionId } = await initiateFor(shop, order);
+    await multiTenant.updateShopMpesaConfig(shopId, { enabled: false });
+    for (const status of ['pending', 'expired', 'created']) {
+      await mpesaTxnModel.updateOne({ _id: transactionId }, { $set: { status } });
+      await expect(multiTenant.rewrapShopCredentials(shopId)).rejects.toThrow('Resolve outstanding');
+    }
+    const preserved = (await shopModel.findById(shop._id).select('+mpesaConfig').lean()).mpesaConfig;
+    expect(preserved.credentialSetId).toBe(saved.credentialSetId);
+  });
+
+  it('does not promote unbound credentials and supports controlled full replacement', async () => {
+    const shop = await createShopWithMpesa('OLD');
+    const shopId = String(shop._id);
+    await multiTenant.updateShopMpesaConfig(shopId, { enabled: false });
+    await expect(multiTenant.rewrapShopCredentials(shopId)).rejects.toThrow('secure replacement');
+    await expect(multiTenant.updateShopMpesaConfig(shopId, { consumerKey: 'partial' })).rejects.toThrow('all three');
+    const updated = await multiTenant.updateShopMpesaConfig(shopId, {
+      consumerKey: 'fixture-new-key', consumerSecret: 'fixture-new-secret', passkey: 'fixture-new-pass',
+    });
+    expect(updated?.mpesaConfig).toMatchObject({ credentialBindingVersion: 2, credentialKeyId: 'next', verificationStatus: 'pending' });
+    expect(updated?.mpesaConfig?.consumerKey).not.toBe('fixture-new-key');
+  });
+
   it('rolls back the shared fence if the transaction attempt cannot be persisted', async () => {
     const shop = await createShopWithMpesa('R4');
     const order = await createPendingOrder(shop._id, 'R4');
@@ -881,7 +936,7 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
     const order = await createPendingOrder(shop._id, 'R1');
     await initiateFor(shop, order);
     await expect(multiTenant.updateShopMpesaConfig(String(shop._id), { shortCode: '999999' })).rejects.toThrow('Resolve outstanding M-Pesa payments');
-    const saved = await shopModel.findById(shop._id).exec();
+    const saved = await shopModel.findById(shop._id).select('+mpesaConfig').exec();
     expect(saved?.mpesaConfig?.shortCode).toBe('174379');
   });
 

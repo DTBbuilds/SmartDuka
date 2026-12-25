@@ -75,7 +75,7 @@ export class Shop {
 
   // M-Pesa Configuration - Each shop can have their own M-Pesa credentials
   // Sensitive fields (consumerKey, consumerSecret, passkey) are encrypted using AES-256-GCM
-  @Prop({ type: Object, default: {} })
+  @Prop({ type: Object, default: {}, select: false })
   mpesaConfig?: {
     // Type: 'paybill' or 'till' (Buy Goods)
     type?: 'paybill' | 'till';
@@ -107,6 +107,8 @@ export class Shop {
     // API credential verification is specific to the provider environment.
     verifiedEnvironment?: 'sandbox' | 'production';
     credentialBindingVersion?: number;
+    credentialKeyId?: string;
+    credentialSetId?: string;
     routingRevision?: string;
     // Verification status
     verificationStatus?: 'pending' | 'verified' | 'failed';
