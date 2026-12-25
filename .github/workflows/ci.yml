@@ -90,6 +90,9 @@ jobs:
         run: pnpm --filter @smartduka/business-types build
 
       - name: Run API tests
+        # NODE-7832. The disposable replica-set driver imports node:os in Jest.
+        env:
+          NODE_OPTIONS: --experimental-vm-modules
         run: pnpm --filter @smartduka/api exec jest --runInBand
 
       # Web UI regressions are mandatory for the POS-first dashboard release.

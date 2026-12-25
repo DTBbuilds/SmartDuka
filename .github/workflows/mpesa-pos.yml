@@ -31,4 +31,56 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @smartduka/business-types build
       - name: Run payment services and disposable replica-set acceptance
+        # NODE-7832. Permit the driver's dynamic OS adapter import inside Jest.
+        env:
+          NODE_OPTIONS: --experimental-vm-modules
         run: pnpm --filter @smartduka/api exec jest --runInBand --verbose src/payments/ src/cashier-p0-mpesa-callback.spec.ts
+
+  dependency-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v2
+        with:
+          version: '9'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Evaluate remaining compatible updates in a disposable checkout
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          function edit(path, patch) {
+            const manifest = JSON.parse(fs.readFileSync(path));
+            patch(manifest);
+            fs.writeFileSync(path, JSON.stringify(manifest, null, 2) + '\n');
+          }
+          edit('apps/api/package.json', p => { p.dependencies.resend = '^6.0.0' });
+          edit('package.json', p => Object.assign(p.pnpm.overrides, {
+            '@xmldom/xmldom@>=0.9 <0.9.12':'0.9.12', 'zod@>=4 <4.6.6':'4.6.6'
+          }));
+          NODE
+          pnpm install --lockfile-only --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts
+          git diff --stat
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proposed-payment-dependencies-recheck
+          retention-days: 1
+          path: |
+            pnpm-lock.yaml
+            package.json
+            apps/api/package.json
+            apps/web/package.json
+      - run: pnpm --filter @smartduka/business-types build
+      - run: pnpm --filter @smartduka/api build
+      - run: pnpm --filter @smartduka/api exec jest --runInBand email-delivery.spec.ts
+      - name: Check candidate production advisories
+        if: always()
+        run: pnpm audit --prod --audit-level=high
+      - name: Check candidate workspace advisories
+        if: always()
+        run: pnpm audit --audit-level=high
