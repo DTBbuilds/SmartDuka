@@ -199,6 +199,7 @@ function InboxContent() {
     selection.current = conversation?._id ?? null;
     requestVersion.current++;
     setSelectedConversation(conversation);
+    if (conversation) setActiveTab('chat');
     setMessages([]);
     historyPageRef.current = 1;
     setHistoryPage(1);
@@ -362,12 +363,9 @@ function InboxContent() {
       <ToastContainer toasts={toasts} onDismiss={dismiss} />
       
       <div className="container px-3 sm:px-6 py-4 sm:py-6">
-        {/* Header with Tabs - Hidden on mobile when viewing chat */}
-        <div className={cn(
-          "mb-4 sm:mb-6",
-          showMobileChat && "hidden sm:block"
-        )}>
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        {/* Hide only the header controls, never the ancestor of the chat. */}
+        <div className="mb-4 sm:mb-6">
+          <div className={cn("flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4", showMobileChat && "hidden sm:flex")}>
             <div className="flex items-center gap-2 sm:gap-3">
               <div className="p-1.5 sm:p-2 rounded-xl bg-gradient-to-br from-primary to-primary/80 text-primary-foreground shadow-lg">
                 <HeadphonesIcon className="h-5 w-5 sm:h-6 sm:w-6" />
@@ -390,7 +388,7 @@ function InboxContent() {
 
           {/* Tabs */}
           <Tabs value={activeTab} onValueChange={setActiveTab} className="mt-6">
-            <TabsList className="grid w-full grid-cols-2 sm:grid-cols-3 lg:max-w-md">
+            <TabsList className={cn("grid w-full grid-cols-2 sm:grid-cols-3 lg:max-w-md", showMobileChat && "hidden sm:grid")}>
               <TabsTrigger value="chat" className="gap-2">
                 <MessageCircle className="h-4 w-4" />
                 <span className="hidden sm:inline">Chat Support</span>
