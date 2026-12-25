@@ -29,7 +29,7 @@ describe('merchant-owned M-Pesa checkout', () => {
     shop = { mpesaConfig: { enabled: true, type: 'paybill', shortCode: '123456', consumerKey: 'test-key', consumerSecret: 'test-secret', passkey: 'test-passkey', verificationStatus: 'verified' } };
     const cfg = configured({ MPESA_PAYMENTS_PAUSED: 'false', MPESA_ENV: 'sandbox' });
     service = new MpesaMultiTenantService(
-      { findById: () => ({ exec: async () => shop }) } as any,
+      { findById: () => ({ exec: async () => shop }), updateOne: jest.fn().mockResolvedValue({ matchedCount: 1 }), db: { transaction: async (fn: (session: object) => Promise<unknown>) => fn({ fixture: true }) } } as any,
       Model as any, cfg, new MpesaEncryptionService(cfg), {} as any, {} as any,
     );
     request = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
