@@ -32,7 +32,7 @@ import {
  *
  * Architecture:
  * 1. Shop-specific credentials: Each shop can configure their own M-Pesa account
- * 2. Platform fallback: Shops without credentials use platform's shared account
+ * 2. No platform fallback for shop checkout
  * 3. Account Reference: Contains shopId for transaction routing
  *
  * Security:
@@ -68,7 +68,7 @@ export class MpesaMultiTenantService {
    * NO FALLBACK - Each shop MUST configure their own M-Pesa credentials
    * Decrypts encrypted credentials before returning
    */
-  async getShopMpesaConfig(shopId: string): Promise<{
+  async getShopMpesaConfig(shopId: string, purpose: 'checkout' | 'settlement' = 'checkout'): Promise<{
     shortCode: string;
     type: 'paybill' | 'till';
     consumerKey: string;
@@ -87,7 +87,7 @@ export class MpesaMultiTenantService {
 
     // Check if shop has their own M-Pesa configuration
     const hasConfig = !!(
-      shop.mpesaConfig?.enabled &&
+      (purpose === 'settlement' || shop.mpesaConfig?.enabled) &&
       shop.mpesaConfig?.shortCode &&
       shop.mpesaConfig?.consumerKey &&
       shop.mpesaConfig?.consumerSecret &&
@@ -106,6 +106,15 @@ export class MpesaMultiTenantService {
         isConfigured: false,
         isVerified: false,
       };
+    }
+
+    if (purpose === 'checkout' && this.configService.get('MPESA_ENV') === 'production') {
+      const stored = shop.mpesaConfig!;
+      if (!stored.consumerKeyIv || !stored.consumerKeyTag ||
+          !stored.consumerSecretIv || !stored.consumerSecretTag ||
+          !stored.passkeyIv || !stored.passkeyTag) {
+        throw new BadRequestException('Re-save all M-Pesa credentials securely before accepting live payments.');
+      }
     }
 
     // Decrypt credentials
@@ -137,6 +146,7 @@ export class MpesaMultiTenantService {
     isVerified: boolean;
     isEnabled: boolean;
     shortCode?: string;
+    accountPrefix?: string;
     type?: 'paybill' | 'till';
     verificationStatus?: 'pending' | 'verified' | 'failed';
     lastTestedAt?: Date;
@@ -203,7 +213,7 @@ export class MpesaMultiTenantService {
       message =
         'M-Pesa credentials pending verification. Please verify your credentials.';
     } else {
-      message = 'M-Pesa is configured and ready to accept payments.';
+      message = 'Shop configuration and API credentials are present. Live settlement is not verified by this check.';
     }
 
     return {
@@ -211,6 +221,7 @@ export class MpesaMultiTenantService {
       isVerified,
       isEnabled,
       shortCode: mpesaConfig?.shortCode,
+      accountPrefix: mpesaConfig?.accountPrefix,
       type: mpesaConfig?.type,
       verificationStatus: mpesaConfig?.verificationStatus,
       lastTestedAt: mpesaConfig?.lastTestedAt,
@@ -253,12 +264,13 @@ export class MpesaMultiTenantService {
   async getAccessToken(
     consumerKey: string,
     consumerSecret: string,
+    useCache = true,
   ): Promise<string> {
     const cacheKey = `${consumerKey}:${consumerSecret}`;
     const cached = this.tokenCache.get(cacheKey);
 
     // Return cached token if still valid (with 60s buffer)
-    if (cached && cached.expiresAt > Date.now() + 60000) {
+    if (useCache && cached && cached.expiresAt > Date.now() + 60000) {
       return cached.token;
     }
 
@@ -270,6 +282,7 @@ export class MpesaMultiTenantService {
         `${this.baseUrl}/oauth/v1/generate?grant_type=client_credentials`,
         {
           method: 'GET',
+          signal: AbortSignal.timeout(10000),
           headers: {
             Authorization: `Basic ${auth}`,
           },
@@ -282,6 +295,9 @@ export class MpesaMultiTenantService {
 
       const data = await response.json();
       const token = data.access_token;
+      if (typeof token !== 'string' || !token.trim()) {
+        throw new Error('Missing OAuth access token');
+      }
       const expiresIn = parseInt(data.expires_in || '3599', 10);
 
       // Cache the token
@@ -310,10 +326,14 @@ export class MpesaMultiTenantService {
     description?: string;
     cashierId?: string;
     cashierName?: string;
+    retryCount?: number;
+    maxRetries?: number;
   }): Promise<{
     success: boolean;
     checkoutRequestId?: string;
     merchantRequestId?: string;
+    expiresAt?: Date;
+    unresolved?: boolean;
     responseCode?: string;
     responseDescription?: string;
     transactionId?: string;
@@ -350,8 +370,15 @@ export class MpesaMultiTenantService {
       );
     }
 
+    if (!Number.isSafeInteger(amount) || amount < 1 || amount > 150_000) {
+      throw new BadRequestException('M-Pesa checkout requires a whole KES amount from 1 to 150,000. No payment was sent.');
+    }
+
     // Format phone number (ensure it starts with 254)
     const formattedPhone = this.formatPhoneNumber(phoneNumber);
+    if (!/^254[17]\d{8}$/.test(formattedPhone)) {
+      throw new BadRequestException('Use a valid Kenyan mobile number. No payment was sent.');
+    }
 
     // Generate timestamp
     const timestamp = this.generateTimestamp();
@@ -365,13 +392,47 @@ export class MpesaMultiTenantService {
     const accountReference =
       `${config.accountPrefix || ''}${orderNumber}`.slice(0, 12);
 
-    try {
-      // Get access token
-      const accessToken = await this.getAccessToken(
-        config.consumerKey,
-        config.consumerSecret,
-      );
+    // OAuth runs before dispatch. Failure here cannot create a charge.
+    const accessToken = await this.getAccessToken(
+      config.consumerKey,
+      config.consumerSecret,
+    );
+    // Persist the owned attempt before dispatch. A lost response is still
+    // visible to operators even if Daraja did not return a checkout reference.
+    const transaction = new this.transactionModel({
+      shopId: new Types.ObjectId(shopId),
+      orderId: new Types.ObjectId(orderId),
+      orderNumber,
+      idempotencyKey: generateIdempotencyKey(shopId, orderId),
+      cashierId: params.cashierId
+        ? new Types.ObjectId(params.cashierId)
+        : undefined,
+      cashierName: params.cashierName,
+      retryCount: params.retryCount,
+      maxRetries: params.maxRetries,
+      amount,
+      phoneNumber: formattedPhone,
+      accountReference,
+      status: MpesaTransactionStatus.CREATED,
+      expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+      shortCode: config.shortCode,
+      isShopSpecific: true, // All configs are now shop-specific
+    });
 
+    try {
+      await transaction.save();
+    } catch {
+      this.logger.error('M-Pesa attempt could not be recorded before dispatch');
+      throw new BadRequestException('The M-Pesa attempt could not be saved. No payment was sent.');
+    }
+    const unresolved = () => ({
+      success: false,
+      unresolved: true,
+      transactionId: transaction._id.toString(),
+      error: 'M-Pesa could not confirm whether a payment prompt was sent. Check the payment before trying again.',
+    });
+
+    try {
       // Prepare STK Push request
       const stkRequest = {
         BusinessShortCode: config.shortCode,
@@ -381,7 +442,7 @@ export class MpesaMultiTenantService {
           config.type === 'till'
             ? 'CustomerBuyGoodsOnline'
             : 'CustomerPayBillOnline',
-        Amount: Math.round(amount), // M-Pesa requires whole numbers
+        Amount: amount,
         PartyA: formattedPhone,
         PartyB: config.shortCode,
         PhoneNumber: formattedPhone,
@@ -403,42 +464,21 @@ export class MpesaMultiTenantService {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify(stkRequest),
+          signal: AbortSignal.timeout(15000),
         },
       );
 
       const data = await response.json();
 
-      if (data.ResponseCode === '0') {
-        // Create transaction record — orderNumber/idempotencyKey/cashierId are
-        // schema-required; without them the save fails AFTER Daraja has sent
-        // the STK prompt, orphaning the payment (no record for the callback
-        // to converge).
-        //
-        // MPESA-P0 CONVERGENCE1: `status: 'PENDING'` (uppercase) failed the
-        // schema's lowercase Mongoose enum validation on save — the record was
-        // never created even though the STK prompt was already live on the
-        // customer's phone. A customer who paid left no transaction for the
-        // callback/reconciliation to converge. Always write the enum VALUE.
-        const transaction = new this.transactionModel({
-          shopId: new Types.ObjectId(shopId),
-          orderId: new Types.ObjectId(orderId),
-          orderNumber,
-          idempotencyKey: generateIdempotencyKey(shopId, orderId),
-          cashierId: params.cashierId
-            ? new Types.ObjectId(params.cashierId)
-            : undefined,
-          cashierName: params.cashierName,
-          checkoutRequestId: data.CheckoutRequestID,
-          merchantRequestId: data.MerchantRequestID,
-          amount,
-          phoneNumber: formattedPhone,
-          accountReference,
-          status: MpesaTransactionStatus.PENDING,
-          stkPushSentAt: new Date(),
-          expiresAt: new Date(Date.now() + 5 * 60 * 1000),
-          shortCode: config.shortCode,
-          isShopSpecific: true, // All configs are now shop-specific
-        });
+      if (
+        response.ok && String(data?.ResponseCode) === '0' &&
+        typeof data.CheckoutRequestID === 'string' && data.CheckoutRequestID.trim() &&
+        typeof data.MerchantRequestID === 'string' && data.MerchantRequestID.trim()
+      ) {
+        transaction.checkoutRequestId = data.CheckoutRequestID;
+        transaction.merchantRequestId = data.MerchantRequestID;
+        transaction.status = MpesaTransactionStatus.PENDING;
+        transaction.stkPushSentAt = new Date();
         await transaction.save();
 
         return {
@@ -448,22 +488,29 @@ export class MpesaMultiTenantService {
           responseCode: data.ResponseCode,
           responseDescription: data.ResponseDescription,
           transactionId: transaction._id.toString(),
-        };
-      } else {
-        this.logger.error(`STK Push failed: ${JSON.stringify(data)}`);
-        return {
-          success: false,
-          responseCode: data.ResponseCode,
-          responseDescription: data.ResponseDescription || data.errorMessage,
-          error: data.ResponseDescription || 'STK Push failed',
+          expiresAt: transaction.expiresAt,
         };
       }
-    } catch (error: any) {
-      this.logger.error(`STK Push error: ${error.message}`);
-      return {
-        success: false,
-        error: error.message || 'Failed to initiate payment',
-      };
+      // An explicit rejection on the provider response is not the same as
+      // a timeout, gateway failure, or missing acceptance identifiers.
+      const code = data?.ResponseCode ?? data?.errorCode;
+      if (
+        (response.ok || [400, 401, 403, 404, 422].includes(response.status)) &&
+        (typeof code === 'string' || typeof code === 'number') &&
+        /^\d+(?:\.\d+)*$/.test(String(code)) && !/^0+$/.test(String(code)) &&
+        ![17, 1037].includes(Number(code)) &&
+        !data?.CheckoutRequestID && !data?.MerchantRequestID
+      ) {
+        transaction.status = MpesaTransactionStatus.FAILED;
+        await transaction.save();
+        return { success: false, responseCode: String(code), error: 'M-Pesa rejected the request.' };
+      }
+      return unresolved();
+    } catch {
+      // The request may have reached Daraja, including when only the local
+      // save failed. Do not release the existing order claim or resend.
+      this.logger.warn('M-Pesa initiation outcome is unknown after dispatch');
+      return unresolved();
     }
   }
 
@@ -500,7 +547,7 @@ export class MpesaMultiTenantService {
     receiptNumber?: string;
   }> {
     const converge = options?.converge !== false;
-    const config = await this.getShopMpesaConfig(shopId);
+    const config = await this.getShopMpesaConfig(shopId, 'settlement');
     const timestamp = this.generateTimestamp();
     const password = Buffer.from(
       `${config.shortCode}${config.passkey}${timestamp}`,
@@ -929,14 +976,17 @@ export class MpesaMultiTenantService {
       passkey: config.passkey,
     });
 
-    const updateData: any = {
-      'mpesaConfig.type': config.type,
-      'mpesaConfig.shortCode': config.shortCode,
-      'mpesaConfig.accountPrefix': config.accountPrefix,
-      'mpesaConfig.enabled': config.enabled,
-      'mpesaConfig.verificationStatus': 'pending',
-      'mpesaConfig.updatedAt': new Date(),
-    };
+    const updateData: Record<string, unknown> = { 'mpesaConfig.updatedAt': new Date() };
+    for (const field of ['type', 'shortCode', 'accountPrefix', 'enabled'] as const) {
+      if (config[field] !== undefined) updateData[`mpesaConfig.${field}`] = config[field];
+    }
+    const current = await this.shopModel.findById(shopId).exec();
+    if (!current) throw new BadRequestException('Shop not found');
+    if ((config.type !== undefined && config.type !== current.mpesaConfig?.type) ||
+        (config.shortCode !== undefined && config.shortCode !== current.mpesaConfig?.shortCode) ||
+        config.consumerKey || config.consumerSecret || config.passkey) {
+      updateData['mpesaConfig.verificationStatus'] = 'pending';
+    }
 
     // Add encrypted credentials
     if (config.consumerKey) {
@@ -974,63 +1024,45 @@ export class MpesaMultiTenantService {
     success: boolean;
     message: string;
   }> {
-    try {
-      const shop = await this.shopModel.findById(shopId).exec();
-
-      if (
-        !shop?.mpesaConfig?.consumerKey ||
-        !shop?.mpesaConfig?.consumerSecret
-      ) {
-        return { success: false, message: 'M-Pesa credentials not configured' };
-      }
-
-      // Decrypt credentials
-      const decryptedConfig = this.encryptionService.decryptMpesaConfig(
-        shop.mpesaConfig,
-      );
-
-      if (!decryptedConfig.consumerKey || !decryptedConfig.consumerSecret) {
-        return {
-          success: false,
-          message: 'Failed to decrypt M-Pesa credentials',
-        };
-      }
-
-      // Try to get an access token with decrypted credentials
-      await this.getAccessToken(
-        decryptedConfig.consumerKey,
-        decryptedConfig.consumerSecret,
-      );
-
-      // Update verification status
-      await this.shopModel.findByIdAndUpdate(shopId, {
-        $set: {
-          'mpesaConfig.verificationStatus': 'verified',
-          'mpesaConfig.verifiedAt': new Date(),
-          'mpesaConfig.lastTestedAt': new Date(),
-          'mpesaConfig.lastTestResult': 'success',
-        },
-      });
-
-      return {
-        success: true,
-        message: 'M-Pesa credentials verified successfully',
-      };
-    } catch (error: any) {
-      // Update verification status to failed
-      await this.shopModel.findByIdAndUpdate(shopId, {
-        $set: {
-          'mpesaConfig.verificationStatus': 'failed',
-          'mpesaConfig.lastTestedAt': new Date(),
-          'mpesaConfig.lastTestResult': 'failed',
-        },
-      });
-
-      return {
-        success: false,
-        message: `Verification failed: ${error.message}`,
-      };
+    const shop = await this.shopModel.findById(shopId).exec();
+    const config = shop?.mpesaConfig;
+    if (!config?.shortCode || !config.passkey || !config.consumerKey || !config.consumerSecret) {
+      return { success: false, message: 'Save all required M-Pesa credentials first.' };
     }
+
+    const filter = {
+      _id: shopId,
+      'mpesaConfig.updatedAt': config.updatedAt ?? { $exists: false },
+    };
+    let verified = false;
+    try {
+      const decrypted = this.encryptionService.decryptMpesaConfig(config);
+      await this.getAccessToken(decrypted.consumerKey!, decrypted.consumerSecret!, false);
+      verified = true;
+    } catch {
+      this.logger.warn('M-Pesa API credentials could not be verified');
+    }
+
+    const now = new Date();
+    const updated = await this.shopModel.updateOne(filter, {
+      $set: {
+        'mpesaConfig.verificationStatus': verified ? 'verified' : 'failed',
+        'mpesaConfig.lastTestedAt': now,
+        'mpesaConfig.lastTestResult': verified ? 'success' : 'failed',
+        ...(verified ? { 'mpesaConfig.verifiedAt': now } : {}),
+      },
+      ...(verified ? {} : { $unset: { 'mpesaConfig.verifiedAt': 1 } }),
+    });
+    if (!updated.matchedCount) {
+      return { success: false, message: 'M-Pesa configuration changed. Verify the saved credentials again.' };
+    }
+
+    return {
+      success: verified,
+      message: verified
+        ? 'Safaricom accepted the API credentials. This does not confirm settlement to the Till or Paybill.'
+        : 'API credentials could not be verified. Check the credentials and try again.',
+    };
   }
 
   // Helper methods
@@ -1066,7 +1098,7 @@ export class MpesaMultiTenantService {
       'API_BASE_URL',
       'http://localhost:5000',
     );
-    return `${baseUrl}/payments/mpesa/callback`;
+    return `${baseUrl.replace(/\/+$/, '').replace(/\/api\/v1$/, '')}/payments/mpesa/callback`;
   }
 
   /**

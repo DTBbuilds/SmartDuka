@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { ShoppingCart, AlertCircle, Clock, ArrowLeft, Loader2, ShieldCheck, Store, UserRound, ScanLine, ArrowRight } from 'lucide-react';
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@smartduka/ui';
 import { useAuth } from '@/lib/auth-context';
+import { CartLoader } from '@/components/ui/cart-loader';
 import { config } from '@/lib/config';
 import { AdminLoginForm } from '@/components/login-forms/admin-login';
 import { CashierLoginForm } from '@/components/login-forms/cashier-login';
@@ -35,7 +36,7 @@ export default function LoginPage() {
   const [superAdminLoading, setSuperAdminLoading] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [loginSuccess, setLoginSuccess] = useState(false);
-  const [googleConfigured, setGoogleConfigured] = useState(true);
+  const [googleConfigured, setGoogleConfigured] = useState(false);
 
   // OTP verification state
   const [showOtpVerification, setShowOtpVerification] = useState(false);
@@ -120,11 +121,13 @@ export default function LoginPage() {
   }, [googleError, expired, logoutReason]);
 
   const fetchShops = async () => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
     try {
       setLoadingShops(true);
       setShopLoadError(false);
       const base = config.apiUrl;
-      const res = await fetch(`${base}/shops`);
+      const res = await fetch(`${base}/shops`, { signal: controller.signal, cache: 'no-store' });
       const text = await res.text();
       const data = text ? JSON.parse(text) : [];
       
@@ -137,6 +140,7 @@ export default function LoginPage() {
       setShopLoadError(true);
       setShops([]);
     } finally {
+      window.clearTimeout(timeout);
       setLoadingShops(false);
     }
   };
@@ -399,7 +403,8 @@ export default function LoginPage() {
       // Mark login as successful and redirect immediately
       setLoginSuccess(true);
       // Use window.location for more reliable redirect after state changes
-      window.location.href = '/super-admin';
+      const destination = safeLoginRedirect(searchParams.get('redirect'), '/super-admin');
+      window.location.href = destination === '/super-admin' || destination.startsWith('/super-admin/') ? destination : '/super-admin';
     } catch (err: any) {
       const errorInfo = getLoginErrorMessage(err.message || 'Login failed', 'super_admin');
       setSuperAdminError(`${errorInfo.title}: ${errorInfo.message}`);
@@ -407,34 +412,9 @@ export default function LoginPage() {
     }
   };
 
-  // Show loading while checking auth or loading shops
-  if (loadingShops || authLoading || loginSuccess) {
-    return (
-      <div className="h-screen bg-background flex items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <div className="relative">
-            <div className="h-12 w-12 rounded-full border-4 border-primary/20" />
-            <div className="absolute inset-0 h-12 w-12 rounded-full border-4 border-transparent border-t-primary animate-spin" />
-          </div>
-          <p className="text-muted-foreground">{loginSuccess ? 'Opening your retail workspace…' : 'Preparing shop sign-in…'}</p>
-        </div>
-      </div>
-    );
-  }
-
-  // Don't render login form if already authenticated
-  if (isAuthenticated) {
-    return (
-      <div className="h-screen bg-background flex items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <div className="relative">
-            <div className="h-12 w-12 rounded-full border-4 border-primary/20" />
-            <div className="absolute inset-0 h-12 w-12 rounded-full border-4 border-transparent border-t-primary animate-spin" />
-          </div>
-          <p className="text-muted-foreground">Redirecting...</p>
-        </div>
-      </div>
-    );
+  // Keep auth and shop discovery on the same branded loading surface.
+  if (authLoading || loginSuccess || isAuthenticated) {
+    return <CartLoader fullScreen title={loginSuccess || isAuthenticated ? 'Opening your workspace' : 'Preparing shop sign-in'} description={loginSuccess || isAuthenticated ? 'Getting your retail workspace ready.' : 'Getting your sign-in options ready.'} />;
   }
 
   return (
@@ -449,7 +429,7 @@ export default function LoginPage() {
             href="/register-shop" 
             className="hidden sm:flex items-center gap-2 px-4 py-2 text-sm font-medium text-primary-foreground bg-primary hover:bg-primary/90 rounded-lg transition-colors"
           >
-            Register Shop
+            Create a shop
           </Link>
           <ThemeToggleOutline />
         </div>
@@ -487,7 +467,7 @@ export default function LoginPage() {
               </CardHeader>
               <CardContent className="space-y-6">
                 <p className="text-sm text-center text-muted-foreground">
-                  Check your email inbox and spam folder for the code. This is a one-time verification to confirm your email address.
+                  Check your email inbox and spam folder for the code. This security check confirms your sign-in.
                 </p>
 
                 {/* OTP Input */}
@@ -646,6 +626,7 @@ export default function LoginPage() {
               )}
 
               {/* No blank selector or false "no shops" on a network failure. */}
+              {loadingShops && <CartLoader size="sm" title="Loading shop directory…" className="flex-row justify-start py-1" />}
               {shopLoadError && (
                 <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
                   <span>We couldn't load the shop directory. Check your connection and try again.</span>
@@ -660,7 +641,7 @@ export default function LoginPage() {
                   <button type="button" aria-pressed={role === 'admin'}
                     onClick={() => { setRole('admin'); setError(''); }}
                     className={`flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${role === 'admin' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-                    <UserRound aria-hidden="true" className="h-4 w-4" /> Admin
+                    <UserRound aria-hidden="true" className="h-4 w-4" /> Shop owner
                   </button>
                   <button type="button" aria-pressed={role === 'cashier'}
                     onClick={() => { setRole('cashier'); setError(''); }}
@@ -715,7 +696,7 @@ export default function LoginPage() {
                 <p className="text-center text-sm text-muted-foreground">
                   New to SmartDuka?{' '}
                   <Link href="/register-shop" className="font-semibold text-primary underline-offset-2 hover:underline">
-                    Register your shop
+                    Create your shop
                   </Link>
                 </p>
               ) : (

@@ -756,6 +756,8 @@ function POSContent() {
   useEffect(() => {
     let cancelled = false;
     setAirtelSetup(null);
+    setSettingsReady(false);
+    setShopSettings(null);
     const fetchShopSettings = async () => {
       try {
         if (!shop?.id || !token) return;
@@ -771,7 +773,10 @@ function POSContent() {
         if (settingsRes.ok) {
           const settingsText = await settingsRes.text();
           const data = settingsText ? JSON.parse(settingsText) : {};
+          if (cancelled) return;
+          if (typeof data?.tax?.enabled !== 'boolean' || !Number.isFinite(data.tax.rate) || data.tax.rate < 0 || data.tax.rate > 1) throw new Error('Invalid shop tax policy');
           setShopSettings(data);
+          setSettingsReady(true);
           if (/^[0-9]{5,12}$/.test(data.airtelMoneyTill || '')) {
             void fetch(`${base}/sales/manual-airtel-availability`, {
               headers: { Authorization: `Bearer ${token}` },
@@ -783,15 +788,7 @@ function POSContent() {
             }).catch(() => {});
           }
         } else {
-          // QUALITY-CORE1: a non-ok settings response previously left
-          // shopSettings null, which made the POS display PRE-TAX totals
-          // while the server applied VAT — the STK-2026-JD2PTR undercharge.
-          // Fail closed to the server's own default instead, and never check
-          // out until settings have resolved.
-          console.warn('Shop settings request failed:', settingsRes.status);
-          setShopSettings({
-            tax: { enabled: true, rate: 0.16, name: 'VAT' },
-          });
+          throw new Error('Shop settings request failed: ' + settingsRes.status);
         }
         if (btConfigRes.ok) {
           const btText = await btConfigRes.text();
@@ -824,11 +821,7 @@ function POSContent() {
         }
       } catch (err) {
         console.error('Failed to fetch shop settings:', err);
-        setShopSettings({
-          tax: { enabled: true, rate: 0.16, name: 'VAT' },
-        });
-      } finally {
-        setSettingsReady(true);
+        if (!cancelled) { setShopSettings(null); setSettingsReady(false); }
       }
     };
 
@@ -895,7 +888,7 @@ function POSContent() {
   const calculateTax = () => {
     const taxEnabled = !!shopSettings?.tax?.enabled;
     if (!taxEnabled) return 0;
-    const baseRate = shopSettings?.tax?.rate ?? 0.16;
+    const baseRate = shopSettings?.tax?.rate ?? 0;
     const inclusive = shopSettings?.tax?.inclusive === true;
     const exemptProductIds = new Set<string>(
       (shopSettings?.taxExemptProducts ?? []).map(String),
@@ -1166,8 +1159,8 @@ function POSContent() {
     if (!settingsReady) {
       toast({
         type: 'info',
-        title: 'Loading shop settings',
-        message: 'Please wait a moment while tax settings load, then check out again.',
+        title: 'Shop settings not ready',
+        message: 'Reload this workspace or retry once shop tax settings are available.',
       });
       return;
     }

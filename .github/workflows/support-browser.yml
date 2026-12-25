@@ -1,0 +1,59 @@
+name: Support browser acceptance
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/web/**'
+      - 'apps/api/src/messaging/**'
+      - 'apps/api/src/support/**'
+      - 'scripts/test-support-browser.cjs'
+      - '.github/workflows/support-browser.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  support-browser:
+    # Pin the runner to an OS supported by the pinned Playwright version.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:5000
+      NEXT_PUBLIC_FRONTEND_URL: http://127.0.0.1:3000
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v2
+        with:
+          version: '9'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build controlled local web application
+        run: pnpm --filter @smartduka/web build
+      - name: Install isolated browser runner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/support-browser" --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/support-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Run browser acceptance
+        shell: bash
+        run: |
+          pnpm --filter @smartduka/web exec next start --hostname 127.0.0.1 -p 3000 > "$RUNNER_TEMP/support-web.log" 2>&1 &
+          web_pid=$!
+          trap 'kill "$web_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/ >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:3000/ >/dev/null
+          NODE_PATH="$RUNNER_TEMP/support-browser/node_modules" node scripts/test-support-browser.cjs
+      - name: Upload local server log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: support-browser-server-log
+          path: ${{ runner.temp }}/support-web.log
+          if-no-files-found: ignore

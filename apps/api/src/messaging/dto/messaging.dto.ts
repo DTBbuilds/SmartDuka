@@ -1,7 +1,9 @@
-import { IsString, IsOptional, IsEnum, IsArray, IsMongoId } from 'class-validator';
+import { IsString, IsOptional, IsEnum, IsArray, IsMongoId, MaxLength, Matches } from 'class-validator';
 
 export class CreateConversationDto {
   @IsString()
+  @MaxLength(180)
+  @Matches(/\S/)
   subject: string;
 
   @IsOptional()
@@ -14,6 +16,7 @@ export class CreateConversationDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(10000)
   initialMessage?: string;
 }
 
@@ -22,6 +25,8 @@ export class SendMessageDto {
   conversationId: string;
 
   @IsString()
+  @MaxLength(10000)
+  @Matches(/\S/)
   content: string;
 
   @IsOptional()

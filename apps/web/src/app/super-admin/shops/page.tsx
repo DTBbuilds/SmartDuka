@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { useAuth } from '@/lib/auth-context';
 import { useToast } from '@/lib/use-toast';
 import { AuthGuard } from '@/components/auth-guard';
+import { CustomerSuccessPanel } from '@/components/customer-success-panel';
 import { ToastContainer } from '@/components/toast-container';
 
 type Shop = {
@@ -356,10 +357,12 @@ function ShopsManagementContent() {
           </div>
         </div>
 
+        <div className="mb-6"><CustomerSuccessPanel token={token} /></div>
+
         {/* Tabs */}
         <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-4">
-          <TabsList className="grid w-full grid-cols-6 h-auto">
-            <TabsTrigger value="all" className="flex flex-col md:flex-row items-center gap-1 md:gap-2 py-2 md:py-1.5">
+          <TabsList className="grid w-full grid-cols-3 sm:grid-cols-6 h-auto gap-1">
+            <TabsTrigger value="all" className="flex flex-col items-center gap-1 py-2 min-w-0">
               <Store className="h-4 w-4" />
               <span className="text-xs md:text-sm">All</span>
             </TabsTrigger>
@@ -673,14 +676,14 @@ function ShopCard({
   return (
     <Card>
       <CardHeader>
-        <div className="flex justify-between items-start">
-          <div className="flex-1">
-            <CardTitle className="flex items-center gap-2">
-              {getStatusIcon(shop.status)}
-              {shop.name}
+        <div className="flex justify-between items-start gap-2">
+          <div className="flex-1 min-w-0">
+            <CardTitle className="flex items-start gap-2">
+              <span className="shrink-0">{getStatusIcon(shop.status)}</span>
+              <span className="min-w-0 break-words">{shop.name}</span>
             </CardTitle>
-            <CardDescription className="mt-2">
-              {shop.email} • {shop.phone}
+            <CardDescription className="mt-2 break-all">
+              {shop.email}<span className="block break-words">{shop.phone}</span>
             </CardDescription>
           </div>
           <Badge variant={shop.status === 'active' ? 'default' : 'secondary'}>
@@ -696,7 +699,7 @@ function ShopCard({
           </div>
           <div>
             <p className="text-xs text-muted-foreground">Compliance Score</p>
-            <p className="font-medium">{shop.complianceScore}/100</p>
+            <p className="font-medium">{typeof shop.complianceScore === 'number' ? shop.complianceScore + '/100' : 'Not available'}</p>
           </div>
           <div>
             <p className="text-xs text-muted-foreground">Registered</p>

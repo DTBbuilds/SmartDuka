@@ -27,6 +27,7 @@ import {
 import { Button } from '@smartduka/ui';
 import { useAuth } from '@/lib/auth-context';
 import { cn } from '@smartduka/ui';
+import { InboxNotificationBadge } from './inbox-notification-badge';
 import { ThemeToggle } from './theme-toggle';
 
 interface NavItem {
@@ -80,7 +81,7 @@ const superAdminNavSections: NavSection[] = [
   {
     title: 'Support & Settings',
     items: [
-      { name: 'Support Tickets', href: '/super-admin/support', icon: MessageSquare },
+      { name: 'Legacy formal tickets', href: '/super-admin/support', icon: MessageSquare },
       { name: 'Settings', href: '/super-admin/settings', icon: Settings },
     ],
   },
@@ -175,6 +176,7 @@ export function SuperAdminMobileNav() {
 
           {/* Right Actions */}
           <div className="flex items-center gap-2">
+            <Link href="/super-admin/inbox" aria-label="Support inbox" className="relative flex h-10 w-10 items-center justify-center rounded-lg hover:bg-slate-800"><HeadphonesIcon className="h-5 w-5" /><InboxNotificationBadge className="absolute top-0 right-0" /></Link>
             {/* Quick Logout Button */}
             <Button
               variant="ghost"

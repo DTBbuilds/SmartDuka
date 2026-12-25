@@ -5,7 +5,7 @@ import { SmartDukaLogo } from '@/components/brand/smartduka-logo';
 import { useState, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { ShoppingCart, Eye, EyeOff, Store, User, ArrowRight, ArrowLeft, Building2, MapPin, FileText, Info, CheckCircle, Loader2, BarChart3, Users, Shield, Zap, Package, Crown, Sparkles, Check, Star, Mail, ShieldCheck, AlertCircle, ChevronDown, Search, Globe } from "lucide-react";
+import { ShoppingCart, Eye, EyeOff, Store, User, ArrowRight, ArrowLeft, Building2, MapPin, Info, CheckCircle, Loader2, BarChart3, Users, Shield, Zap, Package, Crown, Sparkles, Check, Star, Mail, ShieldCheck, AlertCircle, ChevronDown, Search, Globe } from "lucide-react";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label } from "@smartduka/ui";
 import { useAuth, GoogleProfile } from "@/lib/auth-context";
 import { config } from "@/lib/config";
@@ -331,7 +331,8 @@ function RegisterShopContent() {
   const [onboardingProof, setOnboardingProof] = useState('');
   const exchangedTicket = useRef<string | null>(null);
   const [isGoogleFlow, setIsGoogleFlow] = useState(false);
-  const [googleConfigured, setGoogleConfigured] = useState(true);
+  const [googleConfigured, setGoogleConfigured] = useState(false);
+  useEffect(() => { window.scrollTo({ top: 0, behavior: 'auto' }); }, [step]);
   
   // Subscription plans
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
@@ -354,23 +355,29 @@ function RegisterShopContent() {
     county: "",
     city: "",
     address: "",
-    kraPin: "",
-    abn: "",
     description: "",
     currency: "KES",
   });
 
+  const [taxMode, setTaxMode] = useState<"defer" | "configure">("defer");
+  const [taxName, setTaxName] = useState("VAT");
+  const [taxPercent, setTaxPercent] = useState("");
+  const [taxPricing, setTaxPricing] = useState<"inclusive" | "exclusive" | "">("");
+  const registrationTax = () => taxMode === "configure" ? { mode: taxMode, name: taxName.trim(), rate: Number(taxPercent) / 100, pricing: taxPricing } : { mode: "defer" };
+
   // Auto-set currency and reset region when country changes
   const handleCountryChange = (countryCode: string) => {
     const cfg = COUNTRY_CONFIG[countryCode];
+    setTaxMode('defer');
+    setTaxName(countryCode === 'AU' ? 'GST' : countryCode === 'KE' ? 'VAT' : 'Tax');
+    setTaxPercent('');
+    setTaxPricing('');
     setShopData(prev => ({
       ...prev,
       country: countryCode,
       county: "",
       city: "",
       address: "",
-      kraPin: countryCode === 'KE' ? prev.kraPin : '',
-      abn: countryCode === 'AU' ? prev.abn : '',
       currency: cfg?.currency || prev.currency,
     }));
   };
@@ -490,13 +497,9 @@ function RegisterShopContent() {
       setError("City/Town is required");
       return false;
     }
-    // Validate KRA PIN format if provided (Kenya only)
-    if (shopData.country === 'KE' && shopData.kraPin.trim()) {
-      const kraRegex = /^[A-Z][0-9]{9}[A-Z]$/;
-      if (!kraRegex.test(shopData.kraPin.trim().toUpperCase())) {
-        setError("Invalid KRA PIN format (e.g., A123456789B)");
-        return false;
-      }
+    if (taxMode === 'configure' && (!taxName.trim() || taxName.trim().length > 40 || !Number.isFinite(Number(taxPercent)) || Number(taxPercent) <= 0 || Number(taxPercent) > 100 || !taxPricing)) {
+      setError("Enter the applicable tax name, rate (greater than 0% and at most 100%) and price treatment, or choose Set up later.");
+      return false;
     }
     return true;
   };
@@ -610,7 +613,7 @@ function RegisterShopContent() {
     if (!validateAdminData()) return;
     if (!selectedPlan) {
       setError("Please select a subscription plan");
-      setStep(1);
+      if (!FREE_MODE) setStep(1);
       return;
     }
 
@@ -627,7 +630,7 @@ function RegisterShopContent() {
         await registerShopWithGoogle(onboardingProof, {
           shopName: shopData.shopName, businessType: shopData.businessType,
           country: shopData.country, county: shopData.county, city: shopData.city,
-          address: shopData.address, kraPin: shopData.kraPin, description: shopData.description,
+          address: shopData.address, description: shopData.description, taxSetup: registrationTax(),
           currency: shopData.currency, phone: adminData.phone,
         });
         router.push("/onboarding");
@@ -678,6 +681,7 @@ function RegisterShopContent() {
       // OTP verified - now register
       const shopDataWithPlan = {
         ...shopData,
+        taxSetup: registrationTax(),
         subscriptionPlanCode: selectedPlan!.code,
         billingCycle: billingCycle,
       };
@@ -716,9 +720,9 @@ function RegisterShopContent() {
   const passwordStrength = getPasswordStrength();
 
   return (
-    <div className="h-screen bg-background flex overflow-hidden">
+    <div className="min-h-[100dvh] bg-background lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
       {/* Left Panel - Branding (Dark themed) */}
-      <div className="hidden lg:flex lg:w-2/5 bg-slate-900 p-8 flex-col justify-between relative overflow-hidden">
+      <div className="hidden lg:flex lg:sticky lg:top-0 lg:h-[100dvh] bg-slate-900 p-8 flex-col justify-between relative overflow-hidden">
         {/* Background Pattern */}
         <div className="absolute inset-0 opacity-20">
           <div className="absolute top-20 left-20 w-72 h-72 bg-primary rounded-full blur-3xl" />
@@ -738,7 +742,7 @@ function RegisterShopContent() {
               <span className="text-primary">Digital Journey</span>
             </h1>
             <p className="mt-4 text-slate-300">
-              Start using SmartDuka to grow your business.
+              Create your shop, verify your account and start setting up your business.
             </p>
           </div>
           
@@ -750,7 +754,7 @@ function RegisterShopContent() {
             </div>
             <div className="flex items-center gap-3 bg-white/10 rounded-lg p-3">
               <Shield className="h-5 w-5 text-primary" />
-              <span className="text-sm text-white">Free &amp; open source</span>
+              <span className="text-sm text-white">Guided business setup</span>
             </div>
             <div className="flex items-center gap-3 bg-white/10 rounded-lg p-3">
               <BarChart3 className="h-5 w-5 text-primary" />
@@ -760,14 +764,14 @@ function RegisterShopContent() {
         </div>
         
         <div className="relative z-10 text-slate-500 text-sm">
-          © 2024 SmartDuka. Built for businesses everywhere.
+          © {new Date().getFullYear()} SmartDuka. Built for businesses everywhere.
         </div>
       </div>
 
       {/* Right Panel - Registration Form */}
-      <div className="w-full lg:w-3/5 flex flex-col overflow-hidden bg-background">
+      <div className="w-full min-w-0 flex flex-col bg-background">
         {/* Header */}
-        <div className="flex-shrink-0 p-6 pb-4 border-b border-border bg-muted/50">
+        <div className="flex-shrink-0 mx-auto w-full max-w-3xl px-4 pt-5 pb-4 sm:px-8 border-b border-border">
           {/* Mobile Logo + Theme Toggle */}
           <div className="flex items-center justify-between mb-4 lg:mb-0">
             <div className="flex items-center gap-2">
@@ -782,9 +786,9 @@ function RegisterShopContent() {
               <div>
                 <h2 className="text-xl font-bold text-foreground">Register Your Shop</h2>
                 <p className="text-muted-foreground text-sm mt-0.5">
-                  {step === 2 && 'Tell us about your business'}
-                  {step === 3 && 'Create your admin account'}
-                  {step === 4 && 'Verify your email to complete registration'}
+                  {step === 2 && 'Set up your business essentials'}
+                  {step === 3 && 'Create your owner account'}
+                  {step === 4 && 'Verify your email to open your workspace'}
                 </p>
               </div>
             </div>
@@ -859,7 +863,7 @@ function RegisterShopContent() {
         </div>
 
         {/* Scrollable Form Content */}
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="mx-auto w-full max-w-3xl flex-1 px-4 py-5 sm:px-8 sm:py-8">
           {error && (
             <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg flex items-start gap-3">
               <div className="text-red-600 text-sm flex-1">{error}</div>
@@ -1029,6 +1033,41 @@ function RegisterShopContent() {
             </div>
           ) : step === 2 ? (
             <form onSubmit={handleShopNext} className="space-y-6">
+              {/* Choose identity provider before entering business details */}
+              {!isGoogleFlow && googleConfigured && (
+                <>
+                  <div className="space-y-3">
+                    <Button
+                      type="button"
+                      className="w-full flex items-center justify-center gap-3 h-12 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 shadow-sm dark:bg-gray-800 dark:hover:bg-gray-700 dark:text-gray-200 dark:border-gray-600"
+                      onClick={() => loginWithGoogle()}
+                    >
+                      <svg className="h-5 w-5" viewBox="0 0 24 24">
+                        <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                        <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                        <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
+                        <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+                      </svg>
+                      <span className="font-medium">Continue with Google</span>
+                    </Button>
+                    <p className="text-center text-xs text-muted-foreground flex items-center justify-center gap-1.5">
+                      <svg className="h-3.5 w-3.5 text-green-500" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z" /></svg>
+                      Use your Google account, then complete your shop details
+                    </p>
+                  </div>
+
+                  <div className="relative">
+                    <div className="absolute inset-0 flex items-center">
+                      <span className="w-full border-t border-border" />
+                    </div>
+                    <div className="relative flex justify-center text-xs uppercase">
+                      <span className="bg-background px-2 text-muted-foreground">Or create your shop with email</span>
+                    </div>
+                  </div>
+                </>
+              )}
+
+
               {/* Section Header */}
               <div className="flex items-center gap-3 pb-4 border-b border-border">
                 <div className="p-2 bg-primary/10 rounded-lg">
@@ -1175,89 +1214,35 @@ function RegisterShopContent() {
               </div>
               </div>
 
-              {/* Additional Details */}
-              <div className="space-y-4 pt-2">
-                <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
-                  <FileText className="h-4 w-4" />
-                  <span>Additional Details</span>
+              <details className="rounded-xl border border-border bg-card p-4">
+                <summary className="cursor-pointer font-medium text-sm">Additional business details (optional)</summary>
+                <div className="mt-3">
+                  <Label htmlFor="description">Shop description</Label>
+                  <textarea id="description" value={shopData.description} onChange={e => setShopData({ ...shopData, description: e.target.value })} placeholder="What does your shop sell?" maxLength={500} className="mt-2 w-full min-h-20 rounded-lg border border-input bg-background p-3 text-sm" />
                 </div>
+              </details>
 
-                {/* Tax ID Fields - Country Specific */}
-              <div className="space-y-4">
-                {/* KRA PIN - Only for Kenya */}
-                {shopData.country === 'KE' && (
-                  <div className="p-4 bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-lg animate-in fade-in slide-in-from-top-2 duration-300">
-                    <div className="flex items-start gap-3">
-                      <div className="p-2 bg-blue-100 dark:bg-blue-900/50 rounded-lg">
-                        <FileText className="h-5 w-5 text-blue-600 dark:text-blue-400 flex-shrink-0" />
-                      </div>
-                      <div className="flex-1">
-                        <Label htmlFor="kra-pin" className="text-blue-900 dark:text-blue-100 font-medium">KRA PIN <span className="text-blue-600/70">(Optional)</span></Label>
-                        <Input
-                          id="kra-pin"
-                          placeholder="A123456789B"
-                          value={shopData.kraPin}
-                          onChange={(e) => setShopData({ ...shopData, kraPin: e.target.value.toUpperCase() })}
-                          className="mt-2 bg-white dark:bg-background border-blue-200 dark:border-blue-800 focus:border-blue-400"
-                          maxLength={11}
-                        />
-                        <p className="text-xs text-blue-700 dark:text-blue-300 mt-2">
-                          Your Kenya Revenue Authority PIN. Leave blank if not registered — you can add this later in settings.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* ABN - Only for Australia */}
-                {shopData.country === 'AU' && (
-                  <div className="p-4 bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800 rounded-lg animate-in fade-in slide-in-from-top-2 duration-300">
-                    <div className="flex items-start gap-3">
-                      <div className="p-2 bg-green-100 dark:bg-green-900/50 rounded-lg">
-                        <FileText className="h-5 w-5 text-green-600 dark:text-green-400 flex-shrink-0" />
-                      </div>
-                      <div className="flex-1">
-                        <Label htmlFor="abn" className="text-green-900 dark:text-green-100 font-medium">ABN <span className="text-green-600/70">(Optional)</span></Label>
-                        <Input
-                          id="abn"
-                          placeholder="12 345 678 901"
-                          value={shopData.abn}
-                          onChange={(e) => {
-                            // Format ABN with spaces: XX XXX XXX XXX
-                            const raw = e.target.value.replace(/\s/g, '').replace(/\D/g, '').slice(0, 11);
-                            const formatted = raw.replace(/(\d{2})(\d{3})?(\d{3})?(\d{3})?/, (_, p1, p2, p3, p4) =>
-                              [p1, p2, p3, p4].filter(Boolean).join(' ')
-                            );
-                            setShopData({ ...shopData, abn: formatted });
-                          }}
-                          className="mt-2 bg-white dark:bg-background border-green-200 dark:border-green-800 focus:border-green-400"
-                        />
-                        <p className="text-xs text-green-700 dark:text-green-300 mt-2">
-                          Your Australian Business Number. Leave blank if not registered — you can add this later in settings.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Shop Description - Optional */}
-              <div>
-                <Label htmlFor="description">Shop Description (Optional)</Label>
-                <textarea
-                  id="description"
-                  placeholder="Brief description of your shop and what you sell..."
-                  value={shopData.description}
-                  onChange={(e) => setShopData({ ...shopData, description: e.target.value })}
-                  className="mt-1.5 w-full min-h-[80px] px-3 py-2 rounded-md border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-none"
-                  maxLength={500}
-                />
-                <p className="text-xs text-muted-foreground mt-1">{shopData.description.length}/500 characters</p>
-              </div>
-              </div>
+              <section aria-labelledby="registration-tax-title" className="rounded-xl border border-border bg-card p-4 space-y-3">
+                <h3 id="registration-tax-title" className="font-semibold">Tax setup <span className="font-normal text-muted-foreground">(optional)</span></h3>
+                <p className="text-sm text-muted-foreground">SmartDuka does not determine your tax obligations. Configure applicable taxes before making taxable sales. You can change your settings later.</p>
+                <label className="flex items-start gap-3 rounded-lg border p-3 cursor-pointer">
+                  <input type="radio" name="tax-setup" checked={taxMode === 'defer'} onChange={() => setTaxMode('defer')} className="mt-1 accent-primary" />
+                  <span><span className="block text-sm font-medium">Set up later</span><span className="block text-xs text-muted-foreground">No tax charged by SmartDuka until you configure it. This does not mean your business is tax exempt.</span></span>
+                </label>
+                <label className="flex items-start gap-3 rounded-lg border p-3 cursor-pointer">
+                  <input type="radio" name="tax-setup" checked={taxMode === 'configure'} onChange={() => setTaxMode('configure')} className="mt-1 accent-primary" />
+                  <span className="text-sm font-medium">Configure my applicable tax now</span>
+                </label>
+                {taxMode === 'configure' && <div className="grid gap-3 sm:grid-cols-2">
+                  <div><Label htmlFor="tax-name">Tax name</Label><Input id="tax-name" className="mt-1" value={taxName} maxLength={40} onChange={e => setTaxName(e.target.value)} /></div>
+                  <div><Label htmlFor="tax-percent">Tax rate (%)</Label><Input id="tax-percent" className="mt-1" type="number" inputMode="decimal" min="0.0001" max="100" step="any" value={taxPercent} onChange={e => setTaxPercent(e.target.value)} placeholder="Enter your applicable rate" /></div>
+                  <div className="sm:col-span-2"><Label htmlFor="tax-pricing">Product prices</Label><select id="tax-pricing" value={taxPricing} onChange={e => setTaxPricing(e.target.value as typeof taxPricing)} className="mt-1 w-full min-h-11 rounded-lg border border-input bg-background px-3 text-sm"><option value="">Choose price treatment</option><option value="inclusive">Prices already include tax</option><option value="exclusive">Add tax to listed prices</option></select></div>
+                </div>}
+                <p className="text-xs text-muted-foreground">Tax identifiers and invoice requirements can be handled separately in business settings. A SmartDuka receipt is not automatically a compliant tax invoice.</p>
+              </section>
 
               {/* Selected Plan Reminder */}
-              {selectedPlan && (
+              {!FREE_MODE && selectedPlan && (
                 <div className="p-3 bg-muted rounded-lg flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Crown className="h-4 w-4 text-primary" />
@@ -1276,8 +1261,8 @@ function RegisterShopContent() {
                 </div>
               )}
 
-              <div className="flex gap-3">
-                <Button
+              <div className="flex flex-col-reverse gap-3 sm:flex-row">
+                {FREE_MODE ? <Link href="/login" className="flex flex-1 items-center justify-center rounded-lg border border-border px-3 py-2 text-sm font-medium">Already registered? Sign in</Link> : (<Button
                   type="button"
                   variant="outline"
                   onClick={() => setStep(1)}
@@ -1286,9 +1271,9 @@ function RegisterShopContent() {
                 >
                   <ArrowLeft className="mr-2 h-4 w-4" />
                   Back
-                </Button>
+                </Button>)}
                 <Button type="submit" className="flex-1" size="lg">
-                  Next: Admin Account
+                  Next: Owner account
                   <ArrowRight className="ml-2 h-4 w-4" />
                 </Button>
               </div>
@@ -1296,43 +1281,9 @@ function RegisterShopContent() {
             </form>
           ) : step === 3 ? (
             <form onSubmit={handleAdminSubmit} className="space-y-5">
-              {/* Google signup promoted as primary option */}
-              {!isGoogleFlow && googleConfigured && (
-                <>
-                  <div className="space-y-3">
-                    <Button
-                      type="button"
-                      className="w-full flex items-center justify-center gap-3 h-12 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 shadow-sm dark:bg-gray-800 dark:hover:bg-gray-700 dark:text-gray-200 dark:border-gray-600"
-                      onClick={() => loginWithGoogle()}
-                    >
-                      <svg className="h-5 w-5" viewBox="0 0 24 24">
-                        <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                        <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                        <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
-                        <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
-                      </svg>
-                      <span className="font-medium">Continue with Google</span>
-                    </Button>
-                    <p className="text-center text-xs text-muted-foreground flex items-center justify-center gap-1.5">
-                      <svg className="h-3.5 w-3.5 text-green-500" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z" /></svg>
-                      Recommended &mdash; no password needed, faster setup
-                    </p>
-                  </div>
-
-                  <div className="relative">
-                    <div className="absolute inset-0 flex items-center">
-                      <span className="w-full border-t border-border" />
-                    </div>
-                    <div className="relative flex justify-center text-xs uppercase">
-                      <span className="bg-background px-2 text-muted-foreground">Or register with email</span>
-                    </div>
-                  </div>
-                </>
-              )}
-
               <div className="flex items-center gap-2 text-primary mb-4">
                 <User className="h-5 w-5" />
-                <h3 className="font-semibold">Admin Account</h3>
+                <h3 className="font-semibold">Owner account</h3>
               </div>
 
               {/* Google Profile Banner */}
@@ -1464,7 +1415,7 @@ function RegisterShopContent() {
               </div>
 
               {/* Selected Plan Reminder */}
-              {selectedPlan && (
+              {!FREE_MODE && selectedPlan && (
                 <div className="p-3 bg-muted rounded-lg flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Crown className="h-4 w-4 text-primary" />

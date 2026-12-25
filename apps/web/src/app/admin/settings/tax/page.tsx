@@ -152,7 +152,7 @@ export default function TaxSettingsPage() {
           <div>
             <h1 className="text-3xl font-bold">Tax Settings</h1>
             <p className="text-muted-foreground">
-              Configure VAT and tax settings for your shop
+              Manage the tax policy for your shop
             </p>
           </div>
         </div>
@@ -160,18 +160,18 @@ export default function TaxSettingsPage() {
         {/* VAT Configuration Card */}
         <Card className="mb-6">
           <CardHeader>
-            <CardTitle>VAT Configuration</CardTitle>
+            <CardTitle>Shop tax configuration</CardTitle>
             <CardDescription>
-              Configure Value Added Tax (VAT) for Kenya
+              Choose the applicable tax and how your product prices include it.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
             {/* Enable VAT Toggle */}
             <div className="flex items-center justify-between p-4 rounded-lg border">
               <div>
-                <Label className="text-base font-semibold">Enable VAT</Label>
+                <Label className="text-base font-semibold">Enable tax calculation</Label>
                 <p className="text-sm text-muted-foreground mt-1">
-                  Turn VAT on or off for your shop
+                  Only enable when applicable to your business. Disabled means SmartDuka does not calculate tax, not that your business is tax exempt.
                 </p>
               </div>
               <input
@@ -190,10 +190,10 @@ export default function TaxSettingsPage() {
             {/* VAT Rate Input */}
             <div>
               <Label htmlFor="vat-rate" className="text-base font-semibold">
-                VAT Rate (%)
+                Tax rate (%)
               </Label>
               <p className="text-sm text-muted-foreground mb-2">
-                Enter the VAT rate as a percentage (0-100)
+                Enter the rate applicable to your business (0–100%)
               </p>
               <div className="flex gap-2">
                 <Input
@@ -379,11 +379,9 @@ export default function TaxSettingsPage() {
             </div>
 
             <div>
-              <h4 className="font-semibold mb-2">Kenya VAT Information</h4>
+              <h4 className="font-semibold mb-2">Your responsibilities</h4>
               <p className="text-muted-foreground">
-                Kenya's standard VAT rate is 16%. Some items are zero-rated or
-                exempt. You can mark specific products as tax-exempt in the product
-                settings.
+                The shop owner must determine applicable taxes, exemptions, registration and invoicing obligations. SmartDuka calculates tax from your settings; it does not determine your liability or automatically submit tax returns. Review applicable requirements with your tax authority or adviser.
               </p>
             </div>
           </CardContent>

@@ -1,7 +1,8 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
-import { SmartDukaLogo } from '@/components/brand/smartduka-logo';
+import { SmartDukaLogo, SmartDukaWordmark } from '@/components/brand/smartduka-logo';
 
 interface CartLoaderProps {
   title?: string;
@@ -12,10 +13,8 @@ interface CartLoaderProps {
   className?: string;
 }
 
-/**
- * Canonical SmartDuka loader. The approved premium app mark remains still
- * and legible while a thin outer arc communicates progress. All auth/page/
- * checkout/stock loading surfaces inherit the same identity automatically.
+/** One brand mark and one independent, indeterminate activity indicator.
+ * No invented percentages, color-changing marks or stacked splash animations.
  */
 export function CartLoader({
   title,
@@ -25,51 +24,53 @@ export function CartLoader({
   size = 'md',
   className,
 }: CartLoaderProps) {
-  const dimensions = {
-    sm: { outer: 'h-10 w-10', logo: 'xs' },
-    md: { outer: 'h-16 w-16', logo: 'lg' },
-    lg: { outer: 'h-24 w-24', logo: 'xl' },
-  } as const;
-  const current = dimensions[size];
-  const mark = (
-    <div className={cn('relative flex items-center justify-center', current.outer)} aria-hidden="true">
-      <div className="absolute inset-0 rounded-full bg-orange-500/10 blur-xl" />
-      <div className="absolute inset-0 rounded-full border-[3px] border-orange-500/15 border-t-orange-500 motion-safe:animate-spin" />
-      <SmartDukaLogo size={current.logo} markOnly className="relative" />
-    </div>
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!fullScreen) return;
+    const timer = window.setTimeout(() => setSlow(true), 6000);
+    return () => window.clearTimeout(timer);
+  }, [fullScreen]);
+  const message = title || 'Loading SmartDuka';
+  const ring = (
+    <span
+      data-smartduka-spinner
+      aria-hidden="true"
+      className={cn(
+        'inline-block shrink-0 rounded-full border-2 border-primary/20 border-t-primary motion-safe:animate-spin',
+        fullScreen ? 'h-7 w-7' : size === 'sm' ? 'h-5 w-5' : size === 'lg' ? 'h-10 w-10 border-[3px]' : 'h-7 w-7',
+      )}
+    />
   );
-
   if (fullScreen) {
     return (
       <div
+        data-smartduka-loader="screen"
         role="status"
         aria-live="polite"
-        aria-label={title || 'Loading SmartDuka'}
-        className={cn(
-          'fixed inset-0 z-50 flex items-center justify-center',
-          transparent ? 'bg-background/70' : 'bg-background/95',
-          'backdrop-blur-sm',
-          className,
-        )}
+        className={cn('fixed inset-0 z-50 grid place-items-center overflow-y-auto p-6',
+          transparent ? 'bg-background/90' : 'bg-background',
+          className)}
       >
-        <div className="flex flex-col items-center gap-4 px-4 text-center">
-          {mark}
-          {title && <p className="text-sm font-semibold text-foreground">{title}</p>}
-          {description && <p className="text-xs text-muted-foreground">{description}</p>}
+        <div className="flex w-full max-w-xs flex-col items-center text-center">
+          <SmartDukaLogo markOnly size="xl" />
+          <div className="mt-5 text-2xl sm:text-3xl"><SmartDukaWordmark /></div>
+          <p className="mt-2 text-sm text-muted-foreground">Point of sale &amp; inventory</p>
+          <div className="mt-9 flex flex-col items-center gap-3">
+            {ring}
+            <p className="text-sm font-semibold text-foreground">{message}</p>
+            <p className="min-h-[2.5rem] max-w-[18rem] text-sm leading-relaxed text-muted-foreground">
+              {slow ? 'This is taking a little longer than usual. Thank you for your patience.' : description || 'Getting things ready.'}
+            </p>
+          </div>
         </div>
       </div>
     );
   }
-
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      aria-label={title || 'Loading SmartDuka'}
-      className={cn('flex flex-col items-center justify-center gap-3 py-10', className)}
-    >
-      {mark}
-      {title && <p className="text-sm font-semibold text-foreground">{title}</p>}
+    <div data-smartduka-loader="inline" role="status" aria-live="polite" aria-label={message}
+      className={cn('flex flex-col items-center justify-center gap-3 py-8', className)}>
+      {ring}
+      {title && <p className="text-sm font-medium text-foreground">{title}</p>}
       {description && <p className="text-xs text-muted-foreground">{description}</p>}
     </div>
   );

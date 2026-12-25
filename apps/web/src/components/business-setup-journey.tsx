@@ -41,7 +41,7 @@ export function BusinessSetupJourney({ journey, loading, error, retry, branchRea
               <span className="text-xs text-muted-foreground">{s.done === true ? 'Confirmed' : s.done === null ? 'Not available' : 'To do'}</span>
             </li>)}
           </ol>
-          {!journey.approved && <p className="mt-4 text-sm text-muted-foreground">Complete business verification before accepting sales.</p>}
+          {!journey.approved && <p className="mt-4 text-sm text-muted-foreground">Workspace access is not yet active. Contact support if you need assistance.</p>}
           {journey.approved && current?.id === 'sale' && !branchReady && <p className="mt-4 text-sm text-muted-foreground">Select your operating branch and check available stock before selling.</p>}
           {href && <Link href={href} className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">{current?.id === 'product' ? 'Add product' : current?.id === 'sale' ? 'Open POS' : 'Review reconciliation'}<ArrowRight aria-hidden="true" className="h-4 w-4" /></Link>}
         </>}

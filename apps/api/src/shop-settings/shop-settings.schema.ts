@@ -8,21 +8,21 @@ export class ShopSettings extends Document {
 
   @Prop({
     type: {
-      enabled: { type: Boolean, default: true },
-      rate: { type: Number, default: 0.16 }, // 16% for Kenya
-      name: { type: String, default: 'VAT' },
-      description: { type: String, default: 'Value Added Tax (16%)' },
-      appliedByDefault: { type: Boolean, default: true },
+      enabled: { type: Boolean, default: false },
+      rate: { type: Number, default: 0 },
+      name: { type: String, default: 'Tax' },
+      description: { type: String, default: 'Tax not configured' },
+      appliedByDefault: { type: Boolean, default: false },
       // QUALITY-CORE1: tax-inclusive pricing — shelf prices already contain
       // the tax; checkout adds nothing and the tax portion is extracted.
       inclusive: { type: Boolean, default: false },
     },
     default: {
-      enabled: true,
-      rate: 0.16,
-      name: 'VAT',
-      description: 'Value Added Tax (16%)',
-      appliedByDefault: true,
+      enabled: false,
+      rate: 0,
+      name: 'Tax',
+      description: 'Tax not configured',
+      appliedByDefault: false,
       inclusive: false,
     },
   })

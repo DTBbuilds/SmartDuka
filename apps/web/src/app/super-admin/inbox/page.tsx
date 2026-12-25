@@ -31,6 +31,8 @@ import {
   Conversation,
   Message,
   getSuperAdminConversations,
+  getSupportEmailHealth,
+  SupportEmailHealth,
   sendSuperAdminMessage,
   getSuperAdminMessages,
   markSuperAdminMessagesRead,
@@ -48,6 +50,20 @@ function SuperAdminInboxContent() {
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [newMessage, setNewMessage] = useState('');
+  const [listError, setListError] = useState(false);
+  const [emailHealth, setEmailHealth] = useState<SupportEmailHealth | null>(null);
+  const [healthError, setHealthError] = useState(false);
+  const [threadError, setThreadError] = useState(false);
+  const selection = useRef<string | null>(null);
+  const requestVersion = useRef(0);
+  const sendLock = useRef(false);
+  const listLock = useRef(false);
+  const deepLinkHandled = useRef(false);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPages, setHistoryPages] = useState(1);
+  const historyPageRef = useRef(1);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
@@ -55,51 +71,105 @@ function SuperAdminInboxContent() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    const refresh = async () => {
+      if (document.hidden) return;
+      try {
+        const value = await getSupportEmailHealth(token);
+        if (active) { setEmailHealth(value); setHealthError(false); }
+      } catch { if (active) setHealthError(true); }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 30000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [token]);
+
   // Load conversations
   const loadConversations = useCallback(async () => {
-    if (!token) return;
+    if (!token || listLock.current) return;
+    listLock.current = true;
     try {
       const data = await getSuperAdminConversations(token, {
+        page, limit: 20,
         status: statusFilter !== 'all' ? statusFilter : undefined,
         priority: priorityFilter !== 'all' ? priorityFilter : undefined,
       });
       setConversations(data.conversations);
+      setPages(data.pages || 1);
+      setListError(false);
     } catch (err: any) {
-      toast({ type: 'error', title: 'Failed to load conversations', message: err.message });
+      setListError(true);
     } finally {
       setLoading(false);
+      listLock.current = false;
     }
-  }, [token, statusFilter, priorityFilter, toast]);
+  }, [token, page, statusFilter, priorityFilter, toast]);
 
   useEffect(() => {
     loadConversations();
   }, [loadConversations]);
 
-  // Load messages for selected conversation
-  const loadMessages = useCallback(async (conversationId: string) => {
-    if (!token) return;
-    setMessagesLoading(true);
+  const chooseConversation = (conversation: Conversation | null) => {
+    selection.current = conversation?._id ?? null;
+    requestVersion.current++;
+    setSelectedConversation(conversation);
+    setMessages([]);
+    historyPageRef.current = 1;
+    setHistoryPage(1);
+    setHistoryPages(1);
+    setNewMessage('');
+    setThreadError(false);
+  };
+
+  const loadMessages = useCallback(async (conversationId: string, silent = false) => {
+    if (!token || sendLock.current || selection.current !== conversationId) return;
+    const version = ++requestVersion.current;
+    if (!silent) setMessagesLoading(true);
     try {
-      const data = await getSuperAdminMessages(token, conversationId);
-      setMessages(data.messages);
-      // Mark as read
-      await markSuperAdminMessagesRead(token, conversationId);
-      // Update local unread count
-      setConversations(prev => 
-        prev.map(c => c._id === conversationId ? { ...c, unreadCountSuperAdmin: 0 } : c)
-      );
-    } catch (err: any) {
-      toast({ type: 'error', title: 'Failed to load messages', message: err.message });
+      const data = await getSuperAdminMessages(token, conversationId, { page: historyPageRef.current });
+      if (version !== requestVersion.current || selection.current !== conversationId) return;
+      setMessages(previous => previous.length === data.messages.length && previous.every((m,i) => m._id === data.messages[i]._id && m.status === data.messages[i].status && m.supportEmailState === data.messages[i].supportEmailState) ? previous : data.messages);
+      setSelectedConversation(data.conversation);
+      setHistoryPages(data.pages || 1);
+      setThreadError(false);
+      if (historyPageRef.current === 1 && !document.hidden && data.conversation.unreadCountSuperAdmin > 0) {
+        await markSuperAdminMessagesRead(token, conversationId);
+        if (selection.current === conversationId) setConversations(prev => prev.map(c => c._id === conversationId ? { ...c, unreadCountSuperAdmin: 0 } : c));
+      }
+    } catch {
+      if (version === requestVersion.current) setThreadError(true);
     } finally {
-      setMessagesLoading(false);
+      if (version === requestVersion.current) setMessagesLoading(false);
     }
-  }, [token, toast]);
+  }, [token]);
 
   useEffect(() => {
-    if (selectedConversation) {
-      loadMessages(selectedConversation._id);
-    }
-  }, [selectedConversation, loadMessages]);
+    if (selectedConversation?._id) void loadMessages(selectedConversation._id);
+  }, [selectedConversation?._id, loadMessages]);
+
+  // Authenticated HTTP polling instead of trusting socket room claims.
+  useEffect(() => {
+    const refresh = () => {
+      if (document.hidden) return;
+      void loadConversations();
+      if (selection.current && historyPageRef.current === 1) void loadMessages(selection.current, true);
+    };
+    const interval = window.setInterval(refresh, 15000);
+    window.addEventListener('focus', refresh);
+    return () => { window.clearInterval(interval); window.removeEventListener('focus', refresh); };
+  }, [loadConversations, loadMessages]);
+
+  useEffect(() => {
+    if (!token || deepLinkHandled.current) return;
+    const id = new URLSearchParams(window.location.search).get('conversation');
+    if (!id || !/^[0-9a-f]{24}$/i.test(id)) return;
+    deepLinkHandled.current = true;
+    void getSuperAdminMessages(token, id).then(data => {
+      if (!selection.current) chooseConversation(data.conversation);
+    }).catch(() => toast({ type: 'error', title: 'Ticket unavailable', message: 'Sign in with the correct account or open your support list.' }));
+  }, [token, toast]);
 
   // Scroll to bottom when messages change
   useEffect(() => {
@@ -108,7 +178,9 @@ function SuperAdminInboxContent() {
 
   // Send message
   const handleSendMessage = async () => {
-    if (!token || !selectedConversation || !newMessage.trim()) return;
+    if (!token || !selectedConversation || !newMessage.trim() || sendLock.current) return;
+    sendLock.current = true;
+    requestVersion.current++;
     
     setSending(true);
     try {
@@ -116,8 +188,10 @@ function SuperAdminInboxContent() {
         conversationId: selectedConversation._id,
         content: newMessage.trim(),
       });
-      setMessages(prev => [...prev, message]);
-      setNewMessage('');
+      if (selection.current === selectedConversation._id) {
+        setMessages(prev => prev.some(m => m._id === message._id) ? prev : [...prev, message]);
+        setNewMessage('');
+      }
       inputRef.current?.focus();
       
       // Update conversation preview
@@ -131,7 +205,10 @@ function SuperAdminInboxContent() {
     } catch (err: any) {
       toast({ type: 'error', title: 'Failed to send message', message: err.message });
     } finally {
+      sendLock.current = false;
       setSending(false);
+      if (selection.current) void loadMessages(selection.current, true);
+      void loadConversations();
     }
   };
 
@@ -194,7 +271,7 @@ function SuperAdminInboxContent() {
     <main className="bg-background min-h-screen">
       <ToastContainer toasts={toasts} onDismiss={dismiss} />
       
-      <div className="p-6">
+      <div className="p-3 sm:p-6">
         {/* Header */}
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-3">
@@ -204,12 +281,28 @@ function SuperAdminInboxContent() {
             <div>
               <h1 className="text-2xl font-bold">Support Inbox</h1>
               <p className="text-sm text-muted-foreground">
-                Manage shop support conversations
+                Manage support requests, follow-ups and replies
               </p>
             </div>
           </div>
         </div>
 
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>Counts below reflect the current page and filters.</span><a href="/super-admin/support" className="underline">Legacy formal tickets</a><Button variant="outline" size="sm" onClick={loadConversations}>Refresh</Button></div>
+        <section aria-label="Support email health" className="mb-4 rounded-xl border bg-card p-4">
+          <h2 className="font-semibold">Email notification health</h2>
+          {healthError ? <p role="alert" className="text-sm text-destructive">Unable to confirm notification health. Check again before relying on email alerts.</p> : !emailHealth ? <p className="text-sm text-muted-foreground">Checking notification health…</p> : <>
+            <p className="mt-1 text-sm">{!emailHealth.enabled ? 'Email notifications are disabled.' : !emailHealth.recipientConfigured || !emailHealth.providerReady ? 'Email notifications are configured incompletely. Review settings.' : 'Email worker enabled; recipient and provider configured. Actual delivery requires provider evidence.'}</p>
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 text-sm">
+              {[
+                ['Queued / sending', (emailHealth.counts.queued || 0) + (emailHealth.counts.sending || 0)],
+                ['Provider accepted', emailHealth.counts.accepted || 0],
+                ['Reported delivered', emailHealth.counts.delivered || 0],
+                ['Needs review', (emailHealth.counts.unconfirmed || 0) + (emailHealth.counts.failed || 0)],
+              ].map(([label, value]) => <div key={label} className="min-w-0 rounded-lg bg-muted p-2"><p className="text-xs text-muted-foreground">{label}</p><p className="text-lg font-semibold">{value}</p></div>)}
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">Checked {new Date(emailHealth.asOf).toLocaleString()} · <a href="/super-admin/emails" className="underline">Email audit log</a></p>
+          </>}
+        </section>
         {/* Stats */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
           <Card>
@@ -254,15 +347,15 @@ function SuperAdminInboxContent() {
         </div>
 
         {/* Main Content */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 h-[calc(100vh-320px)]">
+        <div className="grid min-w-0 grid-cols-1 lg:grid-cols-3 gap-3 lg:gap-6 lg:min-h-[560px] lg:h-[calc(100dvh-300px)]">
           {/* Conversations List */}
-          <Card className="lg:col-span-1 flex flex-col overflow-hidden">
+          <Card className={cn("lg:col-span-1 min-w-0 min-h-0 flex-col overflow-hidden max-h-[65dvh] lg:max-h-none", selectedConversation ? "hidden lg:flex" : "flex")}>
             <CardHeader className="pb-3 flex-shrink-0">
               <div className="space-y-2">
                 <div className="relative">
                   <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                   <Input
-                    placeholder="Search..."
+                    placeholder="Search this page…"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className="pl-10"
@@ -271,7 +364,7 @@ function SuperAdminInboxContent() {
                 <div className="flex gap-2">
                   <select
                     value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value)}
+                    onChange={(e) => { setPage(1); setStatusFilter(e.target.value); }}
                     className="flex-1 px-2 py-1 border rounded text-xs bg-background"
                   >
                     <option value="all">All Status</option>
@@ -281,7 +374,7 @@ function SuperAdminInboxContent() {
                   </select>
                   <select
                     value={priorityFilter}
-                    onChange={(e) => setPriorityFilter(e.target.value)}
+                    onChange={(e) => { setPage(1); setPriorityFilter(e.target.value); }}
                     className="flex-1 px-2 py-1 border rounded text-xs bg-background"
                   >
                     <option value="all">All Priority</option>
@@ -293,6 +386,7 @@ function SuperAdminInboxContent() {
               </div>
             </CardHeader>
             <CardContent className="flex-1 overflow-y-auto p-0">
+              {listError && <div role="alert" className="p-3 text-sm text-destructive">Support list unavailable. <button type="button" onClick={loadConversations} className="underline">Retry</button></div>}
               {loading ? (
                 <div className="p-4 text-center text-muted-foreground">Loading...</div>
               ) : filteredConversations.length === 0 ? (
@@ -305,10 +399,10 @@ function SuperAdminInboxContent() {
                   {filteredConversations.map((conversation) => (
                     <button
                       key={conversation._id}
-                      onClick={() => setSelectedConversation(conversation)}
+                      onClick={() => chooseConversation(conversation)}
                       className={cn(
-                        'w-full p-4 text-left hover:bg-accent transition-colors',
-                        selectedConversation?._id === conversation._id && 'bg-accent'
+                        'w-full p-4 text-left hover:bg-muted transition-colors',
+                        selectedConversation?._id === conversation._id && 'bg-primary/10 border-l-4 border-primary'
                       )}
                     >
                       <div className="flex items-start gap-3">
@@ -339,35 +433,37 @@ function SuperAdminInboxContent() {
                 </div>
               )}
             </CardContent>
+          <div className="flex items-center justify-between border-t p-2 text-xs"><Button variant="ghost" size="sm" disabled={page<=1} onClick={() => setPage(p=>p-1)}>Previous</Button><span>Page {page} of {pages}</span><Button variant="ghost" size="sm" disabled={page>=pages} onClick={() => setPage(p=>p+1)}>Next</Button></div>
           </Card>
 
           {/* Chat Area */}
-          <Card className="lg:col-span-2 flex flex-col overflow-hidden">
+          <Card className={cn("lg:col-span-2 min-w-0 min-h-[60dvh] flex-col overflow-hidden", selectedConversation ? "flex" : "hidden lg:flex")}>
             {selectedConversation ? (
               <>
                 {/* Chat Header */}
                 <CardHeader className="pb-3 flex-shrink-0 border-b">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
                       <Button
                         variant="ghost"
                         size="icon"
                         className="lg:hidden"
-                        onClick={() => setSelectedConversation(null)}
+                        onClick={() => chooseConversation(null)}
                       >
                         <ArrowLeft className="h-4 w-4" />
                       </Button>
                       <div>
-                        <CardTitle className="text-lg">{selectedConversation.subject}</CardTitle>
-                        <CardDescription className="flex items-center gap-2">
+                        <CardTitle className="text-base sm:text-lg break-words [overflow-wrap:anywhere]">{selectedConversation.subject}</CardTitle>
+                        <CardDescription className="flex flex-wrap items-center gap-2">
                           <span className={cn('w-2 h-2 rounded-full', getStatusColor(selectedConversation.status))} />
                           <span className="capitalize">{selectedConversation.status}</span>
                           <span>•</span>
                           <span className="capitalize">{selectedConversation.type}</span>
+                          <a className="underline text-primary" href={'/super-admin/shops/' + selectedConversation.shopId}>View shop</a>
                         </CardDescription>
                       </div>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       {selectedConversation.status === 'open' && (
                         <Button size="sm" variant="outline" onClick={() => handleUpdateStatus('pending')}>
                           Mark Pending
@@ -383,7 +479,13 @@ function SuperAdminInboxContent() {
                 </CardHeader>
 
                 {/* Messages */}
-                <CardContent className="flex-1 overflow-y-auto p-4 space-y-4">
+                <CardContent className="flex-1 min-h-0 max-h-[55dvh] lg:max-h-none overflow-y-auto p-3 sm:p-4 space-y-4">
+                  {threadError && <p role="alert" className="text-sm text-destructive">Could not refresh messages. <button className="underline" onClick={() => selectedConversation && loadMessages(selectedConversation._id)}>Retry</button></p>}
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
+                    <Button variant="ghost" size="sm" disabled={historyPage >= historyPages} onClick={() => { if (selection.current) { historyPageRef.current++; setHistoryPage(historyPageRef.current); void loadMessages(selection.current); } }}>Older messages</Button>
+                    <span>History {historyPage} / {historyPages}</span>
+                    <Button variant="ghost" size="sm" disabled={historyPage <= 1} onClick={() => { if (selection.current) { historyPageRef.current--; setHistoryPage(historyPageRef.current); void loadMessages(selection.current); } }}>Newer messages</Button>
+                  </div>
                   {messagesLoading ? (
                     <div className="text-center text-muted-foreground py-8">Loading messages...</div>
                   ) : messages.length === 0 ? (
@@ -402,18 +504,19 @@ function SuperAdminInboxContent() {
                       >
                         <div
                           className={cn(
-                            'max-w-[80%] rounded-lg px-4 py-2',
+                            'min-w-0 max-w-[90%] sm:max-w-[80%] rounded-xl px-4 py-2',
                             message.senderType === 'super_admin'
                               ? 'bg-primary text-primary-foreground'
                               : message.senderType === 'system'
                               ? 'bg-muted text-muted-foreground text-center w-full'
-                              : 'bg-accent'
+                              : 'bg-muted text-foreground'
                           )}
                         >
                           {message.senderType === 'admin' && (
-                            <p className="text-xs font-medium mb-1 text-primary">Shop Admin</p>
+                            <p className="text-xs font-semibold mb-1 text-foreground">Shop owner</p>
                           )}
-                          <p className="text-sm whitespace-pre-wrap">{message.content}</p>
+                          <p className="text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{message.content}</p>
+                          {message.supportEmailState && <p className="mt-1 text-xs opacity-80">Email: {message.supportEmailState === "accepted" ? "provider accepted" : message.supportEmailState === "delivered" ? "provider reports delivered" : message.supportEmailState === "unconfirmed" || message.supportEmailState === "failed" ? "needs review" : message.supportEmailState}</p>}
                           <div className="flex items-center justify-end gap-1 mt-1">
                             <span className="text-xs opacity-70">
                               {formatTime(message.createdAt)}
@@ -434,15 +537,18 @@ function SuperAdminInboxContent() {
                   <div className="flex gap-2">
                     <Input
                       ref={inputRef}
+                      maxLength={10000}
+                      aria-label="Support message"
                       placeholder="Type your reply..."
                       value={newMessage}
                       onChange={(e) => setNewMessage(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
-                      disabled={sending || selectedConversation.status === 'closed'}
+                      disabled={sending || historyPage !== 1 || selectedConversation.status === 'closed'}
                     />
                     <Button
+                      aria-label="Send support message"
                       onClick={handleSendMessage}
-                      disabled={!newMessage.trim() || sending || selectedConversation.status === 'closed'}
+                      disabled={!newMessage.trim() || sending || historyPage !== 1 || selectedConversation.status === 'closed'}
                     >
                       <Send className="h-4 w-4" />
                     </Button>

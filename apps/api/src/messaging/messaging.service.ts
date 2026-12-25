@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Conversation, ConversationDocument } from './schemas/conversation.schema';
@@ -18,6 +18,8 @@ export class MessagingService {
     userId: string,
     dto: CreateConversationDto,
   ): Promise<ConversationDocument> {
+    if (!Types.ObjectId.isValid(shopId) || !Types.ObjectId.isValid(userId)) throw new ForbiddenException('Shop account required');
+    if (!dto.subject?.trim() || !dto.initialMessage?.trim()) throw new BadRequestException('Subject and message required');
     const conversation = new this.conversationModel({
       shopId: new Types.ObjectId(shopId),
       adminUserId: new Types.ObjectId(userId),
@@ -25,7 +27,7 @@ export class MessagingService {
       type: dto.type || 'general',
       priority: dto.priority || 'normal',
       status: 'open',
-      unreadCountSuperAdmin: dto.initialMessage ? 1 : 0,
+      unreadCountSuperAdmin: 0,
     });
 
     const saved = await conversation.save();
@@ -38,7 +40,7 @@ export class MessagingService {
       });
     }
 
-    return saved;
+    return (await this.conversationModel.findById(saved._id)) ?? saved;
   }
 
   // Send a message
@@ -48,6 +50,8 @@ export class MessagingService {
     senderType: 'admin' | 'super_admin',
     dto: SendMessageDto,
   ): Promise<MessageDocument> {
+    if (!Types.ObjectId.isValid(dto.conversationId) || !Types.ObjectId.isValid(senderId)) throw new BadRequestException('Invalid message identity');
+    if (!dto.content?.trim()) throw new BadRequestException('Message required');
     const conversation = await this.conversationModel.findById(dto.conversationId);
     if (!conversation) {
       throw new NotFoundException('Conversation not found');
@@ -58,6 +62,7 @@ export class MessagingService {
       throw new ForbiddenException('Access denied to this conversation');
     }
 
+    if (conversation.status === 'closed') throw new BadRequestException('This ticket is closed');
     const message = new this.messageModel({
       conversationId: new Types.ObjectId(dto.conversationId),
       senderId: new Types.ObjectId(senderId),
@@ -65,6 +70,7 @@ export class MessagingService {
       content: dto.content,
       attachments: dto.attachments || [],
       status: 'sent',
+      supportEmailState: 'queued',
     });
 
     const saved = await message.save();
@@ -74,7 +80,7 @@ export class MessagingService {
       lastMessageId: saved._id,
       lastMessageAt: new Date(),
       lastMessagePreview: dto.content.substring(0, 100),
-      status: conversation.status === 'resolved' ? 'open' : conversation.status,
+      status: senderType === 'admin' && ['resolved', 'pending'].includes(conversation.status) ? 'open' : conversation.status,
     };
 
     // Increment unread count for the other party
@@ -94,7 +100,9 @@ export class MessagingService {
     shopId: string,
     options: { status?: string; page?: number; limit?: number } = {},
   ) {
-    const { status, page = 1, limit = 20 } = options;
+    const { status } = options;
+    const page = Math.max(1, Math.min(10000, Number.isSafeInteger(options.page) ? options.page! : 1));
+    const limit = Math.max(1, Math.min(100, Number.isSafeInteger(options.limit) ? options.limit! : 20));
     const query: any = { shopId: new Types.ObjectId(shopId) };
     if (status) query.status = status;
 
@@ -115,7 +123,9 @@ export class MessagingService {
   async getSuperAdminConversations(
     options: { status?: string; priority?: string; page?: number; limit?: number } = {},
   ) {
-    const { status, priority, page = 1, limit = 20 } = options;
+    const { status, priority } = options;
+    const page = Math.max(1, Math.min(10000, Number.isSafeInteger(options.page) ? options.page! : 1));
+    const limit = Math.max(1, Math.min(100, Number.isSafeInteger(options.limit) ? options.limit! : 20));
     const query: any = {};
     if (status) query.status = status;
     if (priority) query.priority = priority;
@@ -141,7 +151,8 @@ export class MessagingService {
     shopId?: string,
     options: { page?: number; limit?: number } = {},
   ) {
-    const { page = 1, limit = 50 } = options;
+    const page = Math.max(1, Math.min(10000, Number.isSafeInteger(options.page) ? options.page! : 1));
+    const limit = Math.max(1, Math.min(100, Number.isSafeInteger(options.limit) ? options.limit! : 50));
 
     const conversation = await this.conversationModel.findById(conversationId);
     if (!conversation) {
@@ -149,7 +160,7 @@ export class MessagingService {
     }
 
     // Verify access
-    if (userType === 'admin' && shopId && conversation.shopId.toString() !== shopId) {
+    if (userType === 'admin' && (!shopId || conversation.shopId.toString() !== shopId)) {
       throw new ForbiddenException('Access denied');
     }
 
@@ -181,12 +192,14 @@ export class MessagingService {
     conversationId: string,
     userId: string,
     userType: 'admin' | 'super_admin',
+    shopId?: string,
   ) {
     const conversation = await this.conversationModel.findById(conversationId);
     if (!conversation) {
       throw new NotFoundException('Conversation not found');
     }
 
+    if (userType === 'admin' && (!shopId || conversation.shopId.toString() !== shopId)) throw new ForbiddenException('Access denied');
     // Mark all unread messages from the other party as read
     const otherSenderType = userType === 'admin' ? 'super_admin' : 'admin';
     await this.messageModel.updateMany(
@@ -204,7 +217,8 @@ export class MessagingService {
 
     // Reset unread count
     const updateField = userType === 'admin' ? 'unreadCountAdmin' : 'unreadCountSuperAdmin';
-    await this.conversationModel.findByIdAndUpdate(conversationId, { [updateField]: 0 });
+    // Do not erase a newer message's unread count if it arrived during this read.
+    await this.conversationModel.updateOne({ _id: conversation._id, lastMessageId: conversation.lastMessageId ?? null }, { $set: { [updateField]: 0 } });
 
     return { success: true };
   }
@@ -239,6 +253,7 @@ export class MessagingService {
 
   // Get unread counts
   async getUnreadCount(userId: string, userType: 'admin' | 'super_admin', shopId?: string) {
+    if (userType === 'admin' && !shopId) throw new ForbiddenException('Shop account required');
     if (userType === 'admin' && shopId) {
       const result = await this.conversationModel.aggregate([
         { $match: { shopId: new Types.ObjectId(shopId) } },

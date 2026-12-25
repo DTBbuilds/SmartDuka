@@ -39,7 +39,6 @@ interface MpesaConfig {
   isConfigured: boolean;
   isVerified: boolean;
   hasCredentials: boolean;
-  consumerKey?: string;
   enabled?: boolean;
   verificationStatus?: 'pending' | 'verified' | 'failed';
   lastTestedAt?: string;
@@ -93,7 +92,7 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
           consumerSecret: '',
           passkey: '',
           accountPrefix: data.accountPrefix || '',
-          enabled: data.isShopSpecific || false,
+          enabled: data.enabled === true,
         });
       }
     } catch (error) {
@@ -163,7 +162,7 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
       const data = verifyText ? JSON.parse(verifyText) : {};
       
       if (data.success) {
-        onMessage({ type: "success", text: "M-Pesa credentials verified successfully!" });
+        onMessage({ type: "success", text: "Safaricom accepted the API credentials. This does not verify settlement to the Till or Paybill." });
       } else {
         onMessage({ type: "error", text: data.message || "Credential verification failed" });
       }
@@ -292,7 +291,7 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
             <p className="text-xs text-muted-foreground mb-1">Status</p>
             <div className="flex items-center gap-1.5">
               {mpesaConfig.verificationStatus === 'verified' ? (
-                <p className="font-semibold text-sm text-green-600 flex items-center gap-1"><CheckCircle className="h-3.5 w-3.5" /> Verified</p>
+                <p className="font-semibold text-sm text-green-600 flex items-center gap-1"><CheckCircle className="h-3.5 w-3.5" /> API verified</p>
               ) : mpesaConfig.verificationStatus === 'failed' ? (
                 <p className="font-semibold text-sm text-red-600 flex items-center gap-1"><XCircle className="h-3.5 w-3.5" /> Failed</p>
               ) : mpesaConfig.hasCredentials ? (
@@ -398,9 +397,9 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
                   placeholder={mpesaConfig?.hasCredentials ? "••••••••••••" : "Enter consumer key"}
                   className="font-mono text-sm"
                 />
-                {mpesaConfig?.consumerKey && (
+                {mpesaConfig?.hasCredentials && (
                   <p className="text-[11px] text-muted-foreground">
-                    Current: {mpesaConfig.consumerKey} (leave blank to keep existing)
+                    Saved. Leave blank to keep the existing key.
                   </p>
                 )}
               </div>

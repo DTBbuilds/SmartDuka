@@ -20,6 +20,7 @@ import {
 import { MpesaReconciliationService } from './services/mpesa-reconciliation.service';
 import { OrderPaymentAuthorityService } from './services/order-payment-authority.service';
 import { HttpException } from '@nestjs/common';
+import { IsOptional, IsString } from 'class-validator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -33,6 +34,16 @@ import {
   RetryMpesaPaymentDto,
 } from './dto/mpesa.dto';
 import { UpdateMpesaConfigDto } from './dto/mpesa-config.dto';
+
+class LegacyMpesaInitiationDto extends InitiateMpesaPaymentDto {
+  @IsOptional()
+  @IsString()
+  orderNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+}
 
 /**
  * M-Pesa Payment Controller
@@ -211,13 +222,14 @@ export class MpesaController {
           dto.orderId,
         );
       return {
-        success: true,
+        success: !!existing?.checkoutRequestId,
         transactionId: existing?._id?.toString() || '',
         checkoutRequestId: existing?.checkoutRequestId,
+        expiresAt: existing?.expiresAt,
         status: 'PENDING' as any,
         message:
           'An M-Pesa payment is already awaiting customer confirmation for this order. Check payment status instead of retrying.',
-        errorCode: 'PAYMENT_ALREADY_PENDING',
+        errorCode: existing?.checkoutRequestId ? 'PAYMENT_ALREADY_PENDING' : 'MPESA_OUTCOME_UNKNOWN',
       };
     }
 
@@ -254,10 +266,20 @@ export class MpesaController {
         success: true,
         transactionId: result.transactionId || '',
         checkoutRequestId: result.checkoutRequestId,
+        expiresAt: result.expiresAt,
         status: 'PENDING' as any,
         message: `STK push sent. Enter your M-Pesa PIN to complete payment of KES ${claim.amount.toLocaleString()}.`,
       };
     } else {
+      if (result.unresolved) {
+        return {
+          success: false,
+          transactionId: result.transactionId || '',
+          status: 'PENDING' as any,
+          message: result.error || 'M-Pesa payment status is unknown. Do not retry.',
+          errorCode: 'MPESA_OUTCOME_UNKNOWN',
+        };
+      }
       // Definitive provider rejection → terminal failure transition.
       await this.orderPaymentAuthority.markIntentFailed(
         user.shopId,
@@ -337,7 +359,7 @@ export class MpesaController {
   async retryPayment(
     @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
-    @Body() dto: { newPhoneNumber?: string },
+    @Body() dto: RetryMpesaPaymentDto,
   ): Promise<MpesaPaymentResponseDto> {
     this.logger.log(`Retrying M-Pesa payment ${id} by user ${user.sub}`);
 
@@ -472,27 +494,18 @@ export class MpesaController {
   @Roles('admin')
   @Get('config')
   async getMpesaConfig(@CurrentUser() user: JwtPayload) {
-    const config = await this.mpesaMultiTenantService.getShopMpesaConfig(
-      user.shopId,
-    );
-
-    // Mask sensitive fields
+    const status = await this.mpesaMultiTenantService.getMpesaConfigStatus(user.shopId);
+    // Settings need only public configuration fields, not decrypted keys.
     return {
-      type: config.type,
-      shortCode: config.shortCode,
-      accountPrefix: config.accountPrefix,
-      callbackUrl: config.callbackUrl,
-      isConfigured: config.isConfigured,
-      isVerified: config.isVerified,
-      hasCredentials: !!(
-        config.consumerKey &&
-        config.consumerSecret &&
-        config.passkey
-      ),
-      // Don't expose actual keys
-      consumerKey: config.consumerKey
-        ? '****' + config.consumerKey.slice(-4)
-        : null,
+      type: status.type,
+      shortCode: status.shortCode,
+      accountPrefix: status.accountPrefix,
+      isConfigured: status.isConfigured,
+      isVerified: status.isVerified,
+      verificationStatus: status.verificationStatus,
+      lastTestedAt: status.lastTestedAt,
+      enabled: status.isEnabled,
+      hasCredentials: status.isConfigured,
     };
   }
 
@@ -554,94 +567,24 @@ export class MpesaController {
   @HttpCode(HttpStatus.OK)
   async initiatePaymentV2(
     @CurrentUser() user: JwtPayload,
-    @Body()
-    dto: {
-      phoneNumber: string;
-      amount: number;
-      orderId: string;
-      orderNumber: string;
-      description?: string;
-    },
+    @Body() dto: LegacyMpesaInitiationDto,
   ) {
     this.logger.warn(
       `[DEPRECATED] initiate-v2 called by shop ${user.shopId} - use /initiate instead`,
     );
 
-    // Redirect to main initiate endpoint logic
-    const mpesaStatus = await this.mpesaMultiTenantService.getMpesaConfigStatus(
-      user.shopId,
-    );
-
-    if (
-      !mpesaStatus.isConfigured ||
-      !mpesaStatus.isEnabled ||
-      !mpesaStatus.isVerified
-    ) {
-      return {
-        success: false,
-        error: mpesaStatus.message,
-        errorCode: !mpesaStatus.isConfigured
-          ? 'MPESA_NOT_CONFIGURED'
-          : !mpesaStatus.isEnabled
-            ? 'MPESA_DISABLED'
-            : 'MPESA_NOT_VERIFIED',
-      };
-    }
-
-    // P0-10C: same order authority + void interlock as /initiate. The
-    // client-supplied orderNumber is never trusted; dto.amount is checked
-    // against the server-authoritative allocation, not used for the charge.
-    const claim = await this.orderPaymentAuthority.claimExternalPaymentIntent(
-      user.shopId,
-      dto.orderId,
-      'mpesa',
-      { expectedAmount: dto.amount, amountUnit: 'major' },
-    );
-
-    if (!claim.claimed) {
-      const existing =
-        await this.mpesaMultiTenantService.getUnresolvedOrderTransaction(
-          user.shopId,
-          dto.orderId,
-        );
-      return {
-        success: true,
-        transactionId: existing?._id?.toString(),
-        checkoutRequestId: existing?.checkoutRequestId,
-        unresolved: true,
-        message:
-          'An M-Pesa payment is already awaiting customer confirmation for this order.',
-      };
-    }
-
-    let result: Awaited<ReturnType<MpesaMultiTenantService['initiateSTKPush']>>;
-    try {
-      result = await this.mpesaMultiTenantService.initiateSTKPush({
-        shopId: user.shopId,
-        phoneNumber: dto.phoneNumber,
-        amount: claim.amount,
-        orderId: dto.orderId,
-        orderNumber: claim.orderNumber,
-        description: dto.description,
-      });
-    } catch (err) {
-      if (err instanceof HttpException && err.getStatus() < 500) {
-        await this.orderPaymentAuthority.markIntentFailed(
-          user.shopId,
-          dto.orderId,
-          'mpesa',
-        );
-      }
-      throw err;
-    }
-    if (!result.success) {
-      await this.orderPaymentAuthority.markIntentFailed(
-        user.shopId,
-        dto.orderId,
-        'mpesa',
-      );
-    }
-    return result;
+    const result = await this.initiatePayment(user, {
+      phoneNumber: dto.phoneNumber,
+      amount: dto.amount,
+      orderId: dto.orderId,
+      transactionDesc: dto.description ?? dto.transactionDesc,
+    });
+    return {
+      ...result,
+      error: result.success ? undefined : result.message,
+      unresolved: result.errorCode === 'MPESA_OUTCOME_UNKNOWN' ||
+        result.errorCode === 'PAYMENT_ALREADY_PENDING',
+    };
   }
 
   /**

@@ -9,7 +9,7 @@ export function parseSetupJourney(value: unknown): SetupJourney {
 }
 export function setupSteps(journey: SetupJourney) {
   return [
-    { id:'approval', label:'Business approved', done:journey.approved },
+    { id:'approval', label:'Workspace active', done:journey.approved },
     { id:'product', label:'Add a product', done:journey.product },
     { id:'sale', label:'Record a completed paid sale', done:journey.paidSale },
     { id:'close', label:'Complete daily reconciliation', done:journey.reconciliation },

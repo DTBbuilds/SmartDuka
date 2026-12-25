@@ -32,7 +32,6 @@ import { ownerDailyFacts } from './owner-daily-facts';
 import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
 
 // Default tax rate (Kenya VAT) - used as fallback if shop settings not available
-const DEFAULT_TAX_RATE = 0.16;
 
 /**
  * QUALITY-CORE1 — tender reconciliation tolerance in major currency units.
@@ -167,22 +166,20 @@ export class SalesService {
       );
     }
 
-    // STEP 3: TAX AUTHORITY — derived from shop settings only.
-    // dto.taxRate is never trusted; the client cannot lower or change tax.
-    let shopSettings: any = null;
+    // Tax comes only from the tenant's persisted settings. An outage is
+    // not evidence of either a taxable or tax-free sale.
+    let shopSettings: any;
     try {
       shopSettings = await this.shopSettingsService.getByShopId(shopId);
-    } catch (error) {
-      this.logger.warn(
-        `Failed to get shop tax settings for ${shopId}, using default: ${error}`,
-      );
+    } catch {
+      throw new ServiceUnavailableException('Shop tax settings unavailable. Retry checkout.');
     }
-    // Settings unavailable → fail closed on the default rate; settings present
-    // but tax disabled → no tax. (Pre-QUALITY-CORE1 behavior preserved.)
-    const taxEnabled = !!shopSettings?.tax?.enabled || !shopSettings;
-    const baseTaxRate = taxEnabled
-      ? (shopSettings?.tax?.rate ?? DEFAULT_TAX_RATE)
-      : 0;
+    const policy = shopSettings?.tax;
+    if (typeof policy?.enabled !== 'boolean' || !Number.isFinite(policy.rate) || policy.rate < 0 || policy.rate > 1) {
+      throw new ServiceUnavailableException('Shop tax settings require review before checkout.');
+    }
+    const taxEnabled = policy.enabled;
+    const baseTaxRate = taxEnabled ? policy.rate : 0;
     // Tax-inclusive pricing: shelf prices already contain the tax; nothing is
     // added at checkout and the tax portion is extracted for reporting.
     const taxInclusive = taxEnabled && shopSettings?.tax?.inclusive === true;

@@ -7,6 +7,7 @@ import { ArrowLeft, AlertCircle, CheckCircle, Clock, Flag, Trash2 } from 'lucide
 import { useAuth } from '@/lib/auth-context';
 import { config } from '@/lib/config';
 import { AuthGuard } from '@/components/auth-guard';
+import { CustomerSuccessPanel } from '@/components/customer-success-panel';
 import { useToast } from '@/lib/use-toast';
 import { ToastContainer } from '@/components/toast-container';
 
@@ -206,16 +207,17 @@ function ShopDetailsContent() {
       <ToastContainer toasts={toasts} onDismiss={dismiss} />
       <div className="container mx-auto px-4 py-8">
         {/* Header */}
-        <div className="flex items-center gap-4 mb-8">
+        <div className="flex items-start gap-3 mb-8 flex-wrap sm:flex-nowrap">
           <button
             onClick={() => router.push('/super-admin/shops')}
             className="p-2 hover:bg-muted rounded-lg"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
-          <div className="flex-1">
-            <h1 className="text-3xl font-bold">{shop.name}</h1>
-            <p className="text-muted-foreground">{shop.email} • {shop.phone}</p>
+          <div className="flex-1 min-w-0">
+            <h1 className="text-2xl sm:text-3xl font-bold break-words">{shop.name}</h1>
+            <p className="text-sm text-muted-foreground break-all">{shop.email}</p>
+            <p className="text-sm text-muted-foreground break-words">{shop.phone}</p>
           </div>
           <Badge variant={shop.status === 'active' ? 'default' : 'secondary'}>
             {shop.status}
@@ -226,16 +228,17 @@ function ShopDetailsContent() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Left Column - Shop Info */}
           <div className="lg:col-span-2 space-y-6">
+            {shop.status === 'active' && <CustomerSuccessPanel key={shopId} token={token} shopId={shopId} />}
             {/* Basic Info */}
             <Card>
               <CardHeader>
                 <CardTitle>Shop Information</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="min-w-0">
                     <p className="text-sm text-muted-foreground">Email</p>
-                    <p className="font-medium">{shop.email}</p>
+                    <p className="font-medium break-all">{shop.email}</p>
                   </div>
                   <div>
                     <p className="text-sm text-muted-foreground">Phone</p>
@@ -270,7 +273,7 @@ function ShopDetailsContent() {
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
                   <div>
                     <p className="text-sm text-muted-foreground">Compliance Score</p>
-                    <p className="text-2xl font-bold">{shop.complianceScore}/100</p>
+                    <p className="text-2xl font-bold">{typeof shop.complianceScore === 'number' ? shop.complianceScore + '/100' : 'Not available'}</p>
                   </div>
                   <div>
                     <p className="text-sm text-muted-foreground">Chargeback Rate</p>

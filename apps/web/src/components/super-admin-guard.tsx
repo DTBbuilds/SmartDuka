@@ -20,7 +20,8 @@ export function SuperAdminGuard({ children }: SuperAdminGuardProps) {
     setIsChecking(false);
 
     if (!user) {
-      router.push('/login');
+      const path = window.location.pathname === '/super-admin/inbox' ? window.location.pathname + window.location.search : '/super-admin';
+      router.push('/login?redirect=' + encodeURIComponent(path));
       return;
     }
 

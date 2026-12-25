@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Query, Param, Body, UseGuards, BadRequestException } from '@nestjs/common';
+import { Controller, Get, Post, Put, Query, Param, Body, UseGuards, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { SupportService } from './support.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -6,13 +6,14 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 
 @Controller('support')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
 export class SupportController {
   constructor(private readonly supportService: SupportService) {}
 
   /**
    * Create a support ticket (shop admin only)
    */
+  @Roles('admin')
   @Post('tickets')
   async createTicket(
     @Body() body: { subject: string; description: string; priority?: string },
@@ -34,6 +35,7 @@ export class SupportController {
   /**
    * Get shop tickets (shop admin only)
    */
+  @Roles('admin')
   @Get('tickets')
   async getShopTickets(
     @Query('limit') limit: string = '50',
@@ -52,14 +54,18 @@ export class SupportController {
   /**
    * Get ticket by ID (shop admin or super admin)
    */
+  @Roles('admin', 'super_admin')
   @Get('tickets/:id')
-  async getTicketById(@Param('id') ticketId: string) {
-    return this.supportService.getTicketById(ticketId);
+  async getTicketById(@Param('id') ticketId: string, @CurrentUser() user: any) {
+    const ticket = await this.supportService.getTicketById(ticketId);
+    if (user.role !== 'super_admin' && (!user.shopId || String(ticket.shopId) !== user.shopId)) throw new ForbiddenException('Access denied');
+    return ticket;
   }
 
   /**
    * Add message to ticket (shop admin or super admin)
    */
+  @Roles('admin', 'super_admin')
   @Post('tickets/:id/messages')
   async addMessage(
     @Param('id') ticketId: string,
@@ -70,6 +76,7 @@ export class SupportController {
       throw new BadRequestException('Message is required');
     }
 
+    await this.getTicketById(ticketId, user);
     return this.supportService.addMessage(ticketId, {
       sender: user.sub,
       message: body.message,

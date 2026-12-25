@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
 
@@ -33,34 +33,16 @@ export class MpesaEncryptionService implements OnModuleInit {
    * Initialize encryption key from environment
    */
   private initializeKey(): void {
+    this.key = null;
+    this.isConfigured = false;
     const keyHex = this.configService.get<string>('MPESA_ENCRYPTION_KEY');
-    
-    if (!keyHex) {
-      this.logger.warn(
-        'MPESA_ENCRYPTION_KEY not set. M-Pesa credentials will be stored in plain text. ' +
-        'Generate a key with: node -e "console.log(require(\'crypto\').randomBytes(32).toString(\'hex\'))"'
-      );
-      this.isConfigured = false;
+    if (!keyHex || !/^[a-fA-F0-9]{64}$/.test(keyHex)) {
+      this.logger.warn('M-Pesa credential writes are disabled: missing or invalid encryption key');
       return;
     }
 
-    if (keyHex.length !== 64) {
-      this.logger.error(
-        'MPESA_ENCRYPTION_KEY must be 64 hex characters (32 bytes). ' +
-        'Current length: ' + keyHex.length
-      );
-      this.isConfigured = false;
-      return;
-    }
-
-    try {
-      this.key = Buffer.from(keyHex, 'hex');
-      this.isConfigured = true;
-      this.logger.log('M-Pesa encryption key initialized successfully');
-    } catch (error: any) {
-      this.logger.error('Failed to initialize encryption key: ' + error.message);
-      this.isConfigured = false;
-    }
+    this.key = Buffer.from(keyHex, 'hex');
+    this.isConfigured = true;
   }
 
   /**
@@ -74,7 +56,7 @@ export class MpesaEncryptionService implements OnModuleInit {
    * Encrypt a plaintext string
    * 
    * @param plaintext - The string to encrypt
-   * @returns Encrypted data with IV and auth tag, or original if encryption disabled
+   * @returns Encrypted data with IV and auth tag
    */
   encrypt(plaintext: string): {
     encrypted: string;
@@ -83,13 +65,7 @@ export class MpesaEncryptionService implements OnModuleInit {
     isEncrypted: boolean;
   } {
     if (!this.isEncryptionEnabled() || !this.key) {
-      // Return plaintext marker if encryption not configured
-      return {
-        encrypted: plaintext,
-        iv: '',
-        tag: '',
-        isEncrypted: false,
-      };
+      throw new ServiceUnavailableException('M-Pesa credential storage is not configured.');
     }
 
     try {
@@ -122,14 +98,9 @@ export class MpesaEncryptionService implements OnModuleInit {
    * @returns Decrypted plaintext
    */
   decrypt(encrypted: string, iv: string, tag: string): string {
-    if (!this.isEncryptionEnabled() || !this.key) {
-      // If encryption not configured, assume data is plaintext
-      return encrypted;
-    }
-
-    if (!iv || !tag) {
-      // Data was stored without encryption
-      return encrypted;
+    if (!iv && !tag) return encrypted; // historical, unencrypted records only
+    if (!iv || !tag || !this.isEncryptionEnabled() || !this.key) {
+      throw new ServiceUnavailableException('M-Pesa credentials cannot be decrypted.');
     }
 
     try {
@@ -229,27 +200,27 @@ export class MpesaEncryptionService implements OnModuleInit {
     delete result.passkeyIv;
     delete result.passkeyTag;
 
-    if (config.consumerKey && config.consumerKeyIv && config.consumerKeyTag) {
+    if (config.consumerKey && (config.consumerKeyIv || config.consumerKeyTag)) {
       result.consumerKey = this.decrypt(
         config.consumerKey,
-        config.consumerKeyIv,
-        config.consumerKeyTag,
+        config.consumerKeyIv || '',
+        config.consumerKeyTag || '',
       );
     }
 
-    if (config.consumerSecret && config.consumerSecretIv && config.consumerSecretTag) {
+    if (config.consumerSecret && (config.consumerSecretIv || config.consumerSecretTag)) {
       result.consumerSecret = this.decrypt(
         config.consumerSecret,
-        config.consumerSecretIv,
-        config.consumerSecretTag,
+        config.consumerSecretIv || '',
+        config.consumerSecretTag || '',
       );
     }
 
-    if (config.passkey && config.passkeyIv && config.passkeyTag) {
+    if (config.passkey && (config.passkeyIv || config.passkeyTag)) {
       result.passkey = this.decrypt(
         config.passkey,
-        config.passkeyIv,
-        config.passkeyTag,
+        config.passkeyIv || '',
+        config.passkeyTag || '',
       );
     }
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { CartLoader } from '@/components/ui/cart-loader';
 import { isNativePlatform } from '@/lib/capacitor/platform';
 import { initializeAutoUpdate } from '@/lib/capacitor/app-update';
 import { initializeNetworkMonitoring } from '@/lib/capacitor/network';
@@ -117,18 +118,9 @@ export function NativeAppInitializer({ children }: NativeAppInitializerProps) {
     );
   }
 
-  // Show loading while initializing
+  // Keep the native webview's loading appearance consistent with the web.
   if (!initialized && isNativePlatform()) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="text-center space-y-4">
-          <div className="h-16 w-16 mx-auto rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center animate-pulse">
-            <div className="h-8 w-8 rounded-full bg-green-600" />
-          </div>
-          <p className="text-muted-foreground">Starting SmartDuka...</p>
-        </div>
-      </div>
-    );
+    return <CartLoader fullScreen title="Starting SmartDuka" description="Preparing your workspace." />;
   }
 
   return <>{children}</>;

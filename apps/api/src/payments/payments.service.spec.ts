@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { PaymentsService } from './payments.service';
 import { DarajaService } from './daraja.service';
+import { MpesaMultiTenantService } from './services/mpesa-multi-tenant.service';
 import { OrderPaymentAuthorityService } from './services/order-payment-authority.service';
 
 describe('PaymentsService', () => {
@@ -13,6 +14,7 @@ describe('PaymentsService', () => {
         PaymentsService,
         { provide: DarajaService, useValue: {} },
         { provide: OrderPaymentAuthorityService, useValue: {} },
+        { provide: MpesaMultiTenantService, useValue: { initiateSTKPush: jest.fn() } },
         { provide: ConfigService, useValue: { get: () => 'false' } },
       ],
     }).compile();
