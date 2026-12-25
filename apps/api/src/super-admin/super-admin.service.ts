@@ -39,7 +39,7 @@ export class SuperAdminService {
   async getPendingShops(limit: number = 50, skip: number = 0): Promise<any[]> {
     return this.shopModel
       .find({ status: 'pending' })
-      .select('name email phone shopId status city businessType createdAt isFlagged subscriptionPlan')
+      .select('name email phone shopId status city businessType createdAt isFlagged subscriptionPlan complianceScore')
       .sort({ createdAt: -1 })
       .limit(limit)
       .skip(skip)
@@ -53,7 +53,7 @@ export class SuperAdminService {
   async getVerifiedShops(limit: number = 50, skip: number = 0): Promise<any[]> {
     return this.shopModel
       .find({ status: 'verified' })
-      .select('name email phone shopId status city businessType createdAt isFlagged subscriptionPlan')
+      .select('name email phone shopId status city businessType createdAt isFlagged subscriptionPlan complianceScore')
       .sort({ createdAt: -1 })
       .limit(limit)
       .skip(skip)
@@ -67,7 +67,7 @@ export class SuperAdminService {
   async getActiveShops(limit: number = 50, skip: number = 0): Promise<any[]> {
     return this.shopModel
       .find({ status: 'active' })
-      .select('name email phone shopId status city businessType createdAt isFlagged subscriptionPlan subscriptionStatus')
+      .select('name email phone shopId status city businessType createdAt isFlagged subscriptionPlan subscriptionStatus complianceScore')
       .sort({ createdAt: -1 })
       .limit(limit)
       .skip(skip)
@@ -81,7 +81,7 @@ export class SuperAdminService {
   async getSuspendedShops(limit: number = 50, skip: number = 0): Promise<any[]> {
     return this.shopModel
       .find({ status: 'suspended' })
-      .select('name email phone shopId status city businessType createdAt isFlagged suspensionDate suspensionReason')
+      .select('name email phone shopId status city businessType createdAt isFlagged suspensionDate suspensionReason complianceScore')
       .sort({ createdAt: -1 })
       .limit(limit)
       .skip(skip)
@@ -95,7 +95,7 @@ export class SuperAdminService {
   async getFlaggedShops(limit: number = 50, skip: number = 0): Promise<any[]> {
     return this.shopModel
       .find({ isFlagged: true })
-      .select('name email phone shopId status city businessType createdAt isFlagged flagReason')
+      .select('name email phone shopId status city businessType createdAt isFlagged flagReason complianceScore')
       .sort({ createdAt: -1 })
       .limit(limit)
       .skip(skip)
