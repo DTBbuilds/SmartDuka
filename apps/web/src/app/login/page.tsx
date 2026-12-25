@@ -626,7 +626,7 @@ export default function LoginPage() {
               )}
 
               {/* No blank selector or false "no shops" on a network failure. */}
-              {loadingShops && <p role="status" className="text-sm text-muted-foreground">Loading shop directory…</p>}
+              {loadingShops && <CartLoader size="sm" title="Loading shop directory…" className="flex-row justify-start py-1" />}
               {shopLoadError && (
                 <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
                   <span>We couldn't load the shop directory. Check your connection and try again.</span>
