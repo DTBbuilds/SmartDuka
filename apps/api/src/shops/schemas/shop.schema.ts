@@ -102,6 +102,8 @@ export class Shop {
     verifiedAt?: Date;
     // API credential verification is specific to the provider environment.
     verifiedEnvironment?: 'sandbox' | 'production';
+    credentialBindingVersion?: number;
+    routingRevision?: string;
     // Verification status
     verificationStatus?: 'pending' | 'verified' | 'failed';
     // Last test transaction date
