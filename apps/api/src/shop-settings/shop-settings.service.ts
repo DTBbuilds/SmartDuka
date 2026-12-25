@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { ShopSettings } from './shop-settings.schema';
 import { Shop, ShopDocument } from '../shops/schemas/shop.schema';
 import { CreateShopSettingsDto, UpdateShopSettingsDto } from './dto';
@@ -20,6 +20,28 @@ export class ShopSettingsService {
     @InjectModel(Shop.name) private shopModel: Model<ShopDocument>,
   ) {}
 
+  private findShop(shopId: string) {
+    return Types.ObjectId.isValid(shopId)
+      ? this.shopModel.findById(shopId).exec()
+      : this.shopModel.findOne({ shopId }).exec();
+  }
+
+  // Registration writes the same internal shop ID that checkout and the
+  // owner settings API use. No country or business-type inference.
+  async initializeRegistrationTax(shopId: string, tax?: { mode: 'defer' | 'configure'; rate?: number; name?: string; pricing?: 'inclusive' | 'exclusive' }) {
+    const settings = await this.getByShopId(shopId);
+    if (tax?.mode !== 'configure') return settings;
+    if (typeof tax.rate !== 'number' || !Number.isFinite(tax.rate) || tax.rate <= 0 || tax.rate > 1
+      || !tax.name?.trim() || !['inclusive', 'exclusive'].includes(tax.pricing || '')) {
+      throw new Error('Invalid owner-selected tax configuration');
+    }
+    return this.update(shopId, { tax: {
+      enabled: true, rate: tax.rate, name: tax.name.trim(),
+      description: 'Configured by shop owner', appliedByDefault: true,
+      inclusive: tax.pricing === 'inclusive',
+    } });
+  }
+
   /**
    * Get shop settings by shopId, auto-creating with shop data if not exists
    */
@@ -28,7 +50,7 @@ export class ShopSettingsService {
 
     if (!settings) {
       // Fetch shop data to populate receipt settings
-      const shop = await this.shopModel.findOne({ shopId }).exec();
+      const shop = await this.findShop(shopId);
       
       // Build address from shop data
       let shopAddress = '';
@@ -41,11 +63,12 @@ export class ShopSettingsService {
       settings = await this.model.create({
         shopId,
         tax: {
-          enabled: true,
-          rate: 0.16,
-          name: 'VAT',
-          description: 'Value Added Tax (16%)',
-          appliedByDefault: true,
+          enabled: false,
+          rate: 0,
+          name: 'Tax',
+          description: 'Tax not configured',
+          appliedByDefault: false,
+          inclusive: false,
         },
         receipt: {
           // Auto-populate from shop registration data
@@ -76,7 +99,7 @@ export class ShopSettingsService {
    * Call this after shop registration or when shop details change
    */
   async syncReceiptSettingsFromShop(shopId: string): Promise<ShopSettings | null> {
-    const shop = await this.shopModel.findOne({ shopId }).exec();
+    const shop = await this.findShop(shopId);
     if (!shop) return null;
 
     // Build address from shop data
@@ -127,11 +150,12 @@ export class ShopSettingsService {
       return this.model.create({
         shopId,
         tax: {
-          enabled: true,
-          rate: 0.16,
-          name: 'VAT',
-          description: 'Value Added Tax (16%)',
-          appliedByDefault: true,
+          enabled: false,
+          rate: 0,
+          name: 'Tax',
+          description: 'Tax not configured',
+          appliedByDefault: false,
+          inclusive: false,
         },
         receipt: receiptDefaults,
         taxExemptProducts: [],
@@ -260,23 +284,14 @@ export class ShopSettingsService {
       Object.assign(businessTypeConfig.productFields, overrides.productFields);
     }
 
-    // Also apply business-type-specific tax defaults if not already customized
+    // Preserve existing tax settings, including an explicitly selected 16% rate.
     const existingSettings = await this.model.findOne({ shopId });
     const updateData: any = {
       businessTypeConfig,
       updatedAt: new Date(),
     };
 
-    // Apply default tax config from business type if shop has default tax
-    if (!existingSettings || existingSettings.tax?.rate === 0.16) {
-      updateData.tax = {
-        enabled: profile.defaultTaxConfig.enabled,
-        rate: profile.defaultTaxConfig.rate,
-        name: profile.defaultTaxConfig.name,
-        description: profile.defaultTaxConfig.description,
-        appliedByDefault: true,
-      };
-    }
+    // Business type changes must never set or overwrite owner tax policy.
 
     // Update receipt footer from business type profile
     if (!existingSettings?.receipt?.footerMessage || existingSettings.receipt.footerMessage === 'Thank you for your purchase!') {
@@ -300,7 +315,7 @@ export class ShopSettingsService {
     }
 
     // If no business type config yet, try to derive from shop's businessType field
-    const shop = await this.shopModel.findOne({ shopId }).exec();
+    const shop = await this.findShop(shopId);
     if (shop?.businessType) {
       const typeId = normalizeBusinessTypeId(shop.businessType);
       const profile = getBusinessTypeProfile(typeId);
