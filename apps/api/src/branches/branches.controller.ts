@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { Body, GoneException, Controller, Delete, Get, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { BranchesService } from './branches.service';
 import type { CreateBranchDto, UpdateBranchDto } from './branches.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -173,30 +173,12 @@ export class BranchesController {
     };
   }
 
-  /**
-   * Update branch payment configuration
-   * PUT /branches/:id/payment-config
-   * Admin only
-   */
+  // Legacy clients must save merchant credentials through the owner-only shop API.
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
   @Put(':id/payment-config')
-  async updatePaymentConfig(
-    @Param('id') id: string,
-    @Body() paymentConfig: CreateBranchDto['paymentConfig'],
-    @CurrentUser() user: any,
-  ) {
-    const branch = await this.branchesService.updatePaymentConfig(
-      id,
-      user.shopId,
-      user.sub,
-      paymentConfig,
-    );
-    return {
-      success: true,
-      message: 'Branch payment configuration updated',
-      data: branch,
-    };
+  updatePaymentConfig(): never {
+    throw new GoneException('Manage M-Pesa in shop payment settings.');
   }
 
   /**

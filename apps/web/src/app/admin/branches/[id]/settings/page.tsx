@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { PaymentConfigs } from '@/components/settings/payment-configs';
 import { useAuth } from '@/lib/auth-context';
 import { config } from '@/lib/config';
 import { Button } from '@/components/ui/button';
@@ -25,14 +26,11 @@ import {
   Building2,
   MapPin,
   Clock,
-  CreditCard,
   Settings,
   AlertCircle,
   CheckCircle,
   Loader2,
   Save,
-  Eye,
-  EyeOff,
 } from 'lucide-react';
 
 interface BranchSettings {
@@ -78,17 +76,6 @@ interface BranchSettings {
     email?: string;
     supportEmail?: string;
   };
-  paymentConfig?: {
-    enabled?: boolean;
-    useShopConfig?: boolean;
-    type?: 'paybill' | 'till';
-    shortCode?: string;
-    accountPrefix?: string;
-    consumerKey?: string;
-    consumerSecret?: string;
-    passkey?: string;
-    verificationStatus?: 'pending' | 'verified' | 'failed';
-  };
   maxStaff?: number;
   targetRevenue?: number;
   costCenter?: string;
@@ -108,7 +95,6 @@ export default function BranchSettingsPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const [showSecrets, setShowSecrets] = useState(false);
 
   // Form states
   const [generalForm, setGeneralForm] = useState({
@@ -156,17 +142,6 @@ export default function BranchSettingsPage() {
     maxDailyOrders: '',
     receiptHeader: '',
     receiptFooter: '',
-  });
-
-  const [paymentForm, setPaymentForm] = useState({
-    enabled: false,
-    useShopConfig: true,
-    type: 'till' as 'paybill' | 'till',
-    shortCode: '',
-    accountPrefix: '',
-    consumerKey: '',
-    consumerSecret: '',
-    passkey: '',
   });
 
   const apiUrl = config.apiUrl;
@@ -241,17 +216,6 @@ export default function BranchSettingsPage() {
         maxDailyOrders: branchData.operations?.maxDailyOrders?.toString() || '',
         receiptHeader: branchData.operations?.receiptHeader || '',
         receiptFooter: branchData.operations?.receiptFooter || '',
-      });
-
-      setPaymentForm({
-        enabled: branchData.paymentConfig?.enabled ?? false,
-        useShopConfig: branchData.paymentConfig?.useShopConfig ?? true,
-        type: branchData.paymentConfig?.type || 'till',
-        shortCode: branchData.paymentConfig?.shortCode || '',
-        accountPrefix: branchData.paymentConfig?.accountPrefix || '',
-        consumerKey: '',
-        consumerSecret: '',
-        passkey: '',
       });
     } catch (err: any) {
       setError(err.message || 'Failed to load branch settings');
@@ -426,62 +390,6 @@ export default function BranchSettingsPage() {
       }
 
       setSuccess('Operations settings saved successfully');
-      setTimeout(() => setSuccess(null), 3000);
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handleSavePayments = async () => {
-    try {
-      setIsSaving(true);
-      setError(null);
-
-      const payload: any = {
-        enabled: paymentForm.enabled,
-        useShopConfig: paymentForm.useShopConfig,
-        type: paymentForm.type,
-        shortCode: paymentForm.shortCode || undefined,
-        accountPrefix: paymentForm.accountPrefix || undefined,
-      };
-
-      // Only include credentials if they were entered
-      if (paymentForm.consumerKey) {
-        payload.consumerKey = paymentForm.consumerKey;
-      }
-      if (paymentForm.consumerSecret) {
-        payload.consumerSecret = paymentForm.consumerSecret;
-      }
-      if (paymentForm.passkey) {
-        payload.passkey = paymentForm.passkey;
-      }
-
-      const res = await fetch(`${apiUrl}/branches/${branchId}/payment-config`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(payload),
-      });
-
-      const payText = await res.text();
-      const payData = payText ? JSON.parse(payText) : {};
-      
-      if (!res.ok) {
-        throw new Error(payData.message || 'Failed to save payment settings');
-      }
-
-      setSuccess('Payment settings saved successfully');
-      // Clear sensitive fields after save
-      setPaymentForm(prev => ({
-        ...prev,
-        consumerKey: '',
-        consumerSecret: '',
-        passkey: '',
-      }));
       setTimeout(() => setSuccess(null), 3000);
     } catch (err: any) {
       setError(err.message);
@@ -1025,162 +933,7 @@ export default function BranchSettingsPage() {
 
         {/* Payment Settings */}
         <TabsContent value="payments">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <CreditCard className="h-5 w-5" />
-                M-Pesa Payment Configuration
-              </CardTitle>
-              <CardDescription>
-                Configure branch-specific M-Pesa credentials or use shop defaults
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-center justify-between py-2">
-                <div>
-                  <Label>Enable M-Pesa Payments</Label>
-                  <p className="text-sm text-muted-foreground">Accept M-Pesa payments at this branch</p>
-                </div>
-                <Switch
-                  checked={paymentForm.enabled}
-                  onCheckedChange={(checked) => setPaymentForm({ ...paymentForm, enabled: checked })}
-                />
-              </div>
-
-              {paymentForm.enabled && (
-                <>
-                  <div className="flex items-center justify-between py-2">
-                    <div>
-                      <Label>Use Shop Default Configuration</Label>
-                      <p className="text-sm text-muted-foreground">
-                        Use the main shop's M-Pesa credentials instead of branch-specific ones
-                      </p>
-                    </div>
-                    <Switch
-                      checked={paymentForm.useShopConfig}
-                      onCheckedChange={(checked) => setPaymentForm({ ...paymentForm, useShopConfig: checked })}
-                    />
-                  </div>
-
-                  {!paymentForm.useShopConfig && (
-                    <>
-                      <Alert>
-                        <AlertCircle className="h-4 w-4" />
-                        <AlertDescription>
-                          Configure branch-specific M-Pesa credentials. These will override the shop defaults for this branch only.
-                        </AlertDescription>
-                      </Alert>
-
-                      <div className="grid gap-4 md:grid-cols-2">
-                        <div className="space-y-2">
-                          <Label htmlFor="paymentType">Payment Type</Label>
-                          <Select
-                            value={paymentForm.type}
-                            onValueChange={(value: 'paybill' | 'till') =>
-                              setPaymentForm({ ...paymentForm, type: value })
-                            }
-                          >
-                            <SelectTrigger>
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="till">Till Number</SelectItem>
-                              <SelectItem value="paybill">Paybill</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="shortCode">
-                            {paymentForm.type === 'till' ? 'Till Number' : 'Paybill Number'}
-                          </Label>
-                          <Input
-                            id="shortCode"
-                            value={paymentForm.shortCode}
-                            onChange={(e) => setPaymentForm({ ...paymentForm, shortCode: e.target.value })}
-                            placeholder={paymentForm.type === 'till' ? 'e.g., 123456' : 'e.g., 174379'}
-                          />
-                        </div>
-                      </div>
-
-                      {paymentForm.type === 'paybill' && (
-                        <div className="space-y-2">
-                          <Label htmlFor="accountPrefix">Account Prefix</Label>
-                          <Input
-                            id="accountPrefix"
-                            value={paymentForm.accountPrefix}
-                            onChange={(e) => setPaymentForm({ ...paymentForm, accountPrefix: e.target.value })}
-                            placeholder="e.g., BR001-"
-                          />
-                          <p className="text-xs text-muted-foreground">
-                            Prefix added to account numbers for this branch
-                          </p>
-                        </div>
-                      )}
-
-                      <div className="space-y-4 pt-4">
-                        <div className="flex items-center justify-between">
-                          <h4 className="font-medium">API Credentials</h4>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setShowSecrets(!showSecrets)}
-                            className="gap-2"
-                          >
-                            {showSecrets ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                            {showSecrets ? 'Hide' : 'Show'}
-                          </Button>
-                        </div>
-
-                        <div className="space-y-2">
-                          <Label htmlFor="consumerKey">Consumer Key</Label>
-                          <Input
-                            id="consumerKey"
-                            type={showSecrets ? 'text' : 'password'}
-                            value={paymentForm.consumerKey}
-                            onChange={(e) => setPaymentForm({ ...paymentForm, consumerKey: e.target.value })}
-                            placeholder="Enter new consumer key to update"
-                          />
-                        </div>
-
-                        <div className="space-y-2">
-                          <Label htmlFor="consumerSecret">Consumer Secret</Label>
-                          <Input
-                            id="consumerSecret"
-                            type={showSecrets ? 'text' : 'password'}
-                            value={paymentForm.consumerSecret}
-                            onChange={(e) => setPaymentForm({ ...paymentForm, consumerSecret: e.target.value })}
-                            placeholder="Enter new consumer secret to update"
-                          />
-                        </div>
-
-                        <div className="space-y-2">
-                          <Label htmlFor="passkey">Passkey</Label>
-                          <Input
-                            id="passkey"
-                            type={showSecrets ? 'text' : 'password'}
-                            value={paymentForm.passkey}
-                            onChange={(e) => setPaymentForm({ ...paymentForm, passkey: e.target.value })}
-                            placeholder="Enter new passkey to update"
-                          />
-                        </div>
-
-                        <p className="text-xs text-muted-foreground">
-                          Leave credential fields empty to keep existing values. Credentials are encrypted before storage.
-                        </p>
-                      </div>
-                    </>
-                  )}
-                </>
-              )}
-
-              <div className="flex justify-end pt-4">
-                <Button onClick={handleSavePayments} disabled={isSaving} className="gap-2">
-                  {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                  Save Payment Settings
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
+          <PaymentConfigs />
         </TabsContent>
       </Tabs>
     </div>

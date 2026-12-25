@@ -399,6 +399,8 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
     const status = config + '/status';
     await api.get(status).expect(401);
     await api.get(status).set('Authorization', cashier + 'invalid').expect(401);
+    const expired = jwt.sign({ sub: CASHIER_ID, shopId, role: 'admin', sessionId: 'test-session' }, { expiresIn: -60 });
+    await api.get(status).set('Authorization', 'Bearer ' + expired).expect(401);
     await api.get(status).set('Authorization', token(shopId, 'admin', 'revoked')).expect(401);
     await api.get(config).set('Authorization', cashier).expect(403);
     await api.put(config).set('Authorization', cashier).send({ enabled: true }).expect(403);

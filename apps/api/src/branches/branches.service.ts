@@ -1,7 +1,7 @@
 import { Injectable, BadRequestException, Logger, Inject, forwardRef, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { Branch, BranchDocument, BranchPaymentConfig, BranchLocation, BranchOperations, BranchContacts } from './branch.schema';
+import { Branch, BranchDocument } from './branch.schema';
 import { AuditLog, AuditLogDocument } from '../audit/audit-log.schema';
 import { SubscriptionGuardService } from '../subscriptions/subscription-guard.service';
 import { Order, OrderDocument } from '../sales/schemas/order.schema';
@@ -19,18 +19,6 @@ export interface CreateBranchDto {
   openingTime?: string;
   closingTime?: string;
   timezone?: string;
-  
-  // Payment configuration
-  paymentConfig?: {
-    enabled?: boolean;
-    useShopConfig?: boolean;
-    type?: 'paybill' | 'till';
-    shortCode?: string;
-    accountPrefix?: string;
-    consumerKey?: string;
-    consumerSecret?: string;
-    passkey?: string;
-  };
   
   // Location details
   location?: {
@@ -96,18 +84,6 @@ export interface UpdateBranchDto {
   closingTime?: string;
   timezone?: string;
   
-  // Payment configuration
-  paymentConfig?: {
-    enabled?: boolean;
-    useShopConfig?: boolean;
-    type?: 'paybill' | 'till';
-    shortCode?: string;
-    accountPrefix?: string;
-    consumerKey?: string;
-    consumerSecret?: string;
-    passkey?: string;
-  };
-  
   // Location details
   location?: {
     county?: string;
@@ -159,6 +135,21 @@ export interface UpdateBranchDto {
   metadata?: Record<string, any>;
 }
 
+// These request shapes are TypeScript interfaces. Enforce the field boundary
+// before any database or audit operation, including for older API clients.
+const branchFields = new Set([
+  'name', 'description', 'address', 'phone', 'email', 'inventoryType',
+  'canTransferStock', 'openingTime', 'closingTime', 'timezone', 'location',
+  'operations', 'contacts', 'managerId', 'maxStaff', 'targetRevenue',
+  'costCenter', 'taxExempt', 'metadata',
+]);
+function checkBranchFields(input: CreateBranchDto | UpdateBranchDto, mode: 'create' | 'update') {
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+      Object.keys(input).some(key => !branchFields.has(key) && key !== (mode === 'create' ? 'code' : 'status'))) {
+    throw new BadRequestException('Unsupported branch field. Manage M-Pesa in shop payment settings.');
+  }
+}
+
 @Injectable()
 export class BranchesService {
   private readonly logger = new Logger(BranchesService.name);
@@ -181,6 +172,7 @@ export class BranchesService {
     userId: string,
     dto: CreateBranchDto,
   ): Promise<BranchDocument> {
+    checkBranchFields(dto, 'create');
     // Enforce shop/branch limit
     await this.subscriptionGuard.enforceLimit(shopId, 'shops');
 
@@ -224,44 +216,13 @@ export class BranchesService {
       branchData.managerId = new Types.ObjectId(dto.managerId);
     }
 
-    // Handle payment configuration
-    if (dto.paymentConfig) {
-      branchData.paymentConfig = {
-        enabled: dto.paymentConfig.enabled ?? false,
-        useShopConfig: dto.paymentConfig.useShopConfig ?? true,
-        type: dto.paymentConfig.type,
-        shortCode: dto.paymentConfig.shortCode,
-        accountPrefix: dto.paymentConfig.accountPrefix,
-        verificationStatus: 'pending',
-      };
-
-      // Note: For security, credentials should be encrypted
-      // This will be handled by the PaymentConfigService when creating
-      // a separate PaymentConfig document for the branch
-      if (dto.paymentConfig.consumerKey) {
-        this.logger.warn(
-          'Branch payment credentials provided - consider using PaymentConfig service for proper encryption'
-        );
-      }
-    }
-
     const branch = new this.branchModel(branchData);
     const created = await branch.save();
 
     // Update usage count
     await this.subscriptionGuard.incrementUsage(shopId, 'shops');
 
-    // Log audit trail (mask sensitive data)
-    const auditData = { ...created.toObject() };
-    if (auditData.paymentConfig) {
-      auditData.paymentConfig = {
-        ...auditData.paymentConfig,
-        consumerKey: auditData.paymentConfig.consumerKey ? '****' : undefined,
-        consumerSecret: auditData.paymentConfig.consumerSecret ? '****' : undefined,
-        passkey: auditData.paymentConfig.passkey ? '****' : undefined,
-      };
-    }
-
+    const auditData = created.toObject();
     await this.auditModel.create({
       shopId: new Types.ObjectId(shopId),
       userId: new Types.ObjectId(userId),
@@ -326,6 +287,7 @@ export class BranchesService {
     userId: string,
     dto: UpdateBranchDto,
   ): Promise<BranchDocument | null> {
+    checkBranchFields(dto, 'update');
     const before = await this.findById(branchId, shopId);
     if (!before) {
       throw new BadRequestException('Branch not found');
@@ -337,7 +299,7 @@ export class BranchesService {
           _id: new Types.ObjectId(branchId),
           shopId: new Types.ObjectId(shopId),
         },
-        { ...dto, updatedAt: new Date() },
+        { $set: { ...dto, updatedAt: new Date() } },
         { new: true },
       )
       .exec();
@@ -439,67 +401,6 @@ export class BranchesService {
   }
 
   /**
-   * Update branch payment configuration
-   */
-  async updatePaymentConfig(
-    branchId: string,
-    shopId: string,
-    userId: string,
-    paymentConfig: CreateBranchDto['paymentConfig'],
-  ): Promise<BranchDocument | null> {
-    const branch = await this.findById(branchId, shopId);
-    if (!branch) {
-      throw new BadRequestException('Branch not found');
-    }
-
-    const before = branch.toObject();
-
-    const updateData: any = {
-      'paymentConfig.enabled': paymentConfig?.enabled ?? false,
-      'paymentConfig.useShopConfig': paymentConfig?.useShopConfig ?? true,
-      'paymentConfig.type': paymentConfig?.type,
-      'paymentConfig.shortCode': paymentConfig?.shortCode,
-      'paymentConfig.accountPrefix': paymentConfig?.accountPrefix,
-      updatedAt: new Date(),
-    };
-
-    // Reset verification if config changed
-    if (paymentConfig?.shortCode !== branch.paymentConfig?.shortCode) {
-      updateData['paymentConfig.verificationStatus'] = 'pending';
-      updateData['paymentConfig.verifiedAt'] = null;
-    }
-
-    const updated = await this.branchModel
-      .findOneAndUpdate(
-        {
-          _id: new Types.ObjectId(branchId),
-          shopId: new Types.ObjectId(shopId),
-        },
-        { $set: updateData },
-        { new: true },
-      )
-      .exec();
-
-    // Log audit trail
-    await this.auditModel.create({
-      shopId: new Types.ObjectId(shopId),
-      branchId: new Types.ObjectId(branchId),
-      userId: new Types.ObjectId(userId),
-      action: 'update_branch_payment_config',
-      resource: 'branch',
-      resourceId: new Types.ObjectId(branchId),
-      changes: {
-        before: { paymentConfig: before.paymentConfig },
-        after: { paymentConfig: updated?.paymentConfig },
-      },
-    });
-
-    this.logger.log(`Branch payment config updated: ${branchId} in shop ${shopId}`);
-
-    return updated;
-  }
-
-  /**
    * Get branch payment configuration status
    */
   async getPaymentConfigStatus(branchId: string, shopId: string): Promise<{
@@ -515,16 +416,8 @@ export class BranchesService {
       throw new BadRequestException('Branch not found');
     }
 
-    const config = branch.paymentConfig;
-    
-    return {
-      hasOwnConfig: !!(config?.enabled && !config?.useShopConfig),
-      usesShopConfig: config?.useShopConfig ?? true,
-      isConfigured: !!(config?.shortCode && config?.enabled),
-      isVerified: config?.verificationStatus === 'verified',
-      shortCode: config?.shortCode,
-      type: config?.type,
-    };
+    // This compatibility endpoint never vouches for the shop's readiness.
+    return { hasOwnConfig: false, usesShopConfig: true, isConfigured: false, isVerified: false };
   }
 
   /**

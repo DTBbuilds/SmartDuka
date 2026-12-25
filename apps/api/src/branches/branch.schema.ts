@@ -5,7 +5,7 @@ export type BranchDocument = Branch & Document;
 
 /**
  * Branch-specific payment configuration
- * Allows each branch to have its own M-Pesa Till/Paybill
+ * Retained for historical records only. Checkout uses the shop authority.
  */
 export class BranchPaymentConfig {
   @Prop({ required: false })
@@ -216,7 +216,7 @@ export class Branch {
   // PAYMENT CONFIGURATION
   // ============================================
 
-  @Prop({ type: Object, default: { enabled: false, useShopConfig: true } })
+  @Prop({ type: Object, select: false })
   paymentConfig?: BranchPaymentConfig;
 
   // ============================================
@@ -313,23 +313,6 @@ BranchSchema.index({ 'location.county': 1 });
 // VIRTUALS
 // ============================================
 
-BranchSchema.virtual('hasOwnPaymentConfig').get(function () {
-  return (
-    this.paymentConfig?.enabled &&
-    !this.paymentConfig?.useShopConfig &&
-    this.paymentConfig?.shortCode
-  );
-});
-
-BranchSchema.virtual('isPaymentConfigured').get(function () {
-  if (this.paymentConfig?.useShopConfig) return true;
-  return !!(
-    this.paymentConfig?.enabled &&
-    this.paymentConfig?.shortCode &&
-    this.paymentConfig?.consumerKey
-  );
-});
-
 BranchSchema.virtual('isOpen').get(function () {
   if (this.status !== 'active') return false;
   
@@ -343,6 +326,7 @@ BranchSchema.virtual('isOpen').get(function () {
   return currentTime >= hours.open && currentTime <= hours.close;
 });
 
-// Enable virtuals in JSON output
-BranchSchema.set('toJSON', { virtuals: true });
-BranchSchema.set('toObject', { virtuals: true });
+// Even an explicitly selected legacy credential must stay out of responses
+// and audit snapshots.
+BranchSchema.set('toJSON', { virtuals: true, transform: (_doc, ret) => { delete ret.paymentConfig; return ret; } });
+BranchSchema.set('toObject', { virtuals: true, transform: (_doc, ret) => { delete ret.paymentConfig; return ret; } });
