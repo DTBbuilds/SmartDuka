@@ -482,7 +482,7 @@ function SuperAdminInboxContent() {
                             <p className="text-xs font-semibold mb-1 text-foreground">Shop owner</p>
                           )}
                           <p className="text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{message.content}</p>
-                          {message.supportEmailState && <p className="mt-1 text-xs opacity-80">Email: {message.supportEmailState === "accepted" ? "provider accepted" : message.supportEmailState === "unconfirmed" ? "needs review" : message.supportEmailState}</p>}
+                          {message.supportEmailState && <p className="mt-1 text-xs opacity-80">Email: {message.supportEmailState === "accepted" ? "provider accepted" : message.supportEmailState === "delivered" ? "provider reports delivered" : message.supportEmailState === "unconfirmed" || message.supportEmailState === "failed" ? "needs review" : message.supportEmailState}</p>}
                           <div className="flex items-center justify-end gap-1 mt-1">
                             <span className="text-xs opacity-70">
                               {formatTime(message.createdAt)}
