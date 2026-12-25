@@ -308,7 +308,7 @@ export class MpesaController {
    * Receives payment confirmation/failure from M-Pesa.
    * This endpoint is PUBLIC (no auth) as M-Pesa sends callbacks directly.
    *
-   * Security: Callback signature validation is done in the service.
+   * Security: Callback payloads are untrusted; the service independently verifies provider status.
    *
    * @param payload - Callback payload from M-Pesa
    * @returns Acknowledgment response
