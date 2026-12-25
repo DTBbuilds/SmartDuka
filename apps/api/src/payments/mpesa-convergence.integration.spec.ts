@@ -737,8 +737,35 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
     const results = await Promise.all([multiTenant.initiateSTKPush(params), multiTenant.initiateSTKPush(params)]);
     expect(results.filter(r => r.success)).toHaveLength(1);
     expect(results.filter(r => r.unresolved)).toHaveLength(1);
+    expect(results[0].transactionId).toBeTruthy();
+    expect(results[0].transactionId).toBe(results[1].transactionId);
     expect(pushCounter - before).toBe(1);
     expect(await mpesaTxnModel.countDocuments({ shopId: shop._id, orderId: order._id })).toBe(1);
+  });
+
+  it('never dispatches after loss of a commit acknowledgement, even on replay', async () => {
+    const shop = await createShopWithMpesa('ACK');
+    const order = await createPendingOrder(shop._id, 'ACK');
+    const before = pushCounter;
+    const commit = connection.transaction.bind(connection);
+    const fault = jest.spyOn(connection, 'transaction').mockImplementationOnce(async (fn, options) => {
+      await commit(fn, options);
+      throw new Error('fixture: acknowledgement lost after commit');
+    });
+    try {
+      const params = { shopId: String(shop._id), orderId: String(order._id), orderNumber: order.orderNumber, amount: AMOUNT, phoneNumber: '254712345678', cashierId: CASHIER_ID };
+      const result = await multiTenant.initiateSTKPush(params);
+      expect(result).toMatchObject({ success: false, unresolved: true });
+      const saved = await mpesaTxnModel.findOne({ shopId: shop._id, orderId: order._id });
+      expect(saved.status).toBe(MpesaTransactionStatus.CREATED);
+      expect(result.transactionId).toBe(String(saved._id));
+      await expect(multiTenant.initiateSTKPush(params)).resolves.toMatchObject({
+        success: false, unresolved: true, transactionId: result.transactionId,
+      });
+      expect(pushCounter).toBe(before);
+    } finally {
+      fault.mockRestore();
+    }
   });
 
   it('rolls back the shared fence if the transaction attempt cannot be persisted', async () => {

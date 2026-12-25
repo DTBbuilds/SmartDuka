@@ -146,8 +146,8 @@ export class PaymentsController {
 
   @UseGuards(JwtAuthGuard)
   @Get('order/:orderId')
-  async getOrderTransactions(@Param('orderId') orderId: string) {
-    return this.paymentTransactionService.getTransactionsByOrderId(orderId);
+  async getOrderTransactions(@CurrentUser() user: JwtPayload, @Param('orderId') orderId: string) {
+    return this.paymentTransactionService.getTransactionsByOrderId(user.shopId, orderId);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

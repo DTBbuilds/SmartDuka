@@ -111,6 +111,7 @@ export class MpesaMultiTenantService {
     }
 
     if (purpose === 'checkout' && this.configService.get('MPESA_ENV') === 'production') {
+      if (shop.currency !== 'KES') throw new BadRequestException('M-Pesa checkout requires a KES shop.');
       const stored = shop.mpesaConfig!;
       if (stored.credentialBindingVersion !== 1 || !stored.routingRevision) throw new BadRequestException('Merchant credentials require secure replacement.');
       if (stored.verifiedEnvironment !== 'production') throw new BadRequestException('Re-verify merchant API credentials in the production environment.');
@@ -453,27 +454,59 @@ export class MpesaMultiTenantService {
     // routing edits and reservations write the same fence, so MongoDB retries
     // a conflicting transaction with a fresh snapshot. Never call the provider
     // from inside a transaction callback (it may execute more than once).
+    const reservation = {
+      shopId: transaction.shopId,
+      orderId: transaction.orderId,
+      status: {
+        $in: [
+          MpesaTransactionStatus.CREATED,
+          MpesaTransactionStatus.PENDING,
+          MpesaTransactionStatus.EXPIRED,
+          MpesaTransactionStatus.COMPLETED,
+          MpesaTransactionStatus.REVERSED,
+        ],
+      },
+    };
+    const held = (id: Types.ObjectId) => ({
+      success: false,
+      unresolved: true,
+      transactionId: String(id),
+      error: 'An existing payment attempt requires review. No additional payment was sent.',
+    });
     try {
       const existing = await this.shopModel.db.transaction(async session => {
         const fence = await this.shopModel.updateOne({
           _id: shopId,
+          ...(this.configService.get('MPESA_ENV') === 'production'
+            ? { currency: 'KES', 'mpesaConfig.verifiedEnvironment': 'production', 'mpesaConfig.credentialBindingVersion': 1 }
+            : {}),
           'mpesaConfig.enabled': true,
           'mpesaConfig.verificationStatus': 'verified',
           'mpesaConfig.shortCode': config.shortCode,
           'mpesaConfig.routingRevision': config.routingRevision ?? { $exists: false },
         }, { $inc: { mpesaAuthorityRevision: 1 } }, { session });
         if (fence.matchedCount !== 1) throw new ConflictException('Merchant configuration changed. No payment was sent.');
-        const prior = await this.transactionModel.findOne({
-          shopId: new Types.ObjectId(shopId), orderId: new Types.ObjectId(orderId),
-          status: { $in: [MpesaTransactionStatus.CREATED, MpesaTransactionStatus.PENDING, MpesaTransactionStatus.EXPIRED, MpesaTransactionStatus.COMPLETED, MpesaTransactionStatus.REVERSED] },
-        }).session(session).exec();
+        const prior = await this.transactionModel.findOne(reservation).session(session).exec();
         if (prior) return prior;
         await transaction.save({ session });
         return null;
       }, { readPreference: 'primary', writeConcern: { w: 'majority' } });
-      if (existing) return { success: false, unresolved: true, transactionId: String(existing._id), error: 'An existing payment attempt requires review. No additional payment was sent.' };
+      if (existing) return held(existing._id);
     } catch (error) {
       if (error instanceof ConflictException) throw error;
+      // A competing transaction may have committed while this writer was
+      // aborted. Recover only a durable reference, never authority to send.
+      // A lost acknowledgement of our own commit is unresolved as well.
+      try {
+        for (const delay of [0, 25, 75]) {
+          if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+          const winner = await this.transactionModel.findOne(reservation)
+            .read('primary').readConcern('majority').select('_id').maxTimeMS(1000).exec();
+          if (winner) return held(winner._id);
+        }
+      } catch {
+        // No safe observation available. Preserve the pending order below.
+      }
       this.logger.warn('Atomic M-Pesa attempt reservation could not be confirmed');
       // If commit acknowledgement is lost, retain the order intent for review.
       // Do not dispatch, silently retry or fall back to standalone writes.
@@ -485,7 +518,12 @@ export class MpesaMultiTenantService {
     // against a configuration that changed while OAuth or persistence ran.
     if (config.routingRevision) {
       const fresh = await this.shopModel.findById(shopId).exec();
-      if (!fresh || fresh.mpesaConfig?.routingRevision !== config.routingRevision || fresh.mpesaConfig?.enabled !== true || mpesaInitiationBlockedForShop(this.configService, shopId)) {
+      if (!fresh || fresh.mpesaConfig?.routingRevision !== config.routingRevision ||
+          fresh.mpesaConfig.enabled !== true || fresh.mpesaConfig.verificationStatus !== 'verified' ||
+          fresh.mpesaConfig.shortCode !== config.shortCode ||
+          (this.configService.get('MPESA_ENV') === 'production' &&
+            (fresh.currency !== 'KES' || fresh.mpesaConfig.verifiedEnvironment !== 'production')) ||
+          mpesaInitiationBlockedForShop(this.configService, shopId)) {
         transaction.status = MpesaTransactionStatus.FAILED;
         await transaction.save();
         return { success: false, error: 'Merchant payment configuration changed. No payment was sent.' };

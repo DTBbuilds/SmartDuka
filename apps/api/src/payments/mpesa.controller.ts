@@ -771,6 +771,7 @@ export class MpesaController {
     @Param('id') transactionId: string,
     @CurrentUser() user: JwtPayload,
   ) {
+    await this.mpesaService.assertOwnedTransaction(user.shopId, transactionId);
     const state =
       await this.transactionManager.getTransactionState(transactionId);
     return {
@@ -792,6 +793,7 @@ export class MpesaController {
     @Param('id') transactionId: string,
     @CurrentUser() user: JwtPayload,
   ) {
+    await this.mpesaService.assertOwnedTransaction(user.shopId, transactionId);
     this.transactionManager.startPolling(transactionId);
     return {
       success: true,
@@ -810,6 +812,7 @@ export class MpesaController {
     @Param('id') transactionId: string,
     @CurrentUser() user: JwtPayload,
   ) {
+    await this.mpesaService.assertOwnedTransaction(user.shopId, transactionId);
     this.transactionManager.stopPolling(transactionId);
     return {
       success: true,
@@ -831,6 +834,7 @@ export class MpesaController {
     @Param('id') transactionId: string,
     @CurrentUser() user: JwtPayload,
   ) {
+    await this.mpesaService.assertOwnedTransaction(user.shopId, transactionId);
     const state = await this.transactionManager.queryMpesaStatus(transactionId);
     return {
       success: true,
@@ -847,6 +851,7 @@ export class MpesaController {
     @Param('id') transactionId: string,
     @CurrentUser() user: JwtPayload,
   ) {
+    await this.mpesaService.assertOwnedTransaction(user.shopId, transactionId);
     const result = await this.transactionManager.canRetry(transactionId);
     return {
       success: true,
@@ -867,6 +872,7 @@ export class MpesaController {
     @Param('id') transactionId: string,
     @CurrentUser() user: JwtPayload,
   ) {
+    await this.mpesaService.assertOwnedTransaction(user.shopId, transactionId);
     const result =
       await this.reconciliationService.reconcileTransaction(transactionId);
     return result;

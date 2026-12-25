@@ -4,10 +4,9 @@ import {
   BadRequestException,
   NotFoundException,
   ConflictException,
-  InternalServerErrorException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types, ClientSession } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
 import {
   MpesaTransaction,
@@ -24,24 +23,16 @@ import {
 } from '../mpesa-pause';
 import { PaymentTransactionService } from './payment-transaction.service';
 import {
-  InitiateMpesaPaymentDto,
   MpesaCallbackDto,
   MpesaPaymentResponseDto,
   MpesaStatusResponseDto,
   parseCallbackMetadata,
-  generateIdempotencyKey,
   getMpesaErrorMessage,
   isRetryableError,
   SmartDukaMpesaErrorCode,
   formatPhoneNumber,
   maskPhoneNumber,
 } from '../dto/mpesa.dto';
-
-// Transaction expiry time in milliseconds (5 minutes)
-const TRANSACTION_EXPIRY_MS = 5 * 60 * 1000;
-
-// Idempotency window in milliseconds (24 hours)
-const IDEMPOTENCY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class MpesaService {
@@ -50,275 +41,19 @@ export class MpesaService {
   constructor(
     @InjectModel(MpesaTransaction.name)
     private readonly mpesaTransactionModel: Model<MpesaTransactionDocument>,
-    private readonly darajaService: DarajaService,
+    _darajaService: DarajaService,
     private readonly paymentTransactionService: PaymentTransactionService,
     private readonly configService: ConfigService,
     private readonly orderPaymentAuthority: OrderPaymentAuthorityService,
     private readonly mpesaMultiTenantService: MpesaMultiTenantService,
   ) {}
 
-  /**
-   * INITIATE M-PESA PAYMENT WITH IDEMPOTENCY
-   *
-   * This method implements idempotent payment initiation:
-   * 1. Check for existing transaction with same idempotency key
-   * 2. If exists and pending, return existing transaction
-   * 3. If not exists, create new transaction and send STK push
-   *
-   * @param shopId - Shop ID for multi-tenant isolation
-   * @param userId - User ID (cashier) initiating payment
-   * @param dto - Payment initiation data
-   * @returns Payment response with transaction details
-   */
-  async initiatePayment(
-    shopId: string,
-    userId: string,
-    userName: string,
-    branchId: string | undefined,
-    orderId: string,
-    orderNumber: string,
-    dto: InitiateMpesaPaymentDto,
-  ): Promise<MpesaPaymentResponseDto> {
-    // MPESA-P0 CONVERGENCE1: platform-level kill switch — every active
-    // initiation path honors the same pause (primary, v2, retry, legacy).
-    // MPESA-CANARY-GATE1: merchant-isolated pause — the platform-wide
-    // fail-closed pause holds for every shop except explicitly allowlisted
-    // canary shops; an EMERGENCY hard pause ('true') takes precedence over
-    // the allowlist. Merchant identity = server-side shopId only.
-    if (mpesaInitiationBlockedForShop(this.configService, shopId)) {
-      throw new BadRequestException(MPESA_PAUSE_MESSAGE);
-    }
-
-    // Generate idempotency key if not provided
-    const idempotencyKey =
-      dto.idempotencyKey || generateIdempotencyKey(shopId, orderId);
-
-    this.logger.log(
-      `Initiating M-Pesa payment for order ${orderNumber}, idempotency key: ${idempotencyKey}`,
-    );
-
-    // STEP 1: Check for existing transaction (idempotency check)
-    const existingTransaction = await this.findByIdempotencyKey(idempotencyKey);
-
-    if (existingTransaction) {
-      // If transaction is still pending, return it (idempotent response)
-      if (
-        existingTransaction.status === MpesaTransactionStatus.PENDING ||
-        existingTransaction.status === MpesaTransactionStatus.CREATED
-      ) {
-        this.logger.log(
-          `Found existing pending transaction ${existingTransaction._id} for idempotency key ${idempotencyKey}`,
-        );
-
-        return {
-          success: true,
-          transactionId: existingTransaction._id.toString(),
-          checkoutRequestId: existingTransaction.checkoutRequestId,
-          status: existingTransaction.status,
-          expiresAt: existingTransaction.expiresAt,
-          message:
-            'Existing payment request found. Check your phone for the STK prompt.',
-          isIdempotent: true,
-        };
-      }
-
-      // If transaction completed, return success
-      if (existingTransaction.status === MpesaTransactionStatus.COMPLETED) {
-        return {
-          success: true,
-          transactionId: existingTransaction._id.toString(),
-          checkoutRequestId: existingTransaction.checkoutRequestId,
-          status: existingTransaction.status,
-          expiresAt: existingTransaction.expiresAt,
-          message: `Payment already completed. Receipt: ${existingTransaction.mpesaReceiptNumber}`,
-          isIdempotent: true,
-        };
-      }
-
-      // If transaction failed/expired, allow retry with new idempotency key
-      // (handled below by creating new transaction)
-    }
-
-    // STEP 2: Validate phone number format
-    const formattedPhone = formatPhoneNumber(dto.phoneNumber);
-    if (!formattedPhone || formattedPhone.length !== 12) {
-      throw new BadRequestException({
-        errorCode: SmartDukaMpesaErrorCode.INVALID_PHONE,
-        message:
-          'Invalid phone number format. Use 07XX, 01XX, or 254XX format.',
-      });
-    }
-
-    // STEP 3: Create transaction record (CREATED state)
-    const accountReference = `SD-${orderNumber}`;
-    const transactionDesc =
-      dto.transactionDesc || `Payment for order ${orderNumber}`;
-    const expiresAt = new Date(Date.now() + TRANSACTION_EXPIRY_MS);
-
-    let transaction: MpesaTransactionDocument;
-    try {
-      transaction = new this.mpesaTransactionModel({
-        shopId: new Types.ObjectId(shopId),
-        branchId: branchId ? new Types.ObjectId(branchId) : undefined,
-        orderId: new Types.ObjectId(orderId),
-        orderNumber,
-        idempotencyKey,
-        phoneNumber: formattedPhone,
-        amount: dto.amount,
-        accountReference,
-        transactionDesc,
-        status: MpesaTransactionStatus.CREATED,
-        expiresAt,
-        cashierId: new Types.ObjectId(userId),
-        cashierName: userName,
-        customerName: dto.customerName,
-      });
-
-      await transaction.save();
-      this.logger.log(`Created M-Pesa transaction ${transaction._id}`);
-    } catch (error: any) {
-      // Handle duplicate key error (race condition)
-      if (error.code === 11000) {
-        throw new ConflictException({
-          errorCode: SmartDukaMpesaErrorCode.DUPLICATE_TRANSACTION,
-          message: 'A payment request is already in progress for this order.',
-        });
-      }
-      throw new InternalServerErrorException({
-        errorCode: SmartDukaMpesaErrorCode.STK_PUSH_FAILED,
-        message: 'Failed to create payment request.',
-      });
-    }
-
-    // STEP 4: Send STK Push
-    try {
-      let callbackUrl = this.configService.get('MPESA_CALLBACK_URL');
-      const mpesaEnv = this.configService.get('MPESA_ENV', 'sandbox');
-
-      // Auto-construct callback URL for Render deployments if not set
-      if (!callbackUrl) {
-        const renderExternalUrl = this.configService.get('RENDER_EXTERNAL_URL');
-        const apiBaseUrl = this.configService.get('API_BASE_URL');
-
-        if (renderExternalUrl) {
-          // Render provides RENDER_EXTERNAL_URL automatically on paid plans
-          callbackUrl = `${renderExternalUrl}/payments/mpesa/callback`;
-          this.logger.log(
-            `Auto-constructed callback URL from RENDER_EXTERNAL_URL: ${callbackUrl}`,
-          );
-        } else if (apiBaseUrl) {
-          // Use API_BASE_URL if provided
-          callbackUrl = `${apiBaseUrl}/payments/mpesa/callback`;
-          this.logger.log(
-            `Auto-constructed callback URL from API_BASE_URL: ${callbackUrl}`,
-          );
-        } else if (process.env.RENDER === 'true') {
-          // On Render free tier, construct from known URL pattern
-          // This requires setting API_BASE_URL or MPESA_CALLBACK_URL in Render dashboard
-          this.logger.error(
-            '❌ MPESA_CALLBACK_URL not set! On Render, please set this environment variable:\n' +
-              '   MPESA_CALLBACK_URL=https://smartduka-91q6.onrender.com/payments/mpesa/callback\n' +
-              '   (Replace with your actual Render service URL)',
-          );
-        }
-      }
-
-      // DEBUG: Log the actual callback URL being used
-      this.logger.log(`🔍 DEBUG: MPESA_CALLBACK_URL = "${callbackUrl}"`);
-
-      // Validate callback URL
-      if (
-        !callbackUrl ||
-        callbackUrl.includes('your-domain.com') ||
-        callbackUrl.includes('localhost')
-      ) {
-        this.logger.warn(
-          'MPESA_CALLBACK_URL is not properly configured. ' +
-            'For development, use ngrok: ngrok http 5000, then set MPESA_CALLBACK_URL=https://xxxx.ngrok-free.app/payments/mpesa/callback',
-        );
-
-        // For production, throw error if callback URL is not set
-        if (mpesaEnv === 'production') {
-          throw new Error(
-            'MPESA_CALLBACK_URL must be configured for production',
-          );
-        }
-      }
-
-      // Check for Cloudflare tunnel URLs which often get rejected by M-Pesa
-      const problematicDomains = [
-        'trycloudflare.com',
-        'cloudflare',
-        'workers.dev',
-      ];
-      const hasProblematicDomain = problematicDomains.some((d) =>
-        callbackUrl?.includes(d),
-      );
-
-      if (hasProblematicDomain) {
-        this.logger.error(
-          `❌ Cloudflare tunnel URL detected! M-Pesa sandbox rejects these with "Threat Detected" error.\n` +
-            `   Please use ngrok instead:\n` +
-            `   1. Run: pnpm ngrok:start (in a separate terminal)\n` +
-            `   2. Run: pnpm ngrok:watch (in another terminal to auto-update .env)\n` +
-            `   3. Restart the API server`,
-        );
-        throw new Error(
-          'Cloudflare tunnel URLs are rejected by M-Pesa. Use ngrok instead: pnpm ngrok:start',
-        );
-      }
-
-      const finalCallbackUrl = callbackUrl;
-
-      this.logger.log(
-        `STK Push request - Phone: ${formattedPhone}, Amount: ${dto.amount}, Callback: ${finalCallbackUrl}`,
-      );
-
-      const stkResponse = await this.darajaService.initiateStkPush({
-        phoneNumber: formattedPhone,
-        amount: dto.amount,
-        accountReference,
-        transactionDesc,
-        callbackUrl: finalCallbackUrl,
-      });
-
-      // STEP 5: Update transaction with STK response (PENDING state)
-      transaction.checkoutRequestId = stkResponse.CheckoutRequestID;
-      transaction.merchantRequestId = stkResponse.MerchantRequestID;
-      transaction.status = MpesaTransactionStatus.PENDING;
-      transaction.previousStatus = MpesaTransactionStatus.CREATED;
-      transaction.stkPushSentAt = new Date();
-
-      await transaction.save();
-
-      this.logger.log(
-        `STK push sent for transaction ${transaction._id}, checkoutRequestId: ${stkResponse.CheckoutRequestID}`,
-      );
-
-      return {
-        success: true,
-        transactionId: transaction._id.toString(),
-        checkoutRequestId: stkResponse.CheckoutRequestID,
-        status: MpesaTransactionStatus.PENDING,
-        expiresAt,
-        message: `STK push sent to ${maskPhoneNumber(formattedPhone)}. Enter your M-Pesa PIN to complete payment.`,
-      };
-    } catch (error: any) {
-      // STEP 6: Handle STK push failure
-      this.logger.error(
-        `STK push failed for transaction ${transaction._id}: ${error.message}`,
-      );
-
-      transaction.status = MpesaTransactionStatus.FAILED;
-      transaction.previousStatus = MpesaTransactionStatus.CREATED;
-      transaction.lastError = error.message;
-      await transaction.save();
-
-      throw new InternalServerErrorException({
-        errorCode: SmartDukaMpesaErrorCode.STK_PUSH_FAILED,
-        message: 'Failed to send payment request. Please try again.',
-        details: { transactionId: transaction._id.toString() },
-      });
+  // This service used to send prompts with platform credentials. The
+  // authenticated controllers now claim an order and reserve a shop attempt.
+  async assertOwnedTransaction(shopId: string, transactionId: string): Promise<void> {
+    if (!/^[a-f0-9]{24}$/i.test(shopId) || !/^[a-f0-9]{24}$/i.test(transactionId) ||
+        !(await this.mpesaTransactionModel.exists({ _id: transactionId, shopId }))) {
+      throw new NotFoundException('Transaction not found');
     }
   }
 
@@ -1263,21 +998,5 @@ export class MpesaService {
     }
 
     return result;
-  }
-
-  // ============================================
-  // PRIVATE HELPER METHODS
-  // ============================================
-
-  private async findByIdempotencyKey(
-    idempotencyKey: string,
-  ): Promise<MpesaTransactionDocument | null> {
-    // Only consider transactions within idempotency window
-    const windowStart = new Date(Date.now() - IDEMPOTENCY_WINDOW_MS);
-
-    return this.mpesaTransactionModel.findOne({
-      idempotencyKey,
-      createdAt: { $gte: windowStart },
-    });
   }
 }

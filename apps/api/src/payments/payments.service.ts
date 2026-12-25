@@ -58,6 +58,11 @@ export class PaymentsService {
       throw new BadRequestException(MPESA_PAUSE_MESSAGE);
     }
 
+    const readiness = await this.merchantMpesa.getMpesaConfigStatus(shopId);
+    if (readiness.canInitiate !== true) {
+      throw new BadRequestException(readiness.message || 'M-Pesa checkout unavailable.');
+    }
+
     // P0-10C/D: ORDER AUTHORITY — resolve the order by {dto.orderId,
     // authenticated shopId}, reject void/voiding/non-payable orders, and
     // atomically claim the pending M-Pesa allocation BEFORE the provider

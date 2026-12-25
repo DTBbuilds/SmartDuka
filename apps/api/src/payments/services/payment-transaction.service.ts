@@ -605,11 +605,12 @@ export class PaymentTransactionService {
   }
 
   async getTransactionsByOrderId(
+    shopId: string,
     orderId: string,
   ): Promise<PaymentTransactionDocument[]> {
     try {
       return await this.paymentTransactionModel
-        .find({ orderId: new Types.ObjectId(orderId) })
+        .find({ shopId: new Types.ObjectId(shopId), orderId: new Types.ObjectId(orderId) })
         .sort({ createdAt: -1 })
         .exec();
     } catch (error: any) {
