@@ -31,7 +31,7 @@ export interface Message {
   status: 'sent' | 'delivered' | 'read';
   attachments: { name: string; url: string; type: string; size: number }[];
   isSystemMessage: boolean;
-  supportEmailState?: 'queued' | 'sending' | 'accepted' | 'failed' | 'unconfirmed';
+  supportEmailState?: 'queued' | 'sending' | 'accepted' | 'delivered' | 'failed' | 'unconfirmed';
   createdAt: string;
   updatedAt: string;
 }
