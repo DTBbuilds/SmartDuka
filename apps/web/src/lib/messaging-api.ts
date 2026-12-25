@@ -224,3 +224,19 @@ export async function getSuperAdminUnreadCount(token: string): Promise<{ unreadC
   if (!res.ok) throw new Error(`Failed to fetch unread count: ${res.status}`);
   return res.json();
 }
+
+export interface SupportEmailHealth {
+  enabled: boolean;
+  recipientConfigured: boolean;
+  providerReady: boolean;
+  counts: Record<string, number>;
+  asOf: string;
+}
+
+export async function getSupportEmailHealth(token: string): Promise<SupportEmailHealth> {
+  const response = await fetch(API_BASE + '/messaging/super-admin/email-health', {
+    headers: { Authorization: 'Bearer ' + token }, cache: 'no-store',
+  });
+  if (!response.ok) throw new Error('Support notification health unavailable');
+  return response.json();
+}
