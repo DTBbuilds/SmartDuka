@@ -1,7 +1,8 @@
 "use client";
 
 import { ReactNode, useEffect } from "react";
-import { AuthProvider } from "@/lib/auth-context";
+import { usePathname } from "next/navigation";
+import { AuthProvider, useAuth } from "@/lib/auth-context";
 import { BranchProvider } from "@/lib/branch-context";
 import { LoadingProvider } from "@/contexts/loading-context";
 import { ThemeProvider } from "@/components/theme-provider";
@@ -12,7 +13,6 @@ import { DemoModeBanner, DemoModeIndicator } from "./demo-mode-banner";
 import { PWAInstallPrompt } from "./pwa-install-prompt";
 import { SessionExpiryWarning } from "./session-expiry-warning";
 import { InactivityWarning } from "./inactivity-warning";
-import { ConnectionStatusIndicator } from "./startup-screen";
 import { BackendStatusOverlay } from "./backend-status-overlay";
 import { connectionMonitor } from "@/lib/connection-monitor";
 import { tabVisibilityManager } from "@/lib/tab-visibility";
@@ -60,6 +60,15 @@ function SystemMonitors() {
   return null;
 }
 
+// Public pages and authentication screens must remain usable during API outages.
+function WorkspaceConnectionStatus() {
+  const pathname = usePathname();
+  const { user, loading } = useAuth();
+  const publicRoute = !pathname || pathname === '/' || ['/login', '/register', '/auth', '/pricing', '/support', '/privacy', '/terms', '/onboarding'].some(route => pathname.startsWith(route));
+  if (loading || !user || publicRoute) return null;
+  return <BackendStatusOverlay mode="banner" />;
+}
+
 export function Providers({ children }: { children: ReactNode }) {
   return (
     <AuthProvider>
@@ -78,7 +87,7 @@ export function Providers({ children }: { children: ReactNode }) {
               <DemoModeIndicator />
               <SessionExpiryWarning />
               <InactivityWarning />
-              <BackendStatusOverlay />
+              <WorkspaceConnectionStatus />
               <PWAInstallPrompt />
             </ThemeProvider>
           </KeyboardShortcutsProvider>

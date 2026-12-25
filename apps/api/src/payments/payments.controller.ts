@@ -36,7 +36,7 @@ export class PaymentsController {
     @Body() dto: InitiateStkDto,
   ) {
     // P0-10C/D: tenant identity comes from the JWT — never the request body.
-    return this.paymentsService.initiateStkPush(user.shopId, dto);
+    return this.paymentsService.initiateStkPush(user.shopId, dto, user.sub, user.name || user.email);
   }
 
   @UseGuards(JwtAuthGuard)

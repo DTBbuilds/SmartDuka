@@ -1,4 +1,8 @@
 import { Module } from '@nestjs/common';
+import { ShopsModule } from '../shops/shops.module';
+import { Activity, ActivitySchema } from '../activity/schemas/activity.schema';
+import { CustomerSuccessService } from './services/customer-success.service';
+import { CustomerSuccessController } from './customer-success.controller';
 import { MongooseModule } from '@nestjs/mongoose';
 import { Shop, ShopSchema } from '../shops/schemas/shop.schema';
 import { ShopAuditLog, ShopAuditLogSchema } from '../shops/schemas/shop-audit-log.schema';
@@ -42,6 +46,7 @@ import { JwtModule } from '@nestjs/jwt';
   imports: [
     MongooseModule.forFeature([
       { name: Shop.name, schema: ShopSchema },
+      { name: Activity.name, schema: ActivitySchema },
       { name: ShopAuditLog.name, schema: ShopAuditLogSchema },
       { name: Order.name, schema: OrderSchema },
       { name: Subscription.name, schema: SubscriptionSchema },
@@ -56,6 +61,7 @@ import { JwtModule } from '@nestjs/jwt';
       { name: PaymentAttempt.name, schema: PaymentAttemptSchema },
       { name: LoginHistory.name, schema: LoginHistorySchema },
     ]),
+    ShopsModule,
     NotificationsModule,
     PaymentsModule,
     SubscriptionsModule,
@@ -65,6 +71,7 @@ import { JwtModule } from '@nestjs/jwt';
   ],
   providers: [
     SuperAdminService,
+    CustomerSuccessService,
     ShopAuditLogService,
     SystemAuditService,
     EmailLogService,
@@ -75,7 +82,7 @@ import { JwtModule } from '@nestjs/jwt';
     ActivityMonitorService,
     ActivityGateway,
   ],
-  controllers: [SuperAdminController, SystemManagementController, SuperAdminCommunicationsController, SuperAdminPaymentsController, LoginHistoryController, ActivityMonitorController, SuperAdminDevicesController],
+  controllers: [CustomerSuccessController, SuperAdminController, SystemManagementController, SuperAdminCommunicationsController, SuperAdminPaymentsController, LoginHistoryController, ActivityMonitorController, SuperAdminDevicesController],
   exports: [
     SuperAdminService,
     ShopAuditLogService,

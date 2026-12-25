@@ -888,11 +888,12 @@ export class MpesaService {
         .sort({ createdAt: -1 })
         .exec();
       return {
-        success: true,
-        transactionId: existing?._id?.toString() || transactionId,
+        success: !!existing?.checkoutRequestId,
+        transactionId: existing?._id?.toString() || '',
         checkoutRequestId: existing?.checkoutRequestId,
         status: MpesaTransactionStatus.PENDING,
-        expiresAt: transaction.expiresAt,
+        expiresAt: existing?.expiresAt,
+        errorCode: existing?.checkoutRequestId ? 'PAYMENT_ALREADY_PENDING' : 'MPESA_OUTCOME_UNKNOWN',
         message:
           'An M-Pesa payment is already awaiting settlement for this order. Check payment status instead of retrying.',
         isIdempotent: true,
@@ -904,31 +905,33 @@ export class MpesaService {
       ? formatPhoneNumber(newPhoneNumber)
       : transaction.phoneNumber;
 
-    // Generate new idempotency key for retry
-    const newIdempotencyKey = generateIdempotencyKey(
-      shopId,
-      transaction.orderId.toString(),
-    );
-
-    // Create new transaction for retry. The server-authoritative amount comes
-    // from the claimed order allocation, not the stored attempt.
     try {
-      return await this.initiatePayment(
+      const result = await this.mpesaMultiTenantService.initiateSTKPush({
         shopId,
-        userId,
-        userName,
-        transaction.branchId?.toString(),
-        retryOrderId,
-        claim.orderNumber,
-        {
-          orderId: retryOrderId,
-          phoneNumber,
-          amount: claim.amount,
-          customerName: transaction.customerName,
-          idempotencyKey: newIdempotencyKey,
-          transactionDesc: transaction.transactionDesc,
-        },
-      );
+        orderId: retryOrderId,
+        phoneNumber,
+        amount: claim.amount,
+        orderNumber: claim.orderNumber,
+        description: transaction.transactionDesc,
+        cashierId: userId,
+        cashierName: userName,
+        retryCount: (transaction.retryCount || 0) + 1,
+        maxRetries: transaction.maxRetries,
+      });
+      if (!result.success && !result.unresolved) {
+        await this.orderPaymentAuthority.markIntentFailed(shopId, retryOrderId, 'mpesa');
+      }
+      return {
+        success: result.success,
+        transactionId: result.transactionId || '',
+        checkoutRequestId: result.checkoutRequestId,
+        status: (result.success || result.unresolved)
+          ? MpesaTransactionStatus.PENDING
+          : MpesaTransactionStatus.FAILED,
+        expiresAt: result.expiresAt,
+        message: result.success ? 'Check your phone for the M-Pesa prompt.' : result.error || 'M-Pesa retry failed.',
+        errorCode: result.unresolved ? 'MPESA_OUTCOME_UNKNOWN' : result.responseCode,
+      };
     } catch (err) {
       // Definitive local rejection (4xx) → release the claim to terminal
       // 'failed'. Ambiguous throws (500/network after the request may have

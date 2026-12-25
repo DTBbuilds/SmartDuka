@@ -1,0 +1,111 @@
+import { MpesaMultiTenantService } from './mpesa-multi-tenant.service';
+import { MpesaEncryptionService } from './mpesa-encryption.service';
+import { MpesaTransactionStatus } from '../schemas/mpesa-transaction.schema';
+import { Types } from 'mongoose';
+
+describe('merchant-owned M-Pesa checkout', () => {
+  const shopId = '507f1f77bcf86cd799439011';
+  const orderId = '507f1f77bcf86cd799439012';
+  const cashierId = '507f1f77bcf86cd799439013';
+  const data = { shopId, orderId, cashierId, orderNumber: 'TEST-1', phoneNumber: '254712345678', amount: 100 };
+  const configured = (env: Record<string, string>) => ({ get: (key: string, fallback?: string) => env[key] ?? fallback }) as any;
+  let shop: any;
+  let service: MpesaMultiTenantService;
+  let request: jest.SpyInstance;
+  let save: jest.Mock;
+  let records: any[];
+
+  beforeEach(() => {
+    records = [];
+    save = jest.fn(async function (this: any) { return this; });
+    class Model {
+      _id = new Types.ObjectId();
+      save = save;
+      constructor(values: any) {
+        Object.assign(this, values);
+        records.push(this);
+      }
+    }
+    shop = { mpesaConfig: { enabled: true, type: 'paybill', shortCode: '123456', consumerKey: 'test-key', consumerSecret: 'test-secret', passkey: 'test-passkey', verificationStatus: 'verified' } };
+    const cfg = configured({ MPESA_PAYMENTS_PAUSED: 'false', MPESA_ENV: 'sandbox' });
+    service = new MpesaMultiTenantService(
+      { findById: () => ({ exec: async () => shop }) } as any,
+      Model as any, cfg, new MpesaEncryptionService(cfg), {} as any, {} as any,
+    );
+    request = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({ access_token: 'sandbox-mock-token' }),
+    );
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    ['paybill', 'CustomerPayBillOnline'],
+    ['till', 'CustomerBuyGoodsOnline'],
+  ])('uses the shop account for %s and records the attempt before sending', async (type, transactionType) => {
+    shop.mpesaConfig.type = type;
+    request.mockImplementationOnce(async (_url, init) => {
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(records[0].status).toBe(MpesaTransactionStatus.CREATED);
+      expect(JSON.parse(init.body)).toMatchObject({
+        BusinessShortCode: shop.mpesaConfig.shortCode, PartyB: shop.mpesaConfig.shortCode,
+        TransactionType: transactionType, Amount: data.amount,
+      });
+      return Response.json({ ResponseCode: '0', CheckoutRequestID: 'checkout-1', MerchantRequestID: 'merchant-1' });
+    });
+    await expect(service.initiateSTKPush(data)).resolves.toMatchObject({ success: true, checkoutRequestId: 'checkout-1' });
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(records[0]).toMatchObject({ status: MpesaTransactionStatus.PENDING, isShopSpecific: true });
+  });
+
+  it('does not send an STK request when the amount would require rounding', async () => {
+    await expect(service.initiateSTKPush({ ...data, amount: 100.1 })).rejects.toThrow('whole KES');
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('does not dispatch if the local attempt cannot be written', async () => {
+    save.mockRejectedValueOnce(new Error('db unavailable'));
+    await expect(service.initiateSTKPush(data)).rejects.toThrow('No payment was sent');
+    expect(request).toHaveBeenCalledTimes(1); // only OAuth
+  });
+
+  it.each([
+    () => Response.json({ ResponseCode: '0' }),
+    () => Response.json({ errorCode: '1' }, { status: 503 }),
+    () => new Response('bad gateway', { status: 502 }),
+    () => { throw new Error('socket lost'); },
+  ])('preserves the attempt after an ambiguous provider response', async (outcome) => {
+    request.mockImplementationOnce(async () => outcome());
+    await expect(service.initiateSTKPush(data)).resolves.toMatchObject({ success: false, unresolved: true, transactionId: expect.any(String) });
+    expect(records[0].status).toBe(MpesaTransactionStatus.CREATED);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it('records a definitive provider rejection as failed', async () => {
+    request.mockResolvedValueOnce(Response.json({ errorCode: '400.002.02' }, { status: 400 }));
+    await expect(service.initiateSTKPush(data)).resolves.toMatchObject({ success: false, responseCode: '400.002.02' });
+    expect(records[0].status).toBe(MpesaTransactionStatus.FAILED);
+  });
+
+  it('never uses platform credentials when the shop has no configuration', async () => {
+    shop.mpesaConfig = {};
+    await expect(service.initiateSTKPush(data)).rejects.toThrow('not configured');
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each(['', 'g'.repeat(64)])('rejects credential writes with a missing or malformed key', (key) => {
+    const encryption = new MpesaEncryptionService(configured({ MPESA_ENCRYPTION_KEY: key }));
+    encryption.onModuleInit();
+    expect(encryption.isEncryptionEnabled()).toBe(false);
+    expect(() => encryption.encrypt('fixture-only')).toThrow('credential storage is not configured');
+  });
+
+  it('encrypts new credentials and refuses to treat incomplete ciphertext as plaintext', () => {
+    const encryption = new MpesaEncryptionService(configured({ MPESA_ENCRYPTION_KEY: '7a'.repeat(32) }));
+    encryption.onModuleInit();
+    const encrypted = encryption.encrypt('fixture-only');
+    expect(encrypted.encrypted).not.toBe('fixture-only');
+    expect(encryption.decrypt(encrypted.encrypted, encrypted.iv, encrypted.tag)).toBe('fixture-only');
+    expect(() => encryption.decryptMpesaConfig({ passkey: encrypted.encrypted, passkeyIv: encrypted.iv })).toThrow('cannot be decrypted');
+  });
+});

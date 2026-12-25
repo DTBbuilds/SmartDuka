@@ -49,6 +49,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [reviewed, setReviewed] = useState(false);
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [isScannerOpen, setIsScannerOpen] = useState(false);
@@ -60,6 +61,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
 
   // Handle barcode scanned from scanner modal
   const handleBarcodeScanned = (barcode: string) => {
+    setReviewed(false);
     setFormData(prev => ({ ...prev, barcode }));
     setIsScannerOpen(false);
   };
@@ -98,6 +100,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting || isLoading) return;
     setError('');
     setFieldErrors({});
 
@@ -106,6 +109,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
       return;
     }
 
+    if (firstProductSetup && !reviewed) { setReviewed(true); return; }
     try {
       setIsSubmitting(true);
       await onSubmit({ ...formData, ...businessTypeFields });
@@ -123,6 +127,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
       });
       setFieldErrors({});
       setBusinessTypeFields({});
+      setReviewed(false);
     } catch (err: any) {
       // Parse backend errors into user-friendly messages
       const message = err?.message || 'Failed to add product';
@@ -152,7 +157,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
       </CardHeader>
 
       <CardContent>
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} onChangeCapture={() => setReviewed(false)} className="space-y-4">
           {/* Error message - User friendly */}
           {error && (
             <div className="rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 p-4">
@@ -166,6 +171,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
             </div>
           )}
 
+          {firstProductSetup && <p className="text-sm font-semibold text-primary">Step 1 · Product basics</p>}
           {/* Grid layout - responsive */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {/* Product Name */}
@@ -285,7 +291,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
 
           </div>
           <details open={!firstProductSetup || !!fieldErrors.categoryId || !!fieldErrors.cost} className="rounded-lg border p-3">
-            <summary className="cursor-pointer font-medium text-sm">Additional product details (optional)</summary>
+            <summary className="cursor-pointer font-medium text-sm">{firstProductSetup ? 'Step 2 · Additional details (optional)' : 'Additional product details (optional)'}</summary>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 mt-4">
             {/* SKU */}
             <div className="space-y-2">
@@ -326,7 +332,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
               <Label className="text-sm font-medium">Product Image</Label>
               <ProductImageUpload
                 value={formData.image}
-                onChange={(url) => setFormData({ ...formData, image: url })}
+                onChange={(url) => { setReviewed(false); setFormData({ ...formData, image: url }); }}
                 token={token}
                 disabled={isSubmitting || isLoading}
                 size="sm"
@@ -343,6 +349,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
                   categories={categories}
                   value={formData.categoryId}
                   onChange={(categoryId) => {
+                    setReviewed(false);
                     setFormData({ ...formData, categoryId });
                     if (fieldErrors.categoryId) setFieldErrors(prev => ({ ...prev, categoryId: '' }));
                   }}
@@ -372,7 +379,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
             <BusinessTypeProductFields
               config={businessTypeConfig}
               productData={businessTypeFields}
-              onChange={(field, value) => setBusinessTypeFields(prev => ({ ...prev, [field]: value }))}
+              onChange={(field, value) => { setReviewed(false); setBusinessTypeFields(prev => ({ ...prev, [field]: value })); }}
               mode="create"
             />
           )}
@@ -390,14 +397,22 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
             </div>
           )}
 
+          {firstProductSetup && <div className="rounded-xl border p-3 space-y-2" aria-live="polite">
+            <p className="text-sm font-semibold text-primary">Step 3 · Review and save</p>
+            {reviewed ? <>
+              <p className="font-medium break-words">{formData.name}</p>
+              <p className="text-sm">Selling price: {formatMoney(formData.price, currency)} · Stock: {formData.stock}</p>
+              <p className="text-xs text-muted-foreground">Check your actual stock and all product details above. Confirm below to save.</p>
+            </> : <p className="text-sm text-muted-foreground">Review the details before saving the product to your real catalogue.</p>}
+          </div>}
           {/* Submit button */}
           <Button
             type="submit"
             disabled={isSubmitting || isLoading || !formData.name || formData.price <= 0}
             className="w-full h-11 font-semibold"
-            aria-label="Add product"
+            aria-label={firstProductSetup && !reviewed ? "Review product" : "Add product"}
           >
-            {isSubmitting || isLoading ? 'Adding...' : 'Add Product'}
+            {isSubmitting || isLoading ? 'Adding...' : firstProductSetup ? reviewed ? 'Confirm and add product' : 'Review product' : 'Add Product'}
           </Button>
 
           {/* Helper text */}

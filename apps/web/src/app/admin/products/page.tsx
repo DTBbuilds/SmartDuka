@@ -140,7 +140,7 @@ function ProductsContent() {
   useEffect(() => {
     if (isFirstProductSetup(window.location.search)) {
       setFirstProductSetup(true);
-      setIsQuickAddExpanded(true);
+      // Let owners choose manual entry or CSV import before opening a form.
     }
   }, []);
   const nextAction = createdProduct ? firstProductNextAction(createdProduct.stock, shop?.status, !!currentBranch, branchRequired || branchesLoading) : null;
@@ -271,7 +271,7 @@ function ProductsContent() {
     updateExisting?: boolean;
     skipDuplicates?: boolean;
   }) => {
-    if (!token) return;
+    if (!token || !shop?.id) throw new Error('Please sign in to your shop again.');
     try {
       const base = config.apiUrl;
       // P0-9A: one stable identity per logical import, retained across
@@ -307,7 +307,10 @@ function ProductsContent() {
       });
       if (!res.ok) throw new Error(`Failed (${res.status})`);
       const text = await res.text();
-      const result = text ? JSON.parse(text) : {};
+      const result = text ? JSON.parse(text) : null;
+      if (!result || !['imported','updated','skipped'].every(key => Number.isSafeInteger(result[key]) && result[key] >= 0)) {
+        throw new Error('Import result could not be confirmed. Review your catalogue before retrying the same file.');
+      }
       // Definitive completion — release the identity for the next import.
       try {
         sessionStorage.removeItem(IMPORT_OP_STORAGE_KEY);
@@ -448,6 +451,25 @@ function ProductsContent() {
             </Button>
           </div>
         </div>
+
+        <section aria-labelledby="product-setup-guide" className="mb-5 rounded-2xl border border-primary/25 bg-card p-4 sm:p-5">
+          <h2 id="product-setup-guide" className="text-base font-bold">{firstProductSetup ? 'Let’s build your catalogue' : 'Add products your way'}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Choose manual entry for individual products or import a spreadsheet for many products at once.</p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <div className="rounded-xl border p-3 space-y-2">
+              <Plus className="h-5 w-5 text-primary" aria-hidden="true" />
+              <h3 className="font-semibold">Add one product</h3>
+              <p className="text-sm text-muted-foreground">Name, selling price and actual stock. Barcode, cost and category are optional.</p>
+              <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => { setCreatedProduct(null); setFirstProductSetup(true); setIsQuickAddExpanded(true); }}>Start product entry</Button>
+            </div>
+            <div className="rounded-xl border p-3 space-y-2">
+              <Upload className="h-5 w-5 text-primary" aria-hidden="true" />
+              <h3 className="font-semibold">Import multiple products</h3>
+              <p className="text-sm text-muted-foreground">Download the template, fill in your products, upload the CSV and review before saving.</p>
+              <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => setIsCSVImportOpen(true)}>Start CSV import</Button>
+            </div>
+          </div>
+        </section>
 
         {createdProduct && firstProductSetup && (
           <Card className="mb-6 border-primary/40" role="status">
@@ -879,6 +901,7 @@ function ProductsContent() {
           onImport={handleCSVImport}
           token={token || ''}
           categories={categories}
+          currency={shop?.currency}
         />
 
         {/* Stock History Modal */}
