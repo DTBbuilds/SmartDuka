@@ -479,6 +479,8 @@ export class MpesaMultiTenantService {
       // Do not dispatch, silently retry or fall back to standalone writes.
       throw new ServiceUnavailableException('Attempt reservation unavailable. No payment was sent; check the order before retrying.');
     }
+    // Subsequent provider outcome writes must not reuse the ended session.
+    transaction.$session(null);
     // Re-read the merchant after the durable attempt exists. Never dispatch
     // against a configuration that changed while OAuth or persistence ran.
     if (config.routingRevision) {
