@@ -63,6 +63,14 @@ describe('merchant-owned M-Pesa checkout', () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it('does not dispatch when merchant routing changes after attempt persistence', async () => {
+    shop.mpesaConfig.routingRevision = 'before';
+    save.mockImplementationOnce(async function (this: any) { shop.mpesaConfig.routingRevision = 'after'; return this; });
+    await expect(service.initiateSTKPush(data)).resolves.toMatchObject({ success: false, error: expect.stringContaining('No payment was sent') });
+    expect(request).toHaveBeenCalledTimes(1); // only mocked OAuth
+    expect(records[0].status).toBe(MpesaTransactionStatus.FAILED);
+  });
+
   it('does not dispatch if the local attempt cannot be written', async () => {
     save.mockRejectedValueOnce(new Error('db unavailable'));
     await expect(service.initiateSTKPush(data)).rejects.toThrow('No payment was sent');
