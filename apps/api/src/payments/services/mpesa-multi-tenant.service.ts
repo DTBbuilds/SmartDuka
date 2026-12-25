@@ -454,7 +454,7 @@ export class MpesaMultiTenantService {
     // a conflicting transaction with a fresh snapshot. Never call the provider
     // from inside a transaction callback (it may execute more than once).
     try {
-      await this.shopModel.db.transaction(async session => {
+      const existing = await this.shopModel.db.transaction(async session => {
         const fence = await this.shopModel.updateOne({
           _id: shopId,
           'mpesaConfig.enabled': true,
@@ -463,8 +463,15 @@ export class MpesaMultiTenantService {
           'mpesaConfig.routingRevision': config.routingRevision ?? { $exists: false },
         }, { $inc: { mpesaAuthorityRevision: 1 } }, { session });
         if (fence.matchedCount !== 1) throw new ConflictException('Merchant configuration changed. No payment was sent.');
+        const prior = await this.transactionModel.findOne({
+          shopId: new Types.ObjectId(shopId), orderId: new Types.ObjectId(orderId),
+          status: { $in: [MpesaTransactionStatus.CREATED, MpesaTransactionStatus.PENDING, MpesaTransactionStatus.EXPIRED, MpesaTransactionStatus.COMPLETED, MpesaTransactionStatus.REVERSED] },
+        }).session(session).exec();
+        if (prior) return prior;
         await transaction.save({ session });
+        return null;
       }, { readPreference: 'primary', writeConcern: { w: 'majority' } });
+      if (existing) return { success: false, unresolved: true, transactionId: String(existing._id), error: 'An existing payment attempt requires review. No additional payment was sent.' };
     } catch (error) {
       if (error instanceof ConflictException) throw error;
       this.logger.warn('Atomic M-Pesa attempt reservation could not be confirmed');
