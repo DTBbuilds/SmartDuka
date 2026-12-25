@@ -137,13 +137,13 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
   };
 
   const handleDownloadTemplate = () => {
-    const template = getCSVTemplate(false).replace("Selling Price (KES)*", "Selling Price*").replace("Cost Price (KES)", "Cost Price");
+    const template = getCSVTemplate(false).replace("Selling Price (KES)*", "price").replace("Cost Price (KES)", "cost");
     downloadCSV(template, "products-template.csv");
   };
 
   return (
     <Dialog open={isOpen} onOpenChange={open => { if (!open) close(); }}>
-      <DialogContent className="w-[calc(100%-2rem)] max-w-lg max-h-[85dvh] overflow-y-auto">
+      <DialogContent className="w-[90vw] max-w-lg max-h-[85dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Import your products</DialogTitle>
         </DialogHeader>
@@ -261,15 +261,15 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
                   </label>
                   <select
                     value={options.targetCategoryId || ''}
-                    onChange={(e) => setOptions({ 
+                    onChange={(e) => { setReviewed(false); setOptions({ 
                       ...options, 
                       targetCategoryId: e.target.value || undefined,
                       // Disable auto-create/suggest when target category is selected
                       autoCreateCategories: e.target.value ? false : options.autoCreateCategories,
                       autoSuggestCategories: e.target.value ? false : options.autoSuggestCategories,
-                    })}
+                    }); }}
                     className="w-full px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-800"
-                    disabled={loadingCategories}
+                    disabled={loadingCategories || isLoading}
                   >
                     <option value="">Use category from CSV (or auto-detect)</option>
                     {categories.map((cat) => (
@@ -291,9 +291,9 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
                   <input
                     type="checkbox"
                     checked={options.autoCreateCategories}
-                    onChange={(e) => setOptions({ ...options, autoCreateCategories: e.target.checked })}
+                    onChange={(e) => { setReviewed(false); setOptions({ ...options, autoCreateCategories: e.target.checked }); }}
                     className="rounded border-slate-300"
-                    disabled={!!options.targetCategoryId}
+                    disabled={!!options.targetCategoryId || isLoading}
                   />
                   <FolderPlus className="h-3 w-3 text-blue-500" />
                   <span>Auto-create categories from CSV</span>
@@ -302,7 +302,7 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
                   <input
                     type="checkbox"
                     checked={options.autoSuggestCategories}
-                    onChange={(e) => setOptions({ ...options, autoSuggestCategories: e.target.checked })}
+                    onChange={(e) => { setReviewed(false); setOptions({ ...options, autoSuggestCategories: e.target.checked }); }}
                     className="rounded border-slate-300"
                     disabled={!!options.targetCategoryId}
                   />
@@ -313,6 +313,7 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
                   <input
                     type="checkbox"
                     checked={options.updateExisting}
+                    disabled={isLoading}
                     onChange={(e) => { setReviewed(false); setOptions({ ...options, updateExisting: e.target.checked }); }}
                     className="rounded border-slate-300"
                   />
