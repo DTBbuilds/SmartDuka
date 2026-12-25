@@ -159,6 +159,13 @@ export class Shop {
     | 'rejected'
     | 'flagged';
 
+  // Workspace activation is not business/KYC or payment-provider verification.
+  @Prop({ required: false })
+  registrationActivatedAt?: Date;
+
+  @Prop({ enum: ['email_otp', 'google'], required: false })
+  registrationActivationMethod?: 'email_otp' | 'google';
+
   // Verification fields
   @Prop({ required: false, type: Types.ObjectId })
   verificationBy?: Types.ObjectId;
