@@ -13,7 +13,6 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { MessagingService } from './messaging.service';
-import { MessagingGateway } from './messaging.gateway';
 import { CreateConversationDto, SendMessageDto, UpdateConversationDto } from './dto/messaging.dto';
 
 @Controller('messaging')
@@ -21,7 +20,6 @@ import { CreateConversationDto, SendMessageDto, UpdateConversationDto } from './
 export class MessagingController {
   constructor(
     private readonly messagingService: MessagingService,
-    private readonly messagingGateway: MessagingGateway,
   ) {}
 
   // ============ SHOP ADMIN ENDPOINTS ============
@@ -33,12 +31,11 @@ export class MessagingController {
   async createConversation(@Request() req: any, @Body() dto: CreateConversationDto) {
     const conversation = await this.messagingService.createConversation(
       req.user.shopId,
-      req.user.userId,
+      req.user.sub,
       dto,
     );
 
     // Notify super admins of new conversation
-    this.messagingGateway.notifyNewConversation(conversation);
 
     return conversation;
   }
@@ -67,13 +64,12 @@ export class MessagingController {
   async sendAdminMessage(@Request() req: any, @Body() dto: SendMessageDto) {
     const message = await this.messagingService.sendMessage(
       req.user.shopId,
-      req.user.userId,
+      req.user.sub,
       'admin',
       dto,
     );
 
     // Broadcast message via WebSocket
-    this.messagingGateway.broadcastMessage(dto.conversationId, message, req.user);
 
     return message;
   }
@@ -90,7 +86,7 @@ export class MessagingController {
   ) {
     return this.messagingService.getMessages(
       conversationId,
-      req.user.userId,
+      req.user.sub,
       'admin',
       req.user.shopId,
       { page: page ? parseInt(page) : 1, limit: limit ? parseInt(limit) : 50 },
@@ -102,10 +98,9 @@ export class MessagingController {
   @UseGuards(RolesGuard)
   @Roles('admin')
   async markAdminMessagesRead(@Request() req: any, @Param('id') conversationId: string) {
-    const result = await this.messagingService.markAsRead(conversationId, req.user.userId, 'admin');
+    const result = await this.messagingService.markAsRead(conversationId, req.user.sub, 'admin', req.user.shopId);
     
     // Notify via WebSocket
-    this.messagingGateway.notifyMessagesRead(conversationId, req.user.userId, 'admin');
     
     return result;
   }
@@ -115,7 +110,7 @@ export class MessagingController {
   @UseGuards(RolesGuard)
   @Roles('admin')
   async getAdminUnreadCount(@Request() req: any) {
-    return this.messagingService.getUnreadCount(req.user.userId, 'admin', req.user.shopId);
+    return this.messagingService.getUnreadCount(req.user.sub, 'admin', req.user.shopId);
   }
 
   // ============ SUPER ADMIN ENDPOINTS ============
@@ -145,13 +140,12 @@ export class MessagingController {
   async sendSuperAdminMessage(@Request() req: any, @Body() dto: SendMessageDto) {
     const message = await this.messagingService.sendMessage(
       '', // Super admin doesn't have shopId
-      req.user.userId,
+      req.user.sub,
       'super_admin',
       dto,
     );
 
     // Broadcast message via WebSocket
-    this.messagingGateway.broadcastMessage(dto.conversationId, message, req.user);
 
     return message;
   }
@@ -168,7 +162,7 @@ export class MessagingController {
   ) {
     return this.messagingService.getMessages(
       conversationId,
-      req.user.userId,
+      req.user.sub,
       'super_admin',
       undefined,
       { page: page ? parseInt(page) : 1, limit: limit ? parseInt(limit) : 50 },
@@ -180,10 +174,9 @@ export class MessagingController {
   @UseGuards(RolesGuard)
   @Roles('super_admin')
   async markSuperAdminMessagesRead(@Request() req: any, @Param('id') conversationId: string) {
-    const result = await this.messagingService.markAsRead(conversationId, req.user.userId, 'super_admin');
+    const result = await this.messagingService.markAsRead(conversationId, req.user.sub, 'super_admin');
     
     // Notify via WebSocket
-    this.messagingGateway.notifyMessagesRead(conversationId, req.user.userId, 'super_admin');
     
     return result;
   }
@@ -204,6 +197,6 @@ export class MessagingController {
   @UseGuards(RolesGuard)
   @Roles('super_admin')
   async getSuperAdminUnreadCount(@Request() req: any) {
-    return this.messagingService.getUnreadCount(req.user.userId, 'super_admin');
+    return this.messagingService.getUnreadCount(req.user.sub, 'super_admin');
   }
 }
