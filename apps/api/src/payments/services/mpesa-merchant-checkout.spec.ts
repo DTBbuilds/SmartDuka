@@ -100,6 +100,20 @@ describe('merchant-owned M-Pesa checkout', () => {
     expect(() => encryption.encrypt('fixture-only')).toThrow('credential storage is not configured');
   });
 
+  it('binds credentials to the tenant and field, rejecting ciphertext copied across either boundary', () => {
+    const encryption = new MpesaEncryptionService(configured({ MPESA_ENCRYPTION_KEY: '7a'.repeat(32) }));
+    encryption.onModuleInit();
+    const values = { consumerKey: 'fixture-key', consumerSecret: 'fixture-secret', passkey: 'fixture-passkey' };
+    const encrypted = encryption.encryptShopCredentials(shopId, values);
+    expect(encryption.decryptShopCredentials(shopId, encrypted)).toMatchObject(values);
+    expect(() => encryption.decryptShopCredentials('507f1f77bcf86cd799439099', encrypted)).toThrow();
+    const swapped = { ...encrypted, consumerSecret: encrypted.consumerKey, consumerSecretIv: encrypted.consumerKeyIv, consumerSecretTag: encrypted.consumerKeyTag };
+    expect(() => encryption.decryptShopCredentials(shopId, swapped)).toThrow();
+    expect(() => encryption.decryptShopCredentials(shopId, { ...encrypted, credentialBindingVersion: undefined })).toThrow();
+    expect(() => encryption.decryptShopCredentials(shopId, { ...encrypted, passkeyTag: undefined })).toThrow();
+    expect(encryption.encryptShopCredentials(shopId, values).consumerKey).not.toBe(encrypted.consumerKey);
+  });
+
   it('encrypts new credentials and refuses to treat incomplete ciphertext as plaintext', () => {
     const encryption = new MpesaEncryptionService(configured({ MPESA_ENCRYPTION_KEY: '7a'.repeat(32) }));
     encryption.onModuleInit();
