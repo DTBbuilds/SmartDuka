@@ -111,6 +111,7 @@ export class MpesaMultiTenantService {
 
     if (purpose === 'checkout' && this.configService.get('MPESA_ENV') === 'production') {
       const stored = shop.mpesaConfig!;
+      if (stored.verifiedEnvironment !== 'production') throw new BadRequestException('Re-verify merchant API credentials in the production environment.');
       if (!stored.consumerKeyIv || !stored.consumerKeyTag ||
           !stored.consumerSecretIv || !stored.consumerSecretTag ||
           !stored.passkeyIv || !stored.passkeyTag) {
@@ -226,12 +227,14 @@ export class MpesaMultiTenantService {
     const platformPaused = mpesaInitiationBlockedForShop(this.configService, shopId);
     const credentialStorageReady = this.encryptionService.isEncryptionEnabled();
     const encryptedCredentials = !!(mpesaConfig?.consumerKeyIv && mpesaConfig.consumerKeyTag && mpesaConfig.consumerSecretIv && mpesaConfig.consumerSecretTag && mpesaConfig.passkeyIv && mpesaConfig.passkeyTag);
-    const canInitiate = hasCredentials && isEnabled && isVerified && !platformPaused && credentialStorageReady && encryptedCredentials && environment === 'production' && shop.currency === 'KES';
+    const verifiedForEnvironment = isVerified && mpesaConfig?.verifiedEnvironment === environment;
+    const canInitiate = hasCredentials && isEnabled && verifiedForEnvironment && !platformPaused && credentialStorageReady && encryptedCredentials && environment === 'production' && shop.currency === 'KES';
     if (shop.currency !== 'KES') message = 'M-Pesa checkout is available for KES shops only.';
     else if (platformPaused) message = MPESA_PAUSE_MESSAGE;
     else if (environment !== 'production') message = 'M-Pesa is in sandbox mode. Real customer payments are unavailable.';
     else if (!credentialStorageReady) message = 'Secure credential storage is unavailable. Contact SmartDuka support.';
     else if (hasCredentials && !encryptedCredentials) message = 'Saved credentials require secure replacement by the shop owner.';
+    else if (isVerified && !verifiedForEnvironment) message = 'Merchant API verification is required for the current provider environment.';
     return {
       canInitiate, platformPaused, environment, credentialStorageReady, encryptedCredentials,
       isConfigured: hasCredentials,
@@ -1066,6 +1069,7 @@ export class MpesaMultiTenantService {
     const updated = await this.shopModel.updateOne(filter, {
       $set: {
         'mpesaConfig.verificationStatus': verified ? 'verified' : 'failed',
+        'mpesaConfig.verifiedEnvironment': this.configService.get('MPESA_ENV') === 'production' ? 'production' : 'sandbox',
         'mpesaConfig.lastTestedAt': now,
         'mpesaConfig.lastTestResult': verified ? 'success' : 'failed',
         ...(verified ? { 'mpesaConfig.verifiedAt': now } : {}),
