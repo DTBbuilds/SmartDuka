@@ -142,7 +142,18 @@ function InboxContent() {
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [newMessage, setNewMessage] = useState('');
+  const [listError, setListError] = useState(false);
+  const [threadError, setThreadError] = useState(false);
+  const selection = useRef<string | null>(null);
+  const requestVersion = useRef(0);
+  const sendLock = useRef(false);
+  const listLock = useRef(false);
+  const deepLinkHandled = useRef(false);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
   const [showNewConversation, setShowNewConversation] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const createLock = useRef(false);
   const [newSubject, setNewSubject] = useState('');
   const [newInitialMessage, setNewInitialMessage] = useState('');
   const [newType, setNewType] = useState<string>('general');
@@ -159,48 +170,83 @@ function InboxContent() {
 
   // Load conversations
   const loadConversations = useCallback(async () => {
-    if (!token) return;
+    if (!token || listLock.current) return;
+    listLock.current = true;
     try {
       const data = await getAdminConversations(token, {
+        page, limit: 20,
         status: statusFilter !== 'all' ? statusFilter : undefined,
       });
       setConversations(data.conversations);
+      setPages(data.pages || 1);
+      setListError(false);
     } catch (err: any) {
-      toast({ type: 'error', title: 'Failed to load conversations', message: err.message });
+      setListError(true);
     } finally {
       setLoading(false);
+      listLock.current = false;
     }
-  }, [token, statusFilter, toast]);
+  }, [token, page, statusFilter, toast]);
 
   useEffect(() => {
     loadConversations();
   }, [loadConversations]);
 
-  // Load messages for selected conversation
-  const loadMessages = useCallback(async (conversationId: string) => {
-    if (!token) return;
-    setMessagesLoading(true);
+  const chooseConversation = (conversation: Conversation | null) => {
+    selection.current = conversation?._id ?? null;
+    requestVersion.current++;
+    setSelectedConversation(conversation);
+    setMessages([]);
+    setNewMessage('');
+    setThreadError(false);
+  };
+
+  const loadMessages = useCallback(async (conversationId: string, silent = false) => {
+    if (!token || sendLock.current || selection.current !== conversationId) return;
+    const version = ++requestVersion.current;
+    if (!silent) setMessagesLoading(true);
     try {
       const data = await getAdminMessages(token, conversationId);
-      setMessages(data.messages);
-      // Mark as read
-      await markAdminMessagesRead(token, conversationId);
-      // Update local unread count
-      setConversations(prev => 
-        prev.map(c => c._id === conversationId ? { ...c, unreadCountAdmin: 0 } : c)
-      );
-    } catch (err: any) {
-      toast({ type: 'error', title: 'Failed to load messages', message: err.message });
+      if (version !== requestVersion.current || selection.current !== conversationId) return;
+      setMessages(previous => previous.length === data.messages.length && previous.every((m,i) => m._id === data.messages[i]._id && m.status === data.messages[i].status && m.supportEmailState === data.messages[i].supportEmailState) ? previous : data.messages);
+      setSelectedConversation(data.conversation);
+      setThreadError(false);
+      if (!document.hidden && data.conversation.unreadCountAdmin > 0) {
+        await markAdminMessagesRead(token, conversationId);
+        if (selection.current === conversationId) setConversations(prev => prev.map(c => c._id === conversationId ? { ...c, unreadCountAdmin: 0 } : c));
+      }
+    } catch {
+      if (version === requestVersion.current) setThreadError(true);
     } finally {
-      setMessagesLoading(false);
+      if (version === requestVersion.current) setMessagesLoading(false);
     }
-  }, [token, toast]);
+  }, [token]);
 
   useEffect(() => {
-    if (selectedConversation) {
-      loadMessages(selectedConversation._id);
-    }
-  }, [selectedConversation, loadMessages]);
+    if (selectedConversation?._id) void loadMessages(selectedConversation._id);
+  }, [selectedConversation?._id, loadMessages]);
+
+  // Authenticated HTTP polling instead of trusting socket room claims.
+  useEffect(() => {
+    const refresh = () => {
+      if (document.hidden) return;
+      void loadConversations();
+      if (selection.current) void loadMessages(selection.current, true);
+    };
+    const interval = window.setInterval(refresh, 15000);
+    window.addEventListener('focus', refresh);
+    return () => { window.clearInterval(interval); window.removeEventListener('focus', refresh); };
+  }, [loadConversations, loadMessages]);
+
+  useEffect(() => {
+    if (!token || deepLinkHandled.current) return;
+    const id = new URLSearchParams(window.location.search).get('conversation');
+    if (!id || !/^[0-9a-f]{24}$/i.test(id)) return;
+    deepLinkHandled.current = true;
+    void getAdminMessages(token, id).then(data => {
+      if (!selection.current) chooseConversation(data.conversation);
+    }).catch(() => toast({ type: 'error', title: 'Ticket unavailable', message: 'Sign in with the correct account or open your support list.' }));
+  }, [token, toast]);
 
   // Scroll to bottom when messages change
   useEffect(() => {
@@ -209,7 +255,9 @@ function InboxContent() {
 
   // Send message
   const handleSendMessage = async () => {
-    if (!token || !selectedConversation || !newMessage.trim()) return;
+    if (!token || !selectedConversation || !newMessage.trim() || sendLock.current) return;
+    sendLock.current = true;
+    requestVersion.current++;
     
     setSending(true);
     try {
@@ -217,8 +265,10 @@ function InboxContent() {
         conversationId: selectedConversation._id,
         content: newMessage.trim(),
       });
-      setMessages(prev => [...prev, message]);
-      setNewMessage('');
+      if (selection.current === selectedConversation._id) {
+        setMessages(prev => prev.some(m => m._id === message._id) ? prev : [...prev, message]);
+        setNewMessage('');
+      }
       inputRef.current?.focus();
       
       // Update conversation preview
@@ -232,13 +282,17 @@ function InboxContent() {
     } catch (err: any) {
       toast({ type: 'error', title: 'Failed to send message', message: err.message });
     } finally {
+      sendLock.current = false;
       setSending(false);
+      if (selection.current) void loadMessages(selection.current, true);
+      void loadConversations();
     }
   };
 
   // Create new conversation
   const handleCreateConversation = async () => {
-    if (!token || !newSubject.trim()) return;
+    if (!token || !newSubject.trim() || !newInitialMessage.trim() || createLock.current) return;
+    createLock.current = true; setCreating(true);
     
     try {
       const conversation = await createConversation(token, {
@@ -247,7 +301,7 @@ function InboxContent() {
         initialMessage: newInitialMessage.trim() || undefined,
       });
       setConversations(prev => [conversation, ...prev]);
-      setSelectedConversation(conversation);
+      chooseConversation(conversation);
       setShowNewConversation(false);
       setNewSubject('');
       setNewInitialMessage('');
@@ -255,7 +309,7 @@ function InboxContent() {
       toast({ type: 'success', title: 'Conversation started' });
     } catch (err: any) {
       toast({ type: 'error', title: 'Failed to create conversation', message: err.message });
-    }
+    } finally { createLock.current = false; setCreating(false); }
   };
 
   // Filter conversations
@@ -314,7 +368,7 @@ function InboxContent() {
               <div>
                 <h1 className="text-xl sm:text-2xl font-bold">Help Center</h1>
                 <p className="text-xs sm:text-sm text-muted-foreground">
-                  Get answers or chat with our support team
+                  Get guidance, submit a ticket and follow replies
                 </p>
               </div>
             </div>
@@ -362,7 +416,7 @@ function InboxContent() {
                     <div key={category.id} className="space-y-3">
                       <button
                         onClick={() => setExpandedFaq(expandedFaq === category.id ? null : category.id)}
-                        className="flex items-center gap-3 w-full text-left p-3 rounded-lg hover:bg-accent transition-colors"
+                        className="flex items-center gap-3 w-full text-left p-3 rounded-lg hover:bg-muted transition-colors"
                       >
                         <div className="p-2 rounded-lg bg-primary/10">
                           <category.icon className="h-5 w-5 text-primary" />
@@ -508,7 +562,7 @@ function InboxContent() {
             </TabsContent>
 
             <TabsContent value="chat" className="mt-0">
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 h-[calc(100vh-280px)] sm:h-[calc(100vh-240px)]">
+              <div className="grid min-w-0 grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 min-h-[55dvh] lg:h-[calc(100dvh-240px)]">
                 {/* Conversations List - Hidden on mobile when chat is open */}
                 <Card className={cn(
             "lg:col-span-1 flex flex-col overflow-hidden",
@@ -527,7 +581,7 @@ function InboxContent() {
                 </div>
                 <select
                   value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
+                  onChange={(e) => { setPage(1); setStatusFilter(e.target.value); }}
                   className="px-2 sm:px-3 py-2 border rounded-md text-sm bg-background h-9 sm:h-10"
                 >
                   <option value="all">All</option>
@@ -558,10 +612,10 @@ function InboxContent() {
                   {filteredConversations.map((conversation) => (
                     <button
                       key={conversation._id}
-                      onClick={() => setSelectedConversation(conversation)}
+                      onClick={() => chooseConversation(conversation)}
                       className={cn(
-                        'w-full p-3 sm:p-4 text-left hover:bg-accent transition-colors active:bg-accent/80',
-                        selectedConversation?._id === conversation._id && 'bg-accent'
+                        'w-full p-3 sm:p-4 text-left hover:bg-muted transition-colors active:bg-accent/80',
+                        selectedConversation?._id === conversation._id && 'bg-primary/10 border-l-4 border-primary'
                       )}
                     >
                       <div className="flex items-start gap-2 sm:gap-3">
@@ -591,11 +645,12 @@ function InboxContent() {
                 </div>
               )}
             </CardContent>
+          <div className="flex items-center justify-between border-t p-2 text-xs"><Button variant="ghost" size="sm" disabled={page<=1} onClick={() => setPage(p=>p-1)}>Previous</Button><span>Page {page} of {pages}</span><Button variant="ghost" size="sm" disabled={page>=pages} onClick={() => setPage(p=>p+1)}>Next</Button></div>
           </Card>
 
           {/* Chat Area - Full screen on mobile when conversation selected */}
           <Card className={cn(
-            "lg:col-span-2 flex flex-col overflow-hidden",
+            "lg:col-span-2 min-w-0 min-h-[60dvh] flex flex-col overflow-hidden",
             showMobileChat ? "flex" : "hidden lg:flex"
           )}>
             {selectedConversation ? (
@@ -607,12 +662,12 @@ function InboxContent() {
                       variant="ghost"
                       size="icon"
                       className="lg:hidden h-8 w-8 sm:h-9 sm:w-9 flex-shrink-0"
-                      onClick={() => setSelectedConversation(null)}
+                      onClick={() => chooseConversation(null)}
                     >
                       <ArrowLeft className="h-4 w-4" />
                     </Button>
                     <div className="flex-1 min-w-0">
-                      <CardTitle className="text-base sm:text-lg truncate">{selectedConversation.subject}</CardTitle>
+                      <CardTitle className="text-base sm:text-lg break-words">{selectedConversation.subject}</CardTitle>
                       <CardDescription className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm">
                         <span className={cn('w-2 h-2 rounded-full flex-shrink-0', getStatusColor(selectedConversation.status))} />
                         <span className="capitalize">{selectedConversation.status}</span>
@@ -625,6 +680,7 @@ function InboxContent() {
 
                 {/* Messages */}
                 <CardContent className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 sm:space-y-4">
+                  {threadError && <p role="alert" className="text-sm text-destructive">Could not refresh messages. <button className="underline" onClick={() => selectedConversation && loadMessages(selectedConversation._id)}>Retry</button></p>}
                   {messagesLoading ? (
                     <div className="text-center text-muted-foreground py-6 sm:py-8 text-sm">Loading messages...</div>
                   ) : messages.length === 0 ? (
@@ -643,18 +699,18 @@ function InboxContent() {
                       >
                         <div
                           className={cn(
-                            'max-w-[85%] sm:max-w-[80%] rounded-2xl sm:rounded-lg px-3 sm:px-4 py-2',
+                            'min-w-0 max-w-[90%] sm:max-w-[80%] rounded-2xl sm:rounded-lg px-3 sm:px-4 py-2',
                             message.senderType === 'admin'
                               ? 'bg-primary text-primary-foreground rounded-br-md'
                               : message.senderType === 'system'
                               ? 'bg-muted text-muted-foreground text-center w-full rounded-lg'
-                              : 'bg-accent rounded-bl-md'
+                              : 'bg-muted text-foreground rounded-bl-md'
                           )}
                         >
                           {message.senderType === 'super_admin' && (
                             <p className="text-xs font-medium mb-1 text-primary">SmartDuka Support</p>
                           )}
-                          <p className="text-sm whitespace-pre-wrap break-words">{message.content}</p>
+                          <p className="text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{message.content}</p>
                           <div className="flex items-center justify-end gap-1 mt-1">
                             <span className="text-xs opacity-70">
                               {formatTime(message.createdAt)}
@@ -746,7 +802,7 @@ function InboxContent() {
                 </select>
               </div>
               <div>
-                <label className="text-sm font-medium">Message (optional)</label>
+                <label className="text-sm font-medium">Describe the issue</label>
                 <textarea
                   placeholder="Describe your issue or question..."
                   value={newInitialMessage}
@@ -758,8 +814,8 @@ function InboxContent() {
                 <Button variant="outline" onClick={() => setShowNewConversation(false)} size="sm" className="h-10">
                   Cancel
                 </Button>
-                <Button onClick={handleCreateConversation} disabled={!newSubject.trim()} size="sm" className="h-10">
-                  Start Conversation
+                <Button onClick={handleCreateConversation} disabled={creating || !newSubject.trim() || !newInitialMessage.trim()} size="sm" className="h-10">
+                  {creating ? 'Submitting…' : 'Submit support request'}
                 </Button>
               </div>
             </CardContent>
