@@ -263,6 +263,13 @@ export class Shop {
 
 export const ShopSchema = SchemaFactory.createForClass(Shop);
 
+// Ordinary shop responses must never serialize credential material. Internal
+// provider services access the document fields directly; dedicated endpoints
+// return allowlisted public metadata. Lean/aggregation callers must project
+// out mpesaConfig separately.
+ShopSchema.set('toJSON', { transform: (_doc, ret) => { delete ret.mpesaConfig; return ret; } });
+ShopSchema.set('toObject', { transform: (_doc, ret) => { delete ret.mpesaConfig; return ret; } });
+
 // Create indexes for better query performance
 // Note: email and phone already have indexes from @Prop({ unique: true })
 ShopSchema.index({ status: 1 });
