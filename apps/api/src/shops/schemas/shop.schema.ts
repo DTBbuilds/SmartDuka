@@ -69,6 +69,10 @@ export class Shop {
   @Prop()
   updatedAt: Date;
 
+  // Shared transaction write fence for reservation and configuration edits.
+  @Prop({ type: Number, default: 0 })
+  mpesaAuthorityRevision?: number;
+
   // M-Pesa Configuration - Each shop can have their own M-Pesa credentials
   // Sensitive fields (consumerKey, consumerSecret, passkey) are encrypted using AES-256-GCM
   @Prop({ type: Object, default: {} })
