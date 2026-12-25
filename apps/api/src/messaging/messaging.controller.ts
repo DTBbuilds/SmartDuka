@@ -1,5 +1,6 @@
 import {
   Controller,
+  Header,
   Get,
   Post,
   Put,
@@ -12,6 +13,7 @@ import {
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { SupportEmailWorker } from './support-email.worker';
 import { MessagingService } from './messaging.service';
 import { CreateConversationDto, SendMessageDto, UpdateConversationDto } from './dto/messaging.dto';
 
@@ -20,6 +22,7 @@ import { CreateConversationDto, SendMessageDto, UpdateConversationDto } from './
 export class MessagingController {
   constructor(
     private readonly messagingService: MessagingService,
+    private readonly supportEmail: SupportEmailWorker,
   ) {}
 
   // ============ SHOP ADMIN ENDPOINTS ============
@@ -35,7 +38,6 @@ export class MessagingController {
       dto,
     );
 
-    // Notify super admins of new conversation
 
     return conversation;
   }
@@ -69,7 +71,6 @@ export class MessagingController {
       dto,
     );
 
-    // Broadcast message via WebSocket
 
     return message;
   }
@@ -100,7 +101,6 @@ export class MessagingController {
   async markAdminMessagesRead(@Request() req: any, @Param('id') conversationId: string) {
     const result = await this.messagingService.markAsRead(conversationId, req.user.sub, 'admin', req.user.shopId);
     
-    // Notify via WebSocket
     
     return result;
   }
@@ -114,6 +114,12 @@ export class MessagingController {
   }
 
   // ============ SUPER ADMIN ENDPOINTS ============
+
+  @Get('super-admin/email-health')
+  @UseGuards(RolesGuard)
+  @Roles('super_admin')
+  @Header('Cache-Control', 'no-store')
+  emailHealth() { return this.supportEmail.health(); }
 
   // Get all conversations (super admin)
   @Get('super-admin/conversations')
@@ -145,7 +151,6 @@ export class MessagingController {
       dto,
     );
 
-    // Broadcast message via WebSocket
 
     return message;
   }
@@ -176,7 +181,6 @@ export class MessagingController {
   async markSuperAdminMessagesRead(@Request() req: any, @Param('id') conversationId: string) {
     const result = await this.messagingService.markAsRead(conversationId, req.user.sub, 'super_admin');
     
-    // Notify via WebSocket
     
     return result;
   }
