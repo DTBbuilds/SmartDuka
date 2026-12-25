@@ -36,7 +36,7 @@ export default function LoginPage() {
   const [superAdminLoading, setSuperAdminLoading] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [loginSuccess, setLoginSuccess] = useState(false);
-  const [googleConfigured, setGoogleConfigured] = useState(true);
+  const [googleConfigured, setGoogleConfigured] = useState(false);
 
   // OTP verification state
   const [showOtpVerification, setShowOtpVerification] = useState(false);
@@ -412,7 +412,7 @@ export default function LoginPage() {
   };
 
   // Keep auth and shop discovery on the same branded loading surface.
-  if (loadingShops || authLoading || loginSuccess || isAuthenticated) {
+  if (authLoading || loginSuccess || isAuthenticated) {
     return <CartLoader fullScreen title={loginSuccess || isAuthenticated ? 'Opening your workspace' : 'Preparing shop sign-in'} description={loginSuccess || isAuthenticated ? 'Getting your retail workspace ready.' : 'Getting your sign-in options ready.'} />;
   }
 
@@ -428,7 +428,7 @@ export default function LoginPage() {
             href="/register-shop" 
             className="hidden sm:flex items-center gap-2 px-4 py-2 text-sm font-medium text-primary-foreground bg-primary hover:bg-primary/90 rounded-lg transition-colors"
           >
-            Register Shop
+            Create a shop
           </Link>
           <ThemeToggleOutline />
         </div>
@@ -466,7 +466,7 @@ export default function LoginPage() {
               </CardHeader>
               <CardContent className="space-y-6">
                 <p className="text-sm text-center text-muted-foreground">
-                  Check your email inbox and spam folder for the code. This is a one-time verification to confirm your email address.
+                  Check your email inbox and spam folder for the code. This security check confirms your sign-in.
                 </p>
 
                 {/* OTP Input */}
@@ -625,6 +625,7 @@ export default function LoginPage() {
               )}
 
               {/* No blank selector or false "no shops" on a network failure. */}
+              {loadingShops && <p role="status" className="text-sm text-muted-foreground">Loading shop directory…</p>}
               {shopLoadError && (
                 <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
                   <span>We couldn't load the shop directory. Check your connection and try again.</span>
@@ -639,7 +640,7 @@ export default function LoginPage() {
                   <button type="button" aria-pressed={role === 'admin'}
                     onClick={() => { setRole('admin'); setError(''); }}
                     className={`flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${role === 'admin' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-                    <UserRound aria-hidden="true" className="h-4 w-4" /> Admin
+                    <UserRound aria-hidden="true" className="h-4 w-4" /> Shop owner
                   </button>
                   <button type="button" aria-pressed={role === 'cashier'}
                     onClick={() => { setRole('cashier'); setError(''); }}
@@ -694,7 +695,7 @@ export default function LoginPage() {
                 <p className="text-center text-sm text-muted-foreground">
                   New to SmartDuka?{' '}
                   <Link href="/register-shop" className="font-semibold text-primary underline-offset-2 hover:underline">
-                    Register your shop
+                    Create your shop
                   </Link>
                 </p>
               ) : (
