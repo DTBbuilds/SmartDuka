@@ -201,6 +201,11 @@ export class MpesaController {
       };
     }
 
+    if (mpesaStatus.canInitiate !== true) {
+      return { success: false, transactionId: '', status: 'FAILED' as any,
+        message: mpesaStatus.message || 'M-Pesa checkout unavailable.', errorCode: 'MPESA_UNAVAILABLE' };
+    }
+
     // P0-10C: ORDER PAYMENT AUTHORITY — resolve the order by
     // {_id, authenticated shopId}, reject void/voiding/completed orders, and
     // atomically (re-)establish the unresolved external payment intent BEFORE
@@ -372,7 +377,8 @@ export class MpesaController {
     if (
       !mpesaStatus.isConfigured ||
       !mpesaStatus.isEnabled ||
-      !mpesaStatus.isVerified
+      !mpesaStatus.isVerified ||
+      mpesaStatus.canInitiate !== true
     ) {
       return {
         success: false,
@@ -383,7 +389,7 @@ export class MpesaController {
           ? 'MPESA_NOT_CONFIGURED'
           : !mpesaStatus.isEnabled
             ? 'MPESA_DISABLED'
-            : 'MPESA_NOT_VERIFIED',
+            : !mpesaStatus.isVerified ? 'MPESA_NOT_VERIFIED' : 'MPESA_UNAVAILABLE',
       };
     }
 
