@@ -10,6 +10,7 @@ import {
   HttpCode,
   HttpStatus,
   Logger,
+  Header,
 } from '@nestjs/common';
 import { MpesaService } from './services/mpesa.service';
 import { MpesaMultiTenantService } from './services/mpesa-multi-tenant.service';
@@ -479,6 +480,7 @@ export class MpesaController {
    * Used to show reminders and status in the admin dashboard.
    */
   @UseGuards(JwtAuthGuard)
+  @Header('Cache-Control', 'no-store')
   @Get('config/status')
   async getMpesaConfigStatus(@CurrentUser() user: JwtPayload) {
     return this.mpesaMultiTenantService.getMpesaConfigStatus(user.shopId);
@@ -492,6 +494,7 @@ export class MpesaController {
    */
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
+  @Header('Cache-Control', 'no-store')
   @Get('config')
   async getMpesaConfig(@CurrentUser() user: JwtPayload) {
     const status = await this.mpesaMultiTenantService.getMpesaConfigStatus(user.shopId);
@@ -506,6 +509,12 @@ export class MpesaController {
       lastTestedAt: status.lastTestedAt,
       enabled: status.isEnabled,
       hasCredentials: status.isConfigured,
+      canInitiate: status.canInitiate === true,
+      environment: status.environment,
+      platformPaused: status.platformPaused,
+      credentialStorageReady: status.credentialStorageReady,
+      encryptedCredentials: status.encryptedCredentials,
+      message: status.message,
     };
   }
 
