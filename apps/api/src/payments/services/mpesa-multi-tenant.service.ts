@@ -1,5 +1,5 @@
-import { createHash } from 'crypto';
-import { Injectable, BadRequestException, Logger } from '@nestjs/common';
+import { createHash, randomUUID } from 'crypto';
+import { Injectable, BadRequestException, ConflictException, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
@@ -77,6 +77,7 @@ export class MpesaMultiTenantService {
     passkey: string;
     callbackUrl: string;
     accountPrefix?: string;
+    routingRevision?: string;
     isConfigured: boolean;
     isVerified: boolean;
   }> {
@@ -111,6 +112,7 @@ export class MpesaMultiTenantService {
 
     if (purpose === 'checkout' && this.configService.get('MPESA_ENV') === 'production') {
       const stored = shop.mpesaConfig!;
+      if (stored.credentialBindingVersion !== 1 || !stored.routingRevision) throw new BadRequestException('Merchant credentials require secure replacement.');
       if (stored.verifiedEnvironment !== 'production') throw new BadRequestException('Re-verify merchant API credentials in the production environment.');
       if (!stored.consumerKeyIv || !stored.consumerKeyTag ||
           !stored.consumerSecretIv || !stored.consumerSecretTag ||
@@ -120,9 +122,7 @@ export class MpesaMultiTenantService {
     }
 
     // Decrypt credentials
-    const decryptedConfig = this.encryptionService.decryptMpesaConfig(
-      shop.mpesaConfig!,
-    );
+    const decryptedConfig = this.encryptionService.decryptShopCredentials(shopId, shop.mpesaConfig!, purpose === 'settlement' || this.configService.get('MPESA_ENV') !== 'production');
 
     this.logger.log(`Using shop-specific M-Pesa config for shop ${shopId}`);
 
@@ -135,6 +135,7 @@ export class MpesaMultiTenantService {
       callbackUrl:
         shop.mpesaConfig!.callbackUrl || this.getDefaultCallbackUrl(),
       accountPrefix: shop.mpesaConfig!.accountPrefix,
+      routingRevision: shop.mpesaConfig!.routingRevision,
       isConfigured: true,
       isVerified: shop.mpesaConfig!.verificationStatus === 'verified',
     };
@@ -228,12 +229,13 @@ export class MpesaMultiTenantService {
     const credentialStorageReady = this.encryptionService.isEncryptionEnabled();
     const encryptedCredentials = !!(mpesaConfig?.consumerKeyIv && mpesaConfig.consumerKeyTag && mpesaConfig.consumerSecretIv && mpesaConfig.consumerSecretTag && mpesaConfig.passkeyIv && mpesaConfig.passkeyTag);
     const verifiedForEnvironment = isVerified && mpesaConfig?.verifiedEnvironment === environment;
-    const canInitiate = hasCredentials && isEnabled && verifiedForEnvironment && !platformPaused && credentialStorageReady && encryptedCredentials && environment === 'production' && shop.currency === 'KES';
+    const boundCredentials = mpesaConfig?.credentialBindingVersion === 1 && !!mpesaConfig.routingRevision;
+    const canInitiate = hasCredentials && boundCredentials && isEnabled && verifiedForEnvironment && !platformPaused && credentialStorageReady && encryptedCredentials && environment === 'production' && shop.currency === 'KES';
     if (shop.currency !== 'KES') message = 'M-Pesa checkout is available for KES shops only.';
     else if (platformPaused) message = MPESA_PAUSE_MESSAGE;
     else if (environment !== 'production') message = 'M-Pesa is in sandbox mode. Real customer payments are unavailable.';
     else if (!credentialStorageReady) message = 'Secure credential storage is unavailable. Contact SmartDuka support.';
-    else if (hasCredentials && !encryptedCredentials) message = 'Saved credentials require secure replacement by the shop owner.';
+    else if (hasCredentials && (!encryptedCredentials || !boundCredentials)) message = 'Saved credentials require secure replacement by the shop owner.';
     else if (isVerified && !verifiedForEnvironment) message = 'Merchant API verification is required for the current provider environment.';
     return {
       canInitiate, platformPaused, environment, credentialStorageReady, encryptedCredentials,
@@ -438,6 +440,8 @@ export class MpesaMultiTenantService {
       status: MpesaTransactionStatus.CREATED,
       expiresAt: new Date(Date.now() + 5 * 60 * 1000),
       shortCode: config.shortCode,
+      routingRevision: config.routingRevision,
+      providerEnvironment: this.configService.get('MPESA_ENV') === 'production' ? 'production' : 'sandbox',
       isShopSpecific: true, // All configs are now shop-specific
     });
 
@@ -569,7 +573,17 @@ export class MpesaMultiTenantService {
     receiptNumber?: string;
   }> {
     const converge = options?.converge !== false;
-    const config = await this.getShopMpesaConfig(shopId, 'settlement');
+    const unknown = { success: false, status: 'PENDING' as const, resultDesc: 'Payment routing could not be confirmed. Manual review required.' };
+    const owned = await this.transactionModel.findOne({ shopId: new Types.ObjectId(shopId), checkoutRequestId }).exec();
+    if (!owned) return unknown;
+    const environment = this.configService.get('MPESA_ENV') === 'production' ? 'production' : 'sandbox';
+    if (owned.providerEnvironment && owned.providerEnvironment !== environment) return unknown;
+    let config: Awaited<ReturnType<MpesaMultiTenantService['getShopMpesaConfig']>>;
+    try {
+      config = await this.getShopMpesaConfig(shopId, 'settlement');
+    } catch { return unknown; }
+    if (!config.isConfigured || (owned.shortCode && owned.shortCode !== config.shortCode)
+      || (owned.routingRevision && owned.routingRevision !== config.routingRevision)) return unknown;
     const timestamp = this.generateTimestamp();
     const password = Buffer.from(
       `${config.shortCode}${config.passkey}${timestamp}`,
@@ -589,6 +603,7 @@ export class MpesaMultiTenantService {
             Authorization: `Bearer ${accessToken}`,
             'Content-Type': 'application/json',
           },
+          signal: AbortSignal.timeout(15000),
           body: JSON.stringify({
             BusinessShortCode: config.shortCode,
             Password: password,
@@ -600,6 +615,7 @@ export class MpesaMultiTenantService {
 
       const data = await response.json();
 
+      if (!response.ok) return unknown;
       const resultCode = this.normalizeResultCode(data?.ResultCode);
       const queryMetadata = parseCallbackMetadata(data?.CallbackMetadata?.Item);
       const receiptNumber = queryMetadata.mpesaReceiptNumber;
@@ -991,51 +1007,41 @@ export class MpesaMultiTenantService {
       enabled?: boolean;
     },
   ): Promise<ShopDocument | null> {
-    // Encrypt sensitive credentials
-    const encryptedConfig = this.encryptionService.encryptMpesaConfig({
-      consumerKey: config.consumerKey,
-      consumerSecret: config.consumerSecret,
-      passkey: config.passkey,
-    });
-
+    const current = await this.shopModel.findById(shopId).exec();
+    if (!current) throw new BadRequestException('Shop not found');
+    const stored = current.mpesaConfig;
+    const replaceCredentials = ['consumerKey', 'consumerSecret', 'passkey'].some(field => config[field as 'consumerKey' | 'consumerSecret' | 'passkey'] !== undefined);
+    const routingChanged = replaceCredentials || (config.type !== undefined && config.type !== stored?.type)
+      || (config.shortCode !== undefined && config.shortCode !== stored?.shortCode);
+    if (routingChanged) {
+      const unresolved = await this.transactionModel.exists({
+        shopId: new Types.ObjectId(shopId),
+        status: { $in: [MpesaTransactionStatus.CREATED, MpesaTransactionStatus.PENDING, MpesaTransactionStatus.EXPIRED] },
+      });
+      if (unresolved) throw new ConflictException('Resolve outstanding M-Pesa payments before replacing merchant routing or credentials.');
+    }
     const updateData: Record<string, unknown> = { 'mpesaConfig.updatedAt': new Date() };
     for (const field of ['type', 'shortCode', 'accountPrefix', 'enabled'] as const) {
       if (config[field] !== undefined) updateData[`mpesaConfig.${field}`] = config[field];
     }
-    const current = await this.shopModel.findById(shopId).exec();
-    if (!current) throw new BadRequestException('Shop not found');
-    if ((config.type !== undefined && config.type !== current.mpesaConfig?.type) ||
-        (config.shortCode !== undefined && config.shortCode !== current.mpesaConfig?.shortCode) ||
-        config.consumerKey || config.consumerSecret || config.passkey) {
+    if (routingChanged) {
       updateData['mpesaConfig.verificationStatus'] = 'pending';
+      updateData['mpesaConfig.routingRevision'] = randomUUID();
     }
-
-    // Add encrypted credentials
-    if (config.consumerKey) {
-      updateData['mpesaConfig.consumerKey'] = encryptedConfig.consumerKey;
-      updateData['mpesaConfig.consumerKeyIv'] = encryptedConfig.consumerKeyIv;
-      updateData['mpesaConfig.consumerKeyTag'] = encryptedConfig.consumerKeyTag;
+    if (replaceCredentials) {
+      if (!config.consumerKey?.trim() || !config.consumerSecret?.trim() || !config.passkey?.trim()) {
+        throw new BadRequestException('Replace all three merchant credentials together.');
+      }
+      const encrypted = this.encryptionService.encryptShopCredentials(shopId, {
+        consumerKey: config.consumerKey, consumerSecret: config.consumerSecret, passkey: config.passkey,
+      });
+      for (const [field, value] of Object.entries(encrypted)) updateData[`mpesaConfig.${field}`] = value;
     }
-
-    if (config.consumerSecret) {
-      updateData['mpesaConfig.consumerSecret'] = encryptedConfig.consumerSecret;
-      updateData['mpesaConfig.consumerSecretIv'] =
-        encryptedConfig.consumerSecretIv;
-      updateData['mpesaConfig.consumerSecretTag'] =
-        encryptedConfig.consumerSecretTag;
-    }
-
-    if (config.passkey) {
-      updateData['mpesaConfig.passkey'] = encryptedConfig.passkey;
-      updateData['mpesaConfig.passkeyIv'] = encryptedConfig.passkeyIv;
-      updateData['mpesaConfig.passkeyTag'] = encryptedConfig.passkeyTag;
-    }
-
-    return this.shopModel.findByIdAndUpdate(
-      shopId,
-      { $set: updateData },
-      { new: true },
-    );
+    const updated = await this.shopModel.findOneAndUpdate({
+      _id: shopId, 'mpesaConfig.updatedAt': stored?.updatedAt ?? { $exists: false },
+    }, { $set: updateData }, { new: true, runValidators: true });
+    if (!updated) throw new ConflictException('Merchant configuration changed. Reload settings.');
+    return updated;
   }
 
   /**
@@ -1058,7 +1064,7 @@ export class MpesaMultiTenantService {
     };
     let verified = false;
     try {
-      const decrypted = this.encryptionService.decryptMpesaConfig(config);
+      const decrypted = this.encryptionService.decryptShopCredentials(shopId, config, false);
       await this.getAccessToken(decrypted.consumerKey!, decrypted.consumerSecret!, false);
       verified = true;
     } catch {
