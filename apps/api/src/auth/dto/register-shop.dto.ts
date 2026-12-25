@@ -1,6 +1,9 @@
 import {
   IsEmail,
   IsString,
+  IsNumber,
+  Min,
+  Max,
   IsOptional,
   MinLength,
   ValidateNested,
@@ -81,7 +84,33 @@ const AUSTRALIA_STATES = [
 // All valid regions
 const ALL_REGIONS = [...KENYA_COUNTIES, ...AUSTRALIA_STATES];
 
+export class RegistrationTaxDto {
+  @IsIn(['defer', 'configure'])
+  mode: 'defer' | 'configure';
+
+  @ValidateIf(o => o.mode === 'configure' || o.rate !== undefined)
+  @IsNumber()
+  @Min(0.000001)
+  @Max(1)
+  rate?: number;
+
+  @ValidateIf(o => o.mode === 'configure' || o.name !== undefined)
+  @IsString()
+  @Matches(/\S/)
+  @MaxLength(40)
+  name?: string;
+
+  @ValidateIf(o => o.mode === 'configure' || o.pricing !== undefined)
+  @IsIn(['inclusive', 'exclusive'])
+  pricing?: 'inclusive' | 'exclusive';
+}
+
 export class ShopInfoDto {
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => RegistrationTaxDto)
+  taxSetup?: RegistrationTaxDto;
+
   @IsString()
   @MinLength(2, { message: 'Shop name must be at least 2 characters' })
   @MaxLength(100, { message: 'Shop name must not exceed 100 characters' })
@@ -219,6 +248,11 @@ export class GoogleProfileDto {
 }
 
 export class GoogleShopDto {
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => RegistrationTaxDto)
+  taxSetup?: RegistrationTaxDto;
+
   @IsString()
   @MinLength(2, { message: 'Shop name must be at least 2 characters' })
   @MaxLength(100, { message: 'Shop name must not exceed 100 characters' })
