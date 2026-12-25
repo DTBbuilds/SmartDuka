@@ -149,6 +149,12 @@ export class MpesaTransaction {
   @Prop({ required: false })
   shortCode?: string;
 
+  @Prop({ enum: ['sandbox', 'production'], required: false })
+  providerEnvironment?: 'sandbox' | 'production';
+
+  @Prop({ required: false })
+  routingRevision?: string;
+
   /**
    * MPESA-P0 CONVERGENCE1: true when the push used the shop's own Daraja
    * credentials (all initiations are shop-specific since P0-10C).
