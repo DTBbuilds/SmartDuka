@@ -151,6 +151,9 @@ function InboxContent() {
   const deepLinkHandled = useRef(false);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPages, setHistoryPages] = useState(1);
+  const historyPageRef = useRef(1);
   const [showNewConversation, setShowNewConversation] = useState(false);
   const [creating, setCreating] = useState(false);
   const createLock = useRef(false);
@@ -197,6 +200,9 @@ function InboxContent() {
     requestVersion.current++;
     setSelectedConversation(conversation);
     setMessages([]);
+    historyPageRef.current = 1;
+    setHistoryPage(1);
+    setHistoryPages(1);
     setNewMessage('');
     setThreadError(false);
   };
@@ -206,12 +212,13 @@ function InboxContent() {
     const version = ++requestVersion.current;
     if (!silent) setMessagesLoading(true);
     try {
-      const data = await getAdminMessages(token, conversationId);
+      const data = await getAdminMessages(token, conversationId, { page: historyPageRef.current });
       if (version !== requestVersion.current || selection.current !== conversationId) return;
       setMessages(previous => previous.length === data.messages.length && previous.every((m,i) => m._id === data.messages[i]._id && m.status === data.messages[i].status && m.supportEmailState === data.messages[i].supportEmailState) ? previous : data.messages);
       setSelectedConversation(data.conversation);
+      setHistoryPages(data.pages || 1);
       setThreadError(false);
-      if (!document.hidden && data.conversation.unreadCountAdmin > 0) {
+      if (historyPageRef.current === 1 && !document.hidden && data.conversation.unreadCountAdmin > 0) {
         await markAdminMessagesRead(token, conversationId);
         if (selection.current === conversationId) setConversations(prev => prev.map(c => c._id === conversationId ? { ...c, unreadCountAdmin: 0 } : c));
       }
@@ -231,7 +238,7 @@ function InboxContent() {
     const refresh = () => {
       if (document.hidden) return;
       void loadConversations();
-      if (selection.current) void loadMessages(selection.current, true);
+      if (selection.current && historyPageRef.current === 1) void loadMessages(selection.current, true);
     };
     const interval = window.setInterval(refresh, 15000);
     window.addEventListener('focus', refresh);
@@ -377,7 +384,7 @@ function InboxContent() {
               className="gap-2 h-10 shadow-md hover:shadow-lg transition-shadow"
             >
               <MessageSquare className="h-4 w-4" />
-              <span>New Conversation</span>
+              <span>New support request</span>
             </Button>
           </div>
 
@@ -573,7 +580,7 @@ function InboxContent() {
                 <div className="flex-1 relative">
                   <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                   <Input
-                    placeholder="Search..."
+                    placeholder="Search this page…"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className="pl-10 h-9 sm:h-10 text-sm"
@@ -592,6 +599,7 @@ function InboxContent() {
               </div>
             </CardHeader>
             <CardContent className="flex-1 overflow-y-auto p-0">
+              {listError && <div role="alert" className="p-3 text-sm text-destructive">Support list unavailable. <button type="button" onClick={loadConversations} className="underline">Retry</button></div>}
               {loading ? (
                 <div className="p-4 text-center text-muted-foreground">Loading...</div>
               ) : filteredConversations.length === 0 ? (
@@ -681,6 +689,11 @@ function InboxContent() {
                 {/* Messages */}
                 <CardContent className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 sm:space-y-4">
                   {threadError && <p role="alert" className="text-sm text-destructive">Could not refresh messages. <button className="underline" onClick={() => selectedConversation && loadMessages(selectedConversation._id)}>Retry</button></p>}
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
+                    <Button variant="ghost" size="sm" disabled={historyPage >= historyPages} onClick={() => { if (selection.current) { historyPageRef.current++; setHistoryPage(historyPageRef.current); void loadMessages(selection.current); } }}>Older messages</Button>
+                    <span>History {historyPage} / {historyPages}</span>
+                    <Button variant="ghost" size="sm" disabled={historyPage <= 1} onClick={() => { if (selection.current) { historyPageRef.current--; setHistoryPage(historyPageRef.current); void loadMessages(selection.current); } }}>Newer messages</Button>
+                  </div>
                   {messagesLoading ? (
                     <div className="text-center text-muted-foreground py-6 sm:py-8 text-sm">Loading messages...</div>
                   ) : messages.length === 0 ? (
@@ -731,16 +744,19 @@ function InboxContent() {
                   <div className="flex gap-2">
                     <Input
                       ref={inputRef}
+                      maxLength={10000}
+                      aria-label="Support message"
                       placeholder="Type your message..."
                       value={newMessage}
                       onChange={(e) => setNewMessage(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
-                      disabled={sending || selectedConversation.status === 'closed'}
+                      disabled={sending || historyPage !== 1 || selectedConversation.status === 'closed'}
                       className="h-10 sm:h-10 text-sm"
                     />
                     <Button
+                      aria-label="Send support message"
                       onClick={handleSendMessage}
-                      disabled={!newMessage.trim() || sending || selectedConversation.status === 'closed'}
+                      disabled={!newMessage.trim() || sending || historyPage !== 1 || selectedConversation.status === 'closed'}
                       size="icon"
                       className="h-10 w-10 flex-shrink-0"
                     >
@@ -770,18 +786,19 @@ function InboxContent() {
         </div>
       </div>
 
-      {/* New Conversation Modal */}
+      {/* New support request Modal */}
       {showNewConversation && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <Card className="w-full sm:max-w-md rounded-t-2xl sm:rounded-lg max-h-[90vh] overflow-y-auto">
             <CardHeader className="p-4 sm:p-6">
-              <CardTitle className="text-lg sm:text-xl">New Conversation</CardTitle>
+              <CardTitle className="text-lg sm:text-xl">New support request</CardTitle>
               <CardDescription className="text-sm">Start a new support conversation</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4 p-4 sm:p-6 pt-0 sm:pt-0">
               <div>
                 <label className="text-sm font-medium">Subject</label>
                 <Input
+                  maxLength={180}
                   placeholder="What do you need help with?"
                   value={newSubject}
                   onChange={(e) => setNewSubject(e.target.value)}
@@ -804,6 +821,7 @@ function InboxContent() {
               <div>
                 <label className="text-sm font-medium">Describe the issue</label>
                 <textarea
+                  maxLength={10000}
                   placeholder="Describe your issue or question..."
                   value={newInitialMessage}
                   onChange={(e) => setNewInitialMessage(e.target.value)}
