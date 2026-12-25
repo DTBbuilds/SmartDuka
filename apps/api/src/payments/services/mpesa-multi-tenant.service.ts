@@ -459,7 +459,7 @@ export class MpesaMultiTenantService {
     // against a configuration that changed while OAuth or persistence ran.
     if (config.routingRevision) {
       const fresh = await this.shopModel.findById(shopId).exec();
-      if (!fresh || fresh.mpesaConfig?.routingRevision !== config.routingRevision || fresh.mpesaConfig.enabled !== true || mpesaInitiationBlockedForShop(this.configService, shopId)) {
+      if (!fresh || fresh.mpesaConfig?.routingRevision !== config.routingRevision || fresh.mpesaConfig?.enabled !== true || mpesaInitiationBlockedForShop(this.configService, shopId)) {
         transaction.status = MpesaTransactionStatus.FAILED;
         await transaction.save();
         return { success: false, error: 'Merchant payment configuration changed. No payment was sent.' };
