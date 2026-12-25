@@ -19,6 +19,7 @@ describe('merchant-owned M-Pesa checkout', () => {
     records = [];
     save = jest.fn(async function (this: any) { return this; });
     class Model {
+      static findOne() { return { session: () => ({ exec: async () => null }) }; }
       _id = new Types.ObjectId();
       save = save;
       constructor(values: any) {
