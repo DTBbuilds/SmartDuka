@@ -79,7 +79,7 @@ async function run(){
    await form.getByRole('button',{name:'Review product'}).click();
    assert.equal(writes.length,0,'review must not save a product');
    await form.getByRole('button',{name:'Add product',exact:true}).click();
-   await page.getByRole('heading',{name:'Product added',exact:true}).waitFor();
+   await page.getByRole('status').filter({hasText:'Product added'}).getByText('Product added',{exact:true}).waitFor();
    assert.equal(writes.length,1);
    await page.getByRole('button',{name:'Start CSV import'}).click();
    const dialog=page.getByRole('dialog');
