@@ -10,6 +10,7 @@ import { AuthGuard } from '@/components/auth-guard';
 import { shouldShowFirstProductOnboarding } from '@/lib/pos-home-logic';
 import { parseOwnerDailySummary, type OwnerDailySummary } from '@/lib/owner-daily-summary';
 import { FIRST_PRODUCT_PATH } from '@/lib/first-product-setup';
+import { WorkspaceGuide } from '@/components/workspace-guide';
 import { BusinessSetupJourney } from '@/components/business-setup-journey';
 import { OwnerActionCentre } from '@/components/owner-action-centre';
 import { parseOwnerActions, type OwnerActions } from '@/lib/owner-actions';
@@ -219,6 +220,7 @@ function AdminDashboardContent() {
           status={!isNewShop && lastUpdated ? 'Business information last updated ' + lastUpdated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : undefined}
         />
 
+        {!isDemoMode && shop?.id && user?.sub && <WorkspaceGuide key={shop.id + ':' + user.sub} shopId={shop.id} actor={user.sub} journey={journey} ready={!journeyLoading && !journeyError} online={isOnline} branchReady={!branchesLoading && !branchesError && !branchSelectionRequired} />}
         <BusinessSetupJourney key={shop?.id} journey={journey} loading={journeyLoading} error={journeyError} retry={retry} branchReady={!branchesLoading && !branchSelectionRequired} online={isOnline} />
 
         <section aria-labelledby="admin-metrics-title">
