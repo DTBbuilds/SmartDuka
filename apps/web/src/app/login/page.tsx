@@ -403,7 +403,8 @@ export default function LoginPage() {
       // Mark login as successful and redirect immediately
       setLoginSuccess(true);
       // Use window.location for more reliable redirect after state changes
-      window.location.href = '/super-admin';
+      const destination = safeLoginRedirect(searchParams.get('redirect'), '/super-admin');
+      window.location.href = destination === '/super-admin' || destination.startsWith('/super-admin/') ? destination : '/super-admin';
     } catch (err: any) {
       const errorInfo = getLoginErrorMessage(err.message || 'Login failed', 'super_admin');
       setSuperAdminError(`${errorInfo.title}: ${errorInfo.message}`);
