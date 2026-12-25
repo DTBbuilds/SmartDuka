@@ -728,6 +728,29 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
     expect(reloaded.paymentStatus).toBe('unpaid');
   });
 
+  it('refuses routing changes while a merchant has a pending provider attempt', async () => {
+    const shop = await createShopWithMpesa('R1');
+    const order = await createPendingOrder(shop._id, 'R1');
+    await initiateFor(shop, order);
+    await expect(multiTenant.updateShopMpesaConfig(String(shop._id), { shortCode: '999999' })).rejects.toThrow('Resolve outstanding M-Pesa payments');
+    const saved = await shopModel.findById(shop._id).exec();
+    expect(saved?.mpesaConfig?.shortCode).toBe('174379');
+  });
+
+  it('does not query or settle when the recorded routing revision disagrees with the current shop', async () => {
+    const shop = await createShopWithMpesa('R2');
+    await shopModel.updateOne({ _id: shop._id }, { $set: { 'mpesaConfig.routingRevision': 'fixture-old' } });
+    const order = await createPendingOrder(shop._id, 'R2');
+    const { checkoutRequestId: crx } = await initiateFor(shop, order);
+    await shopModel.updateOne({ _id: shop._id }, { $set: { 'mpesaConfig.routingRevision': 'fixture-new' } });
+    stageQuery(crx, { resultCode: 0, metadata: receiptMetadata() });
+    const result = await multiTenant.querySTKStatus(String(shop._id), crx!, { converge: true });
+    expect(result).toMatchObject({ success: false, status: 'PENDING' });
+    expect((await mpesaTxnModel.findOne({ checkoutRequestId: crx }).exec())?.status).toBe(MpesaTransactionStatus.PENDING);
+    expect(await paymentRecords(crx)).toHaveLength(0);
+    expect((await reloadOrder(order._id)).paymentStatus).toBe('unpaid');
+  });
+
   it('manual reconciliation (reconcileTransaction) settles a pending transaction with full convergence', async () => {
     const shop = await createShopWithMpesa('R');
     const order = await createPendingOrder(shop._id, 'R');
