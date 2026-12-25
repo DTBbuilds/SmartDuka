@@ -42,6 +42,12 @@ interface MpesaConfig {
   enabled?: boolean;
   verificationStatus?: 'pending' | 'verified' | 'failed';
   lastTestedAt?: string;
+  canInitiate?: boolean;
+  platformPaused?: boolean;
+  environment?: 'sandbox' | 'production';
+  credentialStorageReady?: boolean;
+  encryptedCredentials?: boolean;
+  message?: string;
 }
 
 interface MpesaSettingsProps {
@@ -51,6 +57,7 @@ interface MpesaSettingsProps {
 
 export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [showSecrets, setShowSecrets] = useState(false);
@@ -76,8 +83,9 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
   const fetchMpesaConfig = async () => {
     try {
       setIsLoading(true);
+      setLoadError(false);
       const res = await fetch(`${config.apiUrl}/payments/mpesa/config`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
       });
 
       const text = await res.text();
@@ -94,15 +102,18 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
           accountPrefix: data.accountPrefix || '',
           enabled: data.enabled === true,
         });
-      }
-    } catch (error) {
-      console.error("Failed to fetch M-Pesa config:", error);
+      } else { setLoadError(true); }
+    } catch {
+      setLoadError(true);
     } finally {
       setIsLoading(false);
     }
   };
 
   const saveMpesaConfig = async () => {
+    if (loadError || mpesaConfig?.credentialStorageReady !== true) {
+      onMessage({ type: 'error', text: 'Secure credential storage is unavailable. Contact support.' }); return;
+    }
     if (!formData.shortCode) {
       onMessage({ type: "error", text: "Paybill/Till number is required" });
       return;
@@ -217,7 +228,7 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
             </div>
             {mpesaConfig && mpesaConfig.isConfigured && (
               <Badge className={`text-sm px-3 py-1 ${mpesaConfig.isVerified ? 'bg-white text-green-700' : 'bg-yellow-400 text-yellow-900'}`}>
-                {mpesaConfig.isVerified ? 'Verified & Active' : 'Pending Verification'}
+                {mpesaConfig.canInitiate ? 'Checkout available' : mpesaConfig.isVerified ? 'API verified · unavailable' : 'Pending verification'}
               </Badge>
             )}
           </div>
@@ -245,12 +256,13 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
 
         {/* Trust / Security strip */}
         <div className="bg-green-50 dark:bg-green-950/40 border-b border-green-200 dark:border-green-800 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-center gap-3 sm:gap-6 text-xs text-green-700 dark:text-green-400">
-          <span className="flex items-center gap-1"><Lock className="h-3.5 w-3.5" /> AES-256 Encrypted</span>
-          <span className="flex items-center gap-1"><Shield className="h-3.5 w-3.5" /> PCI Compliant</span>
-          <span className="flex items-center gap-1"><CheckCircle className="h-3.5 w-3.5" /> Safaricom Verified</span>
+          <span className="flex items-center gap-1"><Lock className="h-3.5 w-3.5" /> Encrypted credential storage</span>
+          <span className="flex items-center gap-1"><Shield className="h-3.5 w-3.5" /> Owner-only configuration</span>
+          <span className="flex items-center gap-1"><CheckCircle className="h-3.5 w-3.5" /> Separate settlement verification</span>
         </div>
       </Card>
 
+      <Card><CardContent className="p-4 space-y-2"><p className="font-semibold">Checkout availability</p><p className="text-sm text-muted-foreground">{loadError ? 'Could not load payment settings.' : mpesaConfig?.message || 'Availability not confirmed.'}</p><p className="text-xs text-muted-foreground">API verification is not proof of settlement. Never share payment credentials in chat or email.</p>{loadError && <Button variant="outline" onClick={fetchMpesaConfig}>Retry</Button>}</CardContent></Card>
       {/* ── Setup Warning (only if not configured) ── */}
       {mpesaConfig && !mpesaConfig.isConfigured && (
         <Card className="border-amber-400/60 bg-gradient-to-r from-amber-50 to-orange-50 dark:from-amber-950/30 dark:to-orange-950/30">
@@ -392,6 +404,8 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
                 <Input
                   id="consumerKey"
                   type={showSecrets ? "text" : "password"}
+                  autoComplete="off"
+                  spellCheck={false}
                   value={formData.consumerKey}
                   onChange={(e) => setFormData({ ...formData, consumerKey: e.target.value })}
                   placeholder={mpesaConfig?.hasCredentials ? "••••••••••••" : "Enter consumer key"}
@@ -409,6 +423,8 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
                 <Input
                   id="consumerSecret"
                   type={showSecrets ? "text" : "password"}
+                  autoComplete="off"
+                  spellCheck={false}
                   value={formData.consumerSecret}
                   onChange={(e) => setFormData({ ...formData, consumerSecret: e.target.value })}
                   placeholder={mpesaConfig?.hasCredentials ? "••••••••••••" : "Enter consumer secret"}
@@ -421,6 +437,8 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
                 <Input
                   id="passkey"
                   type={showSecrets ? "text" : "password"}
+                  autoComplete="off"
+                  spellCheck={false}
                   value={formData.passkey}
                   onChange={(e) => setFormData({ ...formData, passkey: e.target.value })}
                   placeholder={mpesaConfig?.hasCredentials ? "••••••••••••" : "Enter passkey"}
@@ -442,7 +460,7 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
               <div>
                 <span className="font-medium text-sm group-hover:text-green-600 transition-colors">Enable M-Pesa Payments</span>
                 <p className="text-xs text-muted-foreground">
-                  When enabled, customers can pay via M-Pesa using your credentials
+                  Shop preference only. Checkout also requires platform and provider readiness.
                 </p>
               </div>
             </label>
@@ -450,7 +468,7 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
 
           {/* Actions */}
           <div className="flex flex-col sm:flex-row gap-2 pt-3">
-            <Button onClick={saveMpesaConfig} disabled={isSaving} className="bg-green-600 hover:bg-green-700 text-white">
+            <Button onClick={saveMpesaConfig} disabled={isSaving || loadError || mpesaConfig?.credentialStorageReady !== true} className="bg-green-600 hover:bg-green-700 text-white">
               {isSaving ? (
                 <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Saving...</>
               ) : (
@@ -459,7 +477,7 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
             </Button>
             
             {mpesaConfig?.hasCredentials && (
-              <Button variant="outline" onClick={verifyCredentials} disabled={isVerifying} className="border-green-300 text-green-700 hover:bg-green-50 dark:border-green-700 dark:text-green-400 dark:hover:bg-green-950">
+              <Button variant="outline" onClick={verifyCredentials} disabled={isVerifying || loadError || mpesaConfig?.credentialStorageReady !== true} className="border-green-300 text-green-700 hover:bg-green-50 dark:border-green-700 dark:text-green-400 dark:hover:bg-green-950">
                 {isVerifying ? (
                   <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Verifying...</>
                 ) : (
