@@ -266,7 +266,7 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
         </div>
       </Card>
 
-      <Card><CardContent className="p-4 space-y-2"><p className="font-semibold">Checkout availability</p><p className="text-sm text-muted-foreground">{loadError ? 'Could not load payment settings.' : mpesaConfig?.message || 'Availability not confirmed.'}</p><p className="text-xs text-muted-foreground">API verification is not proof of settlement. Credential replacements must be complete, and unresolved payments must be reviewed first. Never share credentials in chat or email.</p>{loadError && <Button variant="outline" onClick={fetchMpesaConfig}>Retry</Button>}</CardContent></Card>
+      <Card><CardContent className="p-4 space-y-2"><p className="font-semibold">Checkout availability</p><p className="text-sm text-muted-foreground">{loadError ? 'Could not load payment settings.' : mpesaConfig?.message || 'Availability not confirmed.'}</p><p className="text-xs text-muted-foreground">API verification is not proof of settlement. Disable merchant checkout and resolve outstanding payments before replacing credentials. All three credentials must be replaced together. Never share credentials in chat or email.</p>{loadError && <Button variant="outline" onClick={fetchMpesaConfig}>Retry</Button>}</CardContent></Card>
       {/* ── Setup Warning (only if not configured) ── */}
       {mpesaConfig && !mpesaConfig.isConfigured && (
         <Card className="border-amber-400/60 bg-gradient-to-r from-amber-50 to-orange-50 dark:from-amber-950/30 dark:to-orange-950/30">
