@@ -79,7 +79,7 @@ export class AuthService {
     if (dto.shop.kraPin) shopData.kraPin = dto.shop.kraPin;
     if (dto.shop.description) shopData.description = dto.shop.description;
 
-    const shop = await this.shopsService.create('', shopData);
+    let shop = await this.shopsService.create('', shopData);
 
     // Initialize shop settings with receipt info from registration
     try {
@@ -149,15 +149,17 @@ export class AuthService {
       role: 'admin',
     });
 
-    // Mark email as verified since OTP was validated before registration
-    try {
-      await this.usersService.updateEmailVerified((user as any)._id.toString(), true);
-    } catch (err) {
-      this.logger.warn(`Failed to set emailVerified for ${dto.admin.email}: ${err}`);
+    // A verified identity must be persisted before workspace activation.
+    const verifiedOwner = await this.usersService.updateEmailVerified((user as any)._id.toString(), true);
+    if (!verifiedOwner || verifiedOwner.emailVerified !== true) {
+      throw new ServiceUnavailableException('Account verification could not be confirmed. Please contact support.');
     }
+    shop = await this.shopsService.activateNewRegistration(
+      String((shop as any)._id), verifiedOwner as any, 'email_otp',
+    );
 
-    // Send notification to super admin about new shop registration
-    this.notifySuperAdminNewShop(shop.name, dto.admin.name, dto.admin.email, dto.admin.phone);
+    // Notify the platform after activation, never ask for manual approval.
+    this.notifySuperAdminNewShop(shop.name, String((shop as any)._id));
 
     // Generate JWT token
     const token = this.jwtService.sign({
@@ -874,7 +876,7 @@ export class AuthService {
     if (shopData.kraPin) shopPayload.kraPin = shopData.kraPin;
     if (shopData.description) shopPayload.description = shopData.description;
 
-    const shop = await this.shopsService.create('', shopPayload);
+    let shop = await this.shopsService.create('', shopPayload);
 
     // Initialize shop settings with receipt info from registration
     try {
@@ -905,6 +907,10 @@ export class AuthService {
       role: 'admin',
     });
 
+    shop = await this.shopsService.activateNewRegistration(
+      String((shop as any)._id), user as any, 'google',
+    );
+
     // Generate token pair (matches shape returned by registerShopWithTokens)
     const payload = {
       sub: (user as any)._id.toString(),
@@ -929,12 +935,7 @@ export class AuthService {
 
     // Fire-and-forget super admin notification (mirrors registerShop flow)
     try {
-      this.notifySuperAdminNewShop(
-        shop.name,
-        (user as any).name || user.email,
-        user.email,
-        shopData.phone,
-      );
+      this.notifySuperAdminNewShop(shop.name, String((shop as any)._id));
     } catch (err) {
       this.logger.warn('Failed to notify super admin (Google flow):', err);
     }
@@ -1634,64 +1635,24 @@ If you did not request a password reset, you can safely ignore this email — yo
   /**
    * Send notification email to super admin when a new shop registers
    */
-  private notifySuperAdminNewShop(
-    shopName: string,
-    adminName: string,
-    adminEmail: string,
-    adminPhone: string,
-  ): void {
-    const SUPER_ADMIN_EMAIL = 'dontech1914@gmail.com';
-
+  private notifySuperAdminNewShop(shopName: string, shopId: string): void {
+    const recipient = process.env.SUPER_ADMIN_NOTIFICATION_EMAIL || 'dontech1914@gmail.com';
     if (!this.emailService) {
-      this.logger.warn('EmailService not available, cannot notify super admin');
+      this.logger.warn('EmailService not available; registration notification not sent');
       return;
     }
-
-    // Fire and forget - don't block registration
+    const safeName = shopName.replace(/[&<>"']/g, char => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[char] || char));
+    const dashboard = (process.env.FRONTEND_URL || 'https://www.smartduka.org').replace(/\/$/, '') + '/super-admin/shops/' + encodeURIComponent(shopId);
     setImmediate(() => {
       this.emailService!.sendEmail({
-        to: SUPER_ADMIN_EMAIL,
-        subject: `New Shop Registered: ${shopName}`,
-        html: `<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
-<body style="margin:0;padding:0;background-color:#f4f4f5;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f5;padding:32px 16px;">
-<tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background-color:#ffffff;border-radius:8px;border-top:3px solid #f97316;box-shadow:0 1px 3px rgba(0,0,0,0.08);">
-<tr><td style="padding:28px 32px 0;text-align:center;">
-  <p style="margin:0;font-size:20px;font-weight:700;color:#111827;">SmartDuka</p>
-</td></tr>
-<tr><td style="padding:24px 32px;">
-  <h1 style="margin:0 0 8px;font-size:20px;font-weight:700;color:#111827;text-align:center;">New shop registered</h1>
-  <p style="margin:0 0 20px;font-size:14px;color:#6b7280;text-align:center;">A new shop has been registered and needs your review.</p>
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e5e7eb;border-radius:6px;overflow:hidden;">
-    <tr><td style="padding:10px 14px;font-size:13px;color:#6b7280;background-color:#f9fafb;border-bottom:1px solid #e5e7eb;width:120px;">Shop Name</td><td style="padding:10px 14px;font-size:13px;font-weight:600;color:#111827;border-bottom:1px solid #e5e7eb;">${shopName}</td></tr>
-    <tr><td style="padding:10px 14px;font-size:13px;color:#6b7280;background-color:#f9fafb;border-bottom:1px solid #e5e7eb;">Admin</td><td style="padding:10px 14px;font-size:13px;color:#111827;border-bottom:1px solid #e5e7eb;">${adminName}</td></tr>
-    <tr><td style="padding:10px 14px;font-size:13px;color:#6b7280;background-color:#f9fafb;border-bottom:1px solid #e5e7eb;">Email</td><td style="padding:10px 14px;font-size:13px;color:#111827;border-bottom:1px solid #e5e7eb;"><a href="mailto:${adminEmail}" style="color:#f97316;text-decoration:none;">${adminEmail}</a></td></tr>
-    <tr><td style="padding:10px 14px;font-size:13px;color:#6b7280;background-color:#f9fafb;border-bottom:1px solid #e5e7eb;">Phone</td><td style="padding:10px 14px;font-size:13px;color:#111827;border-bottom:1px solid #e5e7eb;">${adminPhone}</td></tr>
-    <tr><td style="padding:10px 14px;font-size:13px;color:#6b7280;background-color:#f9fafb;">Date</td><td style="padding:10px 14px;font-size:13px;color:#111827;">${new Date().toLocaleString('en-KE', { timeZone: 'Africa/Nairobi' })}</td></tr>
-  </table>
-  <p style="margin:20px 0 16px;font-size:13px;color:#6b7280;text-align:center;">Please review and verify this registration in the admin panel.</p>
-  <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 auto;">
-  <tr><td style="background-color:#111827;border-radius:6px;text-align:center;">
-    <a href="${process.env.FRONTEND_URL || 'https://www.smartduka.org'}/super-admin" style="display:inline-block;padding:10px 24px;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">Open Admin Panel</a>
-  </td></tr>
-  </table>
-</td></tr>
-<tr><td style="padding:20px 32px;border-top:1px solid #f3f4f6;text-align:center;">
-  <p style="margin:0;font-size:11px;color:#9ca3af;">&copy; ${new Date().getFullYear()} SmartDuka</p>
-</td></tr>
-</table>
-</td></tr>
-</table>
-</body></html>`,
+        to: recipient,
+        subject: 'New SmartDuka shop activated',
+        html: `<!doctype html><html lang="en"><body style="font-family:Arial,sans-serif;background:#f4f4f5;padding:24px"><div style="max-width:520px;margin:auto;background:white;border-radius:12px;border-top:4px solid #f97316;padding:28px"><h2 style="color:#111827">SmartDuka</h2><h3>New shop activated</h3><p><strong>${safeName}</strong> has completed account verification and can now use its SmartDuka workspace.</p><p>No manual approval is required. Review setup progress and offer assistance if appropriate.</p><p>Workspace activation is not payment-provider or business identity approval.</p><a style="display:inline-block;background:#111827;color:white;padding:12px 18px;border-radius:6px;text-decoration:none" href="${dashboard}">View shop in Super Admin</a></div></body></html>`,
         category: 'admin_notification',
         templateName: 'new_shop_registration_alert',
-      }).then(() => {
-        this.logger.log(`Super admin notified about new shop: ${shopName}`);
-      }).catch((err) => {
-        this.logger.error(`Failed to notify super admin about new shop ${shopName}: ${err.message}`);
-      });
+      }).catch(() => this.logger.warn('New shop notification failed'));
     });
   }
 
