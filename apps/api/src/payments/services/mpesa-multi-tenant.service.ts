@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { Injectable, BadRequestException, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -151,6 +152,11 @@ export class MpesaMultiTenantService {
     verificationStatus?: 'pending' | 'verified' | 'failed';
     lastTestedAt?: Date;
     message: string;
+    canInitiate?: boolean;
+    platformPaused?: boolean;
+    environment?: 'sandbox' | 'production';
+    credentialStorageReady?: boolean;
+    encryptedCredentials?: boolean;
   }> {
     // Handle missing shopId gracefully - return unconfigured status instead of error
     if (!shopId) {
@@ -216,7 +222,18 @@ export class MpesaMultiTenantService {
       message = 'Shop configuration and API credentials are present. Live settlement is not verified by this check.';
     }
 
+    const environment = this.configService.get('MPESA_ENV') === 'production' ? 'production' : 'sandbox';
+    const platformPaused = mpesaInitiationBlockedForShop(this.configService, shopId);
+    const credentialStorageReady = this.encryptionService.isEncryptionEnabled();
+    const encryptedCredentials = !!(mpesaConfig?.consumerKeyIv && mpesaConfig.consumerKeyTag && mpesaConfig.consumerSecretIv && mpesaConfig.consumerSecretTag && mpesaConfig.passkeyIv && mpesaConfig.passkeyTag);
+    const canInitiate = hasCredentials && isEnabled && isVerified && !platformPaused && credentialStorageReady && encryptedCredentials && environment === 'production' && shop.currency === 'KES';
+    if (shop.currency !== 'KES') message = 'M-Pesa checkout is available for KES shops only.';
+    else if (platformPaused) message = MPESA_PAUSE_MESSAGE;
+    else if (environment !== 'production') message = 'M-Pesa is in sandbox mode. Real customer payments are unavailable.';
+    else if (!credentialStorageReady) message = 'Secure credential storage is unavailable. Contact SmartDuka support.';
+    else if (hasCredentials && !encryptedCredentials) message = 'Saved credentials require secure replacement by the shop owner.';
     return {
+      canInitiate, platformPaused, environment, credentialStorageReady, encryptedCredentials,
       isConfigured: hasCredentials,
       isVerified,
       isEnabled,
@@ -266,7 +283,9 @@ export class MpesaMultiTenantService {
     consumerSecret: string,
     useCache = true,
   ): Promise<string> {
-    const cacheKey = `${consumerKey}:${consumerSecret}`;
+    const cacheKey = createHash('sha256').update(JSON.stringify([consumerKey, consumerSecret])).digest('hex');
+    for (const [key, entry] of this.tokenCache) if (entry.expiresAt <= Date.now()) this.tokenCache.delete(key);
+    if (this.tokenCache.size >= 1000 && !this.tokenCache.has(cacheKey)) this.tokenCache.clear();
     const cached = this.tokenCache.get(cacheKey);
 
     // Return cached token if still valid (with 60s buffer)
@@ -307,8 +326,8 @@ export class MpesaMultiTenantService {
       });
 
       return token;
-    } catch (error: any) {
-      this.logger.error(`Failed to get M-Pesa access token: ${error.message}`);
+    } catch {
+      this.logger.warn('M-Pesa API authentication failed');
       throw new BadRequestException('Failed to authenticate with M-Pesa');
     }
   }
