@@ -5,6 +5,7 @@ import { Model } from 'mongoose';
 import { Message, MessageDocument } from './schemas/message.schema';
 import { Conversation, ConversationDocument } from './schemas/conversation.schema';
 import { User, UserDocument } from '../users/schemas/user.schema';
+import { EmailLog, EmailLogDocument } from '../super-admin/schemas/email-log.schema';
 import { EmailService } from '../notifications/email.service';
 
 @Injectable()
@@ -16,22 +17,37 @@ export class SupportEmailWorker {
     @InjectModel(Conversation.name) private readonly conversations: Model<ConversationDocument>,
     @InjectModel(User.name) private readonly users: Model<UserDocument>,
     private readonly email: EmailService,
+    @InjectModel(EmailLog.name) private readonly logs: Model<EmailLogDocument>,
   ) {}
+
+  // Reconcile only existing support intents against the authoritative email log.
+  // No resend or recipient lookup is performed by this read/reconcile path.
+  async reconcileDelivery() {
+    const candidates = await this.messages.find({ supportEmailState: { $in: ['accepted', 'unconfirmed'] }, deleted: { $ne: true } })
+      .sort({ supportEmailCheckedAt: 1, _id: 1 }).limit(50).select('_id supportEmailState').lean().exec();
+    for (const message of candidates) {
+      const evidence = await this.logs.findOne({ idempotencyKey: 'support-message:' + String(message._id), category: 'support' }).select('status').lean().exec();
+      const state = evidence?.status === 'delivered' ? 'delivered' : ['failed', 'bounced', 'spam'].includes(evidence?.status || '') ? 'failed' : evidence?.status === 'sent' ? 'accepted' : message.supportEmailState;
+      await this.messages.updateOne({ _id: message._id, supportEmailState: message.supportEmailState }, { $set: { supportEmailState: state, supportEmailCheckedAt: new Date() } });
+    }
+  }
 
   // Opt-in operational configuration; never send old conversations in bulk.
   @Cron('*/30 * * * * *')
   async deliverQueued() {
-    if (this.busy || process.env.SUPPORT_EMAIL_ENABLED !== 'true') return;
-    const operations = process.env.SUPER_ADMIN_NOTIFICATION_EMAIL?.trim();
-    if (!operations || !this.email.getProviderStatus().ready) return;
+    if (this.busy) return;
     this.busy = true;
     try {
+      await this.reconcileDelivery();
+      if (process.env.SUPPORT_EMAIL_ENABLED !== 'true') return;
+      const operations = process.env.SUPER_ADMIN_NOTIFICATION_EMAIL?.trim();
+      if (!operations || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(operations) || !this.email.getProviderStatus().ready) return;
       // A crashed/ambiguous provider attempt needs review, not blind replay.
       await this.messages.updateMany({
         supportEmailState: 'sending',
         supportEmailAttemptedAt: { $lt: new Date(Date.now() - 15 * 60 * 1000) },
       }, { $set: { supportEmailState: 'unconfirmed' } });
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 10 && process.env.SUPPORT_EMAIL_ENABLED === 'true'; i++) {
         const message = await this.messages.findOneAndUpdate(
           { supportEmailState: 'queued', deleted: { $ne: true } },
           { $set: { supportEmailState: 'sending', supportEmailAttemptedAt: new Date() } },
