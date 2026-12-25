@@ -5,7 +5,7 @@ import { SmartDukaLogo } from '@/components/brand/smartduka-logo';
 import { useState, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { ShoppingCart, Eye, EyeOff, Store, User, ArrowRight, ArrowLeft, Building2, MapPin, FileText, Info, CheckCircle, Loader2, BarChart3, Users, Shield, Zap, Package, Crown, Sparkles, Check, Star, Mail, ShieldCheck, AlertCircle, ChevronDown, Search, Globe } from "lucide-react";
+import { ShoppingCart, Eye, EyeOff, Store, User, ArrowRight, ArrowLeft, Building2, MapPin, Info, CheckCircle, Loader2, BarChart3, Users, Shield, Zap, Package, Crown, Sparkles, Check, Star, Mail, ShieldCheck, AlertCircle, ChevronDown, Search, Globe } from "lucide-react";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label } from "@smartduka/ui";
 import { useAuth, GoogleProfile } from "@/lib/auth-context";
 import { config } from "@/lib/config";
@@ -332,7 +332,7 @@ function RegisterShopContent() {
   const exchangedTicket = useRef<string | null>(null);
   const [isGoogleFlow, setIsGoogleFlow] = useState(false);
   const [googleConfigured, setGoogleConfigured] = useState(false);
-  useEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }); }, [step]);
+  useEffect(() => { window.scrollTo({ top: 0, behavior: 'auto' }); }, [step]);
   
   // Subscription plans
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
@@ -1226,7 +1226,7 @@ function RegisterShopContent() {
                 </div>
               )}
 
-              <div className="flex gap-3">
+              <div className="flex flex-col-reverse gap-3 sm:flex-row">
                 {FREE_MODE ? <Link href="/login" className="flex flex-1 items-center justify-center rounded-lg border border-border px-3 py-2 text-sm font-medium">Already registered? Sign in</Link> : (<Button
                   type="button"
                   variant="outline"
