@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { BookOpen, ArrowRight, ChevronLeft, Package, ShoppingCart, ClipboardCheck, ChartNoAxesColumn } from 'lucide-react';
+import { BookOpen, ArrowRight, ChevronLeft, Package, ShoppingCart, ClipboardCheck, BarChart3 } from 'lucide-react';
 import { Button } from '@smartduka/ui';
 import { FIRST_PRODUCT_PATH } from '@/lib/first-product-setup';
 import { guideStorageKey, recommendedGuideStep } from '@/lib/workspace-guide';
@@ -12,7 +12,7 @@ const lessons = [
   { title: 'Build your product catalogue', icon: Package, body: 'Start with the products you actually sell. Enter the product name, selling price and actual stock. Add a barcode, cost or category when available.', detail: 'Have a spreadsheet already? Download the CSV template, fill in your own products, upload and review the preview before importing.', href: FIRST_PRODUCT_PATH, action: 'Add or import products' },
   { title: 'Make your first sale', icon: ShoppingCart, body: 'Open the POS, select the correct branch and add an available product to your cart. Check the quantities and total before checkout.', detail: 'Choose a payment method that is available for your shop. Only confirm payment you actually receive.', href: '/pos', action: 'Open POS' },
   { title: 'Close your business day', icon: ClipboardCheck, body: 'Review recorded sales and payments, count the cash actually held and check any differences before reconciliation.', detail: 'Never create a sale or adjustment just to complete this tutorial.', href: '/admin/reconciliation', action: 'Review reconciliation' },
-  { title: 'Understand your business', icon: ChartNoAxesColumn, body: 'Use the dashboard and reports to review sales, stock and expenses. Keep your catalogue and costs up to date.', detail: 'Return to this guide whenever you need help. Your real setup progress is shown separately on the business setup checklist.', href: '/admin/analytics/sales', action: 'Explore sales reports' },
+  { title: 'Understand your business', icon: BarChart3, body: 'Use the dashboard and reports to review sales, stock and expenses. Keep your catalogue and costs up to date.', detail: 'Return to this guide whenever you need help. Your real setup progress is shown separately on the business setup checklist.', href: '/admin/analytics/sales', action: 'Explore sales reports' },
 ];
 
 export function WorkspaceGuide({ shopId, actor, journey, ready, online, branchReady }: { shopId: string; actor: string; journey: SetupJourney | null; ready: boolean; online: boolean; branchReady: boolean }) {
