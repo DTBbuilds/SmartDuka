@@ -205,6 +205,7 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
       strict: false,
     });
 
+    await Promise.all([shopModel.init(), orderModel.init(), mpesaTxnModel.init(), payTxnModel.init()]);
     mpesaService = moduleRef.get(MpesaService, { strict: false });
     multiTenant = moduleRef.get(MpesaMultiTenantService, { strict: false });
     reconciliation = moduleRef.get(MpesaReconciliationService, {
@@ -726,6 +727,34 @@ describe('MPESA-P0 CONVERGENCE1 integration (disposable MongoDB)', () => {
     expect(await paymentRecords(crx)).toHaveLength(0);
     const reloaded = await reloadOrder(orderA._id);
     expect(reloaded.paymentStatus).toBe('unpaid');
+  });
+
+  it('concurrent reservations for one order dispatch at most one mocked provider request', async () => {
+    const shop = await createShopWithMpesa('R0');
+    const order = await createPendingOrder(shop._id, 'R0');
+    const params = { shopId: String(shop._id), orderId: String(order._id), orderNumber: order.orderNumber, amount: AMOUNT, phoneNumber: '254712345678', cashierId: CASHIER_ID };
+    const before = pushCounter;
+    const results = await Promise.all([multiTenant.initiateSTKPush(params), multiTenant.initiateSTKPush(params)]);
+    expect(results.filter(r => r.success)).toHaveLength(1);
+    expect(results.filter(r => r.unresolved)).toHaveLength(1);
+    expect(pushCounter - before).toBe(1);
+    expect(await mpesaTxnModel.countDocuments({ shopId: shop._id, orderId: order._id })).toBe(1);
+  });
+
+  it('stale pre-reservation configuration is rejected after a concurrent disable', async () => {
+    const shop = await createShopWithMpesa('R3');
+    const order = await createPendingOrder(shop._id, 'R3');
+    const before = pushCounter;
+    const original = multiTenant.getAccessToken.bind(multiTenant);
+    const spy = jest.spyOn(multiTenant, 'getAccessToken').mockImplementationOnce(async (...args) => {
+      await multiTenant.updateShopMpesaConfig(String(shop._id), { enabled: false });
+      return original(...args);
+    });
+    try {
+      await expect(multiTenant.initiateSTKPush({ shopId: String(shop._id), orderId: String(order._id), orderNumber: order.orderNumber, amount: AMOUNT, phoneNumber: '254712345678', cashierId: CASHIER_ID })).rejects.toThrow('No payment was sent');
+      expect(pushCounter).toBe(before);
+      expect(await mpesaTxnModel.countDocuments({ shopId: shop._id, orderId: order._id })).toBe(0);
+    } finally { spy.mockRestore(); }
   });
 
   it('refuses routing changes while a merchant has a pending provider attempt', async () => {
