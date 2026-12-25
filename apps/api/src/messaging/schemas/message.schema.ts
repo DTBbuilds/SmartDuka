@@ -23,6 +23,13 @@ export class Message {
   @Prop({ required: true })
   content: string;
 
+  // Durable transactional notification intent; existing messages are not replayed.
+  @Prop({ enum: ['queued', 'sending', 'accepted', 'failed', 'unconfirmed'], index: true })
+  supportEmailState?: string;
+
+  @Prop()
+  supportEmailAttemptedAt?: Date;
+
   @Prop({ default: 'sent' })
   status: MessageStatus;
 
