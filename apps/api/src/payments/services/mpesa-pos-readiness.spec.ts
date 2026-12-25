@@ -14,7 +14,7 @@ describe('merchant M-Pesa readiness and secret isolation', () => {
     const values = { MPESA_ENV: 'production', MPESA_PAYMENTS_PAUSED: 'false', ...env } as Record<string,string>;
     const cfg = { get: (key: string, fallback?: string) => values[key] ?? fallback } as any;
     const shop = { currency, mpesaConfig: { ...config, ...overrides } };
-    const encryption = { isEncryptionEnabled: () => values.MPESA_ENCRYPTION_KEY !== 'missing' } as MpesaEncryptionService;
+    const encryption = { isEncryptionEnabled: () => values.MPESA_ENCRYPTION_KEY !== 'missing', decryptShopCredentials: () => { if (overrides.consumerKey === 'tampered') throw new Error('invalid binding'); return {}; } } as unknown as MpesaEncryptionService;
     return new MpesaMultiTenantService({findById:()=>({exec:async()=>shop})} as any, {} as any, cfg, encryption, {} as any, {} as any);
   };
   it('returns only metadata for an eligible merchant, not stored credentials', async () => {
@@ -28,6 +28,7 @@ describe('merchant M-Pesa readiness and secret isolation', () => {
     [{MPESA_ENV:'sandbox'}, {}, 'KES'],
     [{MPESA_ENCRYPTION_KEY:'missing'}, {}, 'KES'],
     [{}, {consumerSecretTag:undefined}, 'KES'],
+    [{}, {consumerKey:'tampered'}, 'KES'],
     [{}, {verifiedEnvironment:'sandbox'}, 'KES'],
     [{}, {credentialBindingVersion:undefined}, 'KES'],
     [{}, {routingRevision:undefined}, 'KES'],
