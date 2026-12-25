@@ -57,6 +57,9 @@ function SuperAdminInboxContent() {
   const deepLinkHandled = useRef(false);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPages, setHistoryPages] = useState(1);
+  const historyPageRef = useRef(1);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
@@ -94,6 +97,9 @@ function SuperAdminInboxContent() {
     requestVersion.current++;
     setSelectedConversation(conversation);
     setMessages([]);
+    historyPageRef.current = 1;
+    setHistoryPage(1);
+    setHistoryPages(1);
     setNewMessage('');
     setThreadError(false);
   };
@@ -103,12 +109,13 @@ function SuperAdminInboxContent() {
     const version = ++requestVersion.current;
     if (!silent) setMessagesLoading(true);
     try {
-      const data = await getSuperAdminMessages(token, conversationId);
+      const data = await getSuperAdminMessages(token, conversationId, { page: historyPageRef.current });
       if (version !== requestVersion.current || selection.current !== conversationId) return;
       setMessages(previous => previous.length === data.messages.length && previous.every((m,i) => m._id === data.messages[i]._id && m.status === data.messages[i].status && m.supportEmailState === data.messages[i].supportEmailState) ? previous : data.messages);
       setSelectedConversation(data.conversation);
+      setHistoryPages(data.pages || 1);
       setThreadError(false);
-      if (!document.hidden && data.conversation.unreadCountSuperAdmin > 0) {
+      if (historyPageRef.current === 1 && !document.hidden && data.conversation.unreadCountSuperAdmin > 0) {
         await markSuperAdminMessagesRead(token, conversationId);
         if (selection.current === conversationId) setConversations(prev => prev.map(c => c._id === conversationId ? { ...c, unreadCountSuperAdmin: 0 } : c));
       }
@@ -128,7 +135,7 @@ function SuperAdminInboxContent() {
     const refresh = () => {
       if (document.hidden) return;
       void loadConversations();
-      if (selection.current) void loadMessages(selection.current, true);
+      if (selection.current && historyPageRef.current === 1) void loadMessages(selection.current, true);
     };
     const interval = window.setInterval(refresh, 15000);
     window.addEventListener('focus', refresh);
@@ -314,7 +321,7 @@ function SuperAdminInboxContent() {
                 <div className="relative">
                   <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                   <Input
-                    placeholder="Search..."
+                    placeholder="Search this page…"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className="pl-10"
@@ -345,6 +352,7 @@ function SuperAdminInboxContent() {
               </div>
             </CardHeader>
             <CardContent className="flex-1 overflow-y-auto p-0">
+              {listError && <div role="alert" className="p-3 text-sm text-destructive">Support list unavailable. <button type="button" onClick={loadConversations} className="underline">Retry</button></div>}
               {loading ? (
                 <div className="p-4 text-center text-muted-foreground">Loading...</div>
               ) : filteredConversations.length === 0 ? (
@@ -412,11 +420,12 @@ function SuperAdminInboxContent() {
                       </Button>
                       <div>
                         <CardTitle className="text-base sm:text-lg break-words [overflow-wrap:anywhere]">{selectedConversation.subject}</CardTitle>
-                        <CardDescription className="flex items-center gap-2">
+                        <CardDescription className="flex flex-wrap items-center gap-2">
                           <span className={cn('w-2 h-2 rounded-full', getStatusColor(selectedConversation.status))} />
                           <span className="capitalize">{selectedConversation.status}</span>
                           <span>•</span>
                           <span className="capitalize">{selectedConversation.type}</span>
+                          <a className="underline text-primary" href={'/super-admin/shops/' + selectedConversation.shopId}>View shop</a>
                         </CardDescription>
                       </div>
                     </div>
@@ -438,6 +447,11 @@ function SuperAdminInboxContent() {
                 {/* Messages */}
                 <CardContent className="flex-1 min-h-0 max-h-[55dvh] lg:max-h-none overflow-y-auto p-3 sm:p-4 space-y-4">
                   {threadError && <p role="alert" className="text-sm text-destructive">Could not refresh messages. <button className="underline" onClick={() => selectedConversation && loadMessages(selectedConversation._id)}>Retry</button></p>}
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
+                    <Button variant="ghost" size="sm" disabled={historyPage >= historyPages} onClick={() => { if (selection.current) { historyPageRef.current++; setHistoryPage(historyPageRef.current); void loadMessages(selection.current); } }}>Older messages</Button>
+                    <span>History {historyPage} / {historyPages}</span>
+                    <Button variant="ghost" size="sm" disabled={historyPage <= 1} onClick={() => { if (selection.current) { historyPageRef.current--; setHistoryPage(historyPageRef.current); void loadMessages(selection.current); } }}>Newer messages</Button>
+                  </div>
                   {messagesLoading ? (
                     <div className="text-center text-muted-foreground py-8">Loading messages...</div>
                   ) : messages.length === 0 ? (
@@ -489,15 +503,18 @@ function SuperAdminInboxContent() {
                   <div className="flex gap-2">
                     <Input
                       ref={inputRef}
+                      maxLength={10000}
+                      aria-label="Support message"
                       placeholder="Type your reply..."
                       value={newMessage}
                       onChange={(e) => setNewMessage(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
-                      disabled={sending || selectedConversation.status === 'closed'}
+                      disabled={sending || historyPage !== 1 || selectedConversation.status === 'closed'}
                     />
                     <Button
+                      aria-label="Send support message"
                       onClick={handleSendMessage}
-                      disabled={!newMessage.trim() || sending || selectedConversation.status === 'closed'}
+                      disabled={!newMessage.trim() || sending || historyPage !== 1 || selectedConversation.status === 'closed'}
                     >
                       <Send className="h-4 w-4" />
                     </Button>
