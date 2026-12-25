@@ -15,7 +15,7 @@ describe('verified registration activation orchestration', () => {
     const shops = { create: jest.fn().mockResolvedValue(pending), activateNewRegistration: jest.fn().mockResolvedValue({ ...pending, status: 'active' }) };
     const users = { create: jest.fn().mockResolvedValue({ ...owner, emailVerified: false }), updateEmailVerified: jest.fn().mockResolvedValue(owner), createGoogleUser: jest.fn().mockResolvedValue(owner), findByGoogleId: jest.fn().mockResolvedValue(null), findByEmail: jest.fn().mockResolvedValue(null) };
     const otp = { isEmailRecentlyVerified: jest.fn().mockResolvedValue(true) };
-    const settings = { syncReceiptSettingsFromShop: jest.fn().mockResolvedValue(undefined), applyBusinessTypeConfig: jest.fn().mockResolvedValue(undefined) };
+    const settings = { initializeRegistrationTax: jest.fn().mockResolvedValue(undefined), syncReceiptSettingsFromShop: jest.fn().mockResolvedValue(undefined), applyBusinessTypeConfig: jest.fn().mockResolvedValue(undefined) };
     const jwt = { sign: jest.fn().mockReturnValue('fixture-token') };
     const service = new AuthService(users as any, shops as any, jwt as any, settings as any, {} as any, undefined, undefined, undefined, undefined, undefined, otp as any);
     const notify = jest.spyOn(service as any, 'notifySuperAdminNewShop').mockImplementation(() => undefined);
