@@ -20,6 +20,25 @@ export class SupportEmailWorker {
     @InjectModel(EmailLog.name) private readonly logs: Model<EmailLogDocument>,
   ) {}
 
+  private operationsRecipient() {
+    const value = process.env.SUPER_ADMIN_NOTIFICATION_EMAIL?.trim();
+    return value && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(value) ? value : null;
+  }
+
+  async health() {
+    const rows = await this.messages.aggregate<{ _id: string; count: number }>([
+      { $match: { supportEmailState: { $exists: true }, deleted: { $ne: true } } },
+      { $group: { _id: '$supportEmailState', count: { $sum: 1 } } },
+    ]);
+    return {
+      enabled: process.env.SUPPORT_EMAIL_ENABLED === 'true',
+      recipientConfigured: !!this.operationsRecipient(),
+      providerReady: this.email.getProviderStatus().ready,
+      counts: Object.fromEntries(rows.map(row => [row._id, row.count])),
+      asOf: new Date(),
+    };
+  }
+
   // Reconcile only existing support intents against the authoritative email log.
   // No resend or recipient lookup is performed by this read/reconcile path.
   async reconcileDelivery() {
@@ -40,8 +59,8 @@ export class SupportEmailWorker {
     try {
       await this.reconcileDelivery();
       if (process.env.SUPPORT_EMAIL_ENABLED !== 'true') return;
-      const operations = process.env.SUPER_ADMIN_NOTIFICATION_EMAIL?.trim();
-      if (!operations || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(operations) || !this.email.getProviderStatus().ready) return;
+      const operations = this.operationsRecipient();
+      if (!operations || !this.email.getProviderStatus().ready) return;
       // A crashed/ambiguous provider attempt needs review, not blind replay.
       await this.messages.updateMany({
         supportEmailState: 'sending',
