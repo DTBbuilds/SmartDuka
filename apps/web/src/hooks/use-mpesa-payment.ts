@@ -50,6 +50,7 @@ export type MpesaErrorCategory =
  * M-Pesa Error Info with user-friendly message and suggested action
  */
 export interface MpesaErrorInfo {
+  unresolved?: boolean;
   category: MpesaErrorCategory;
   code?: number;
   message: string;
@@ -94,6 +95,20 @@ export interface MpesaInitiateResponse {
   expiresAt: string;
   message: string;
   isIdempotent?: boolean;
+  errorCode?: string;
+}
+
+function isPendingAttempt(response: Response, data: MpesaInitiateResponse) {
+  return response.ok && data?.success === true && data.status?.toLowerCase() === 'pending' &&
+    typeof data.transactionId === 'string' && /^[a-f0-9]{24}$/i.test(data.transactionId) &&
+    typeof data.checkoutRequestId === 'string' && !!data.checkoutRequestId.trim() &&
+    Number.isFinite(Date.parse(data.expiresAt));
+}
+
+// An unexpected response cannot give the cashier permission to charge again.
+function needsReview(response: Response, data: MpesaInitiateResponse) {
+  return !response.ok || data?.success !== false || data.status?.toLowerCase() !== 'failed' ||
+    data.errorCode === 'MPESA_OUTCOME_UNKNOWN' || data.errorCode === 'PAYMENT_ALREADY_PENDING';
 }
 
 /**
@@ -148,7 +163,7 @@ export interface UseMpesaPaymentReturn {
  * - Initiates STK push payment
  * - Polls for payment status
  * - Handles timeout/expiry
- * - Supports retry and cancellation
+ * - Permits retry only after a definitive failure
  * - Real-time countdown timer
  */
 export function useMpesaPayment(
@@ -377,19 +392,18 @@ export function useMpesaPayment(
     };
 
     // Initial update
-    updateCountdown();
-
-    // Update every second
     countdownRef.current = setInterval(updateCountdown, 1000);
+    updateCountdown();
   }, [cleanup, onExpired]);
 
   /**
    * Poll for transaction status
    */
   const pollStatus = useCallback(
-    async (transactionId: string) => {
+    async (transactionId: string, orderId: string, amount: number) => {
       if (!token) return;
       const polling = abortControllerRef.current;
+      if (!polling || polling.signal.aborted) return;
 
       try {
         const response = await fetch(
@@ -398,7 +412,8 @@ export function useMpesaPayment(
             headers: {
               Authorization: `Bearer ${token}`,
             },
-            signal: abortControllerRef.current?.signal,
+            signal: polling.signal,
+            cache: 'no-store',
           },
         );
 
@@ -426,10 +441,11 @@ export function useMpesaPayment(
         try {
           data = JSON.parse(text);
         } catch (parseError) {
-          console.error('Failed to parse status response:', text.substring(0, 200));
+          console.error('Failed to parse status response:');
           return; // Skip this poll, try again next interval
         }
-        if (polling?.signal.aborted || data.transactionId !== transactionId) return;
+        if (polling.signal.aborted || data?.transactionId !== transactionId ||
+            data.orderId !== orderId || data.amount !== amount) return;
         setTransaction(data);
         setTimeRemaining(data.timeRemaining);
 
@@ -486,7 +502,7 @@ export function useMpesaPayment(
    * Start polling for status updates
    */
   const startPolling = useCallback(
-    (transactionId: string) => {
+    (transactionId: string, orderId: string, amount: number) => {
       // Clear existing polling
       if (pollingRef.current) {
         clearInterval(pollingRef.current);
@@ -496,11 +512,11 @@ export function useMpesaPayment(
       abortControllerRef.current = new AbortController();
 
       // Initial poll
-      pollStatus(transactionId);
+      pollStatus(transactionId, orderId, amount);
 
       // Poll at interval
       pollingRef.current = setInterval(() => {
-        pollStatus(transactionId);
+        pollStatus(transactionId, orderId, amount);
       }, pollingInterval);
     },
     [pollStatus, pollingInterval],
@@ -531,6 +547,7 @@ export function useMpesaPayment(
       try {
         const response = await fetch(`${config.apiUrl}/payments/mpesa/initiate`, {
           method: 'POST',
+          signal: AbortSignal.timeout(30000),
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
@@ -553,15 +570,14 @@ export function useMpesaPayment(
         try {
           data = JSON.parse(text);
         } catch (parseError) {
-          console.error('Failed to parse initiate response:', text.substring(0, 200));
+          console.error('Failed to parse initiate response:');
           throw new Error('Invalid response from server');
         }
 
-        if (!response.ok || !data.success || !data.transactionId) {
+        if (!isPendingAttempt(response, data)) {
           // Handle specific error codes from backend
-          const errorCode = (data as any).errorCode;
-          const unknown = response.status >= 500 || response.status === 408 ||
-            errorCode === 'MPESA_OUTCOME_UNKNOWN' || (data.success && !data.transactionId);
+          const errorCode = data.errorCode;
+          const unknown = needsReview(response, data);
           const errorMessage = unknown
             ? 'M-Pesa could not confirm whether payment was sent. Do not retry until it is checked.'
             : (data as any).message || 'Failed to initiate payment';
@@ -592,6 +608,7 @@ export function useMpesaPayment(
           setPhase('failed');
           setError(errorMessage);
           setErrorInfo({
+            unresolved: unknown,
             category: errorCategory,
             message: errorMessage,
             userMessage: errorMessage,
@@ -624,15 +641,15 @@ export function useMpesaPayment(
         });
 
         // Start countdown and polling
+        startPolling(data.transactionId, orderId, amount);
         startCountdown(data.expiresAt);
-        startPolling(data.transactionId);
       } catch (err: any) {
         setStatus('failed');
         setPhase('failed');
         const errorMessage = err.message || 'Failed to initiate payment';
         setError(errorMessage);
         setErrorInfo({
-          category: 'network_error',
+          unresolved: true, category: 'network_error',
           message: errorMessage,
           userMessage: 'M-Pesa could not confirm whether payment was sent.',
           suggestedAction: 'Ask the shop administrator to check the payment before retrying',
@@ -649,7 +666,7 @@ export function useMpesaPayment(
    */
   const retryPayment = useCallback(
     async (newPhoneNumber?: string) => {
-      if (!token || !transaction) {
+      if (!token || !transaction || status !== 'failed' || !errorInfo?.canRetry || errorInfo.unresolved) {
         setError('No transaction to retry');
         return;
       }
@@ -664,6 +681,7 @@ export function useMpesaPayment(
           `${config.apiUrl}/payments/mpesa/retry/${transaction.transactionId}`,
           {
             method: 'POST',
+            signal: AbortSignal.timeout(30000),
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${token}`,
@@ -684,14 +702,12 @@ export function useMpesaPayment(
         try {
           data = JSON.parse(text);
         } catch (parseError) {
-          console.error('Failed to parse retry response:', text.substring(0, 200));
+          console.error('Failed to parse retry response:');
           throw new Error('Invalid response from server');
         }
 
-        if (!response.ok || !data.success || !data.transactionId) {
-          const code = (data as any).errorCode;
-          const unresolved = response.status >= 500 || response.status === 408 ||
-            code === 'MPESA_OUTCOME_UNKNOWN' || (data.success && !data.transactionId);
+        if (!isPendingAttempt(response, data)) {
+          const unresolved = needsReview(response, data);
           const message = unresolved
             ? 'M-Pesa could not confirm whether payment was sent. Do not retry until it is checked.'
             : data.message || 'Failed to retry payment';
@@ -701,7 +717,7 @@ export function useMpesaPayment(
           setErrorInfo({
             category: 'system_error', message, userMessage: message,
             suggestedAction: unresolved ? 'Ask the shop administrator to check the payment' : 'Check the payment details',
-            canRetry: !unresolved,
+            unresolved, canRetry: !unresolved,
           });
           onError?.(message);
           return;
@@ -724,52 +740,31 @@ export function useMpesaPayment(
         );
 
         // Start countdown and polling
+        startPolling(data.transactionId, transaction.orderId, transaction.amount);
         startCountdown(data.expiresAt);
-        startPolling(data.transactionId);
       } catch {
         setStatus('failed');
         setPhase('failed');
         const message = 'M-Pesa could not confirm whether payment was sent.';
         setError(message);
         setErrorInfo({
-          category: 'network_error', message, userMessage: message,
+          unresolved: true, category: 'network_error', message, userMessage: message,
           suggestedAction: 'Ask the shop administrator to check the payment before retrying',
           canRetry: false,
         });
         onError?.(message);
       }
     },
-    [token, transaction, cleanup, startCountdown, startPolling, onError],
+    [token, transaction, status, errorInfo, cleanup, startCountdown, startPolling, onError],
   );
 
-  /**
-   * Cancel pending payment
-   */
+  // A sent STK prompt cannot be cancelled by dismissing a client modal.
+  // Keep the legacy hook interface read-only for older consumers.
   const cancelPayment = useCallback(async () => {
-    if (!token || !transaction) {
-      return;
+    if (status === 'pending' && transaction) {
+      await pollStatus(transaction.transactionId, transaction.orderId, transaction.amount);
     }
-
-    cleanup();
-
-    try {
-      await fetch(
-        `${config.apiUrl}/payments/mpesa/cancel/${transaction.transactionId}`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        },
-      );
-
-      setStatus('cancelled');
-    } catch (err: any) {
-      console.error('Error cancelling payment:', err);
-      // Still mark as cancelled locally
-      setStatus('cancelled');
-    }
-  }, [token, transaction, cleanup]);
+  }, [status, transaction, pollStatus]);
 
   /**
    * Reset hook state
@@ -790,7 +785,7 @@ export function useMpesaPayment(
    */
   const queryStatus = useCallback(async () => {
     if (!token || !transaction) return;
-    await pollStatus(transaction.transactionId);
+    await pollStatus(transaction.transactionId, transaction.orderId, transaction.amount);
   }, [token, transaction, pollStatus]);
 
   // Update phase periodically when pending
@@ -821,7 +816,7 @@ export function useMpesaPayment(
   const isCompleted = status === 'completed';
   const isFailed = status === 'failed' || status === 'expired';
   const canRetry = status === 'failed' && errorInfo?.canRetry === true;
-  const canCancel = isPending || status === 'initiating';
+  const canCancel = false;
   const progress = calculateProgress();
   const phaseMessage = getPhaseMessage(phase);
 

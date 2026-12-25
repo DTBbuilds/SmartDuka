@@ -13,7 +13,7 @@ const ready = {
   canInitiate: true, environment: 'production', credentialStorageReady: true, encryptedCredentials: true,
 };
 
-async function exercise(browser, role, width) {
+async function exercise(browser, role, width, scenario = 'paid') {
   const user = { sub: '507f1f77bcf86cd799439012', email: 'pos@example.test', role, shopId, exp: Math.floor(Date.now()/1000)+7200 };
   const shop = { id: shopId, name: 'Fixture shop', status: 'active', currency: 'KES' };
   const token = 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify(user)).toString('base64url') + '.fixture';
@@ -27,7 +27,7 @@ async function exercise(browser, role, width) {
   }, { user, shop, token });
   const actions = [];
   let availability = { shopId, isConfigured: false, canInitiate: false, message: 'Fixture setup required' };
-  let reads = 0;
+  let reads = 0, polls = 0, orderReads = 0;
   const order = { _id: orderId, shopId, orderNumber: 'TEST-1', total: 120, subtotal: 120, tax: 0,
     payments: [{ method: 'mpesa', amount: 120, status: 'pending' }] };
   await context.route('**/*', async route => {
@@ -46,9 +46,20 @@ async function exercise(browser, role, width) {
     }
     if (path.endsWith('/payments/mpesa/config')) return send({ ...availability, credentialStorageReady: true });
     if (path.endsWith('/sales/checkout')) return send(order);
+    if (path.endsWith('/payments/mpesa/initiate') && scenario === 'unknown') {
+      return send({ success: false, transactionId, status: 'PENDING', errorCode: 'MPESA_OUTCOME_UNKNOWN' });
+    }
     if (path.endsWith('/payments/mpesa/initiate')) return send({ success: true, transactionId, status: 'PENDING',
       checkoutRequestId: 'fixture-checkout', expiresAt: new Date(Date.now()+120000).toISOString() });
-    if (path.endsWith('/payments/mpesa/status/' + transactionId)) return send({ transactionId, orderId, amount: 120, status: 'completed', timeRemaining: 0 });
+    if (path.endsWith('/payments/mpesa/status/' + transactionId)) {
+      polls++;
+      return send({ transactionId, orderId: scenario === 'wrong-order' ? product._id : orderId,
+        amount: 120, status: 'completed', timeRemaining: 0 });
+    }
+    if (path.endsWith('/sales/orders/' + orderId) && scenario !== 'paid') {
+      assert.equal(req.headers().authorization, 'Bearer ' + token);
+      if (++orderReads === 1) return send(order);
+    }
     if (path.endsWith('/sales/orders/' + orderId)) return send({ ...order, paymentStatus: 'paid', status: 'completed',
       payments: [{ method: 'mpesa', amount: 120, status: 'completed' }] });
     if (path.endsWith('/inventory/products')) return send([product]);
@@ -108,6 +119,33 @@ async function exercise(browser, role, width) {
     assert.equal(actions.length, 0);
     await refresh(ready);
     await phone.fill('0712345678');
+    if (scenario !== 'paid') {
+      await button('Send STK Push').click();
+      const leave = button('Leave order pending');
+      await leave.waitFor();
+      if (scenario === 'unknown') await page.getByText('Payment awaiting verification').waitFor();
+      if (scenario === 'wrong-order') {
+        await button('Check payment status').click();
+        assert.ok(polls > 0);
+      }
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('F2');
+      assert.equal(await button(/Try Again|Use Different Payment Method|Cancel Payment/).count(), 0);
+      await leave.click();
+      const check = button('Check order');
+      await check.waitFor();
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await check.waitFor();
+      await check.click();
+      await page.getByText('Payment is still pending', { exact: true }).waitFor();
+      await check.click();
+      await check.waitFor({ state: 'detached' });
+      assert.equal(orderReads, 2);
+      assert.deepEqual(actions.map(a => a.path.split('/').pop()), ['checkout', 'initiate']);
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('receipts-history-507f1f77bcf86cd799439011') || '[]').length), 0);
+      console.log('PASS isolated POS', role, width, scenario, 'no retry, retained after reload, read-only recheck');
+      return;
+    }
     const receipt = page.waitForResponse(r => r.url().endsWith('/sales/orders/' + orderId));
     await button('Send STK Push').click();
     await receipt;
@@ -134,6 +172,8 @@ async function main() {
   try {
     await exercise(browser, 'admin', 1366);
     await exercise(browser, 'cashier', 390);
+    await exercise(browser, 'cashier', 390, 'unknown');
+    await exercise(browser, 'cashier', 1366, 'wrong-order');
   } finally { await browser.close(); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
