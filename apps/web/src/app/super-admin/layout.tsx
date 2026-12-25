@@ -2,6 +2,7 @@
 import { SmartDukaLogo } from '@/components/brand/smartduka-logo';
 
 
+import { InboxNotificationBadge } from '@/components/inbox-notification-badge';
 import { SuperAdminGuard } from '@/components/super-admin-guard';
 import { SuperAdminMobileNav } from '@/components/super-admin-mobile-nav';
 import { useAuth } from '@/lib/auth-context';
@@ -74,11 +75,11 @@ export default function SuperAdminLayout({
               onClick={() => router.push('/super-admin/communications')}
             />
             <NavItem
-              icon={<MessageSquare className="h-5 w-5" />}
+              icon={<span className="relative shrink-0"><MessageSquare className="h-5 w-5" /><InboxNotificationBadge className="absolute -top-2 -right-3" /></span>}
               label="Support"
-              href="/super-admin/support"
+              href="/super-admin/inbox"
               open={sidebarOpen}
-              onClick={() => router.push('/super-admin/support')}
+              onClick={() => router.push('/super-admin/inbox')}
             />
             <NavItem
               icon={<Crown className="h-5 w-5" />}
@@ -123,7 +124,7 @@ export default function SuperAdminLayout({
         </aside>
 
         {/* Main Content - pt-16 on mobile for fixed header, no padding needed on desktop */}
-        <main className="flex-1 overflow-auto pt-16 md:pt-0">
+        <main className="flex-1 min-w-0 overflow-auto pt-16 md:pt-0">
           {children}
         </main>
 
