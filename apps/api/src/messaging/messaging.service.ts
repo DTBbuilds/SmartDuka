@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Conversation, ConversationDocument } from './schemas/conversation.schema';
@@ -18,6 +18,8 @@ export class MessagingService {
     userId: string,
     dto: CreateConversationDto,
   ): Promise<ConversationDocument> {
+    if (!Types.ObjectId.isValid(shopId) || !Types.ObjectId.isValid(userId)) throw new ForbiddenException('Shop account required');
+    if (!dto.subject?.trim() || !dto.initialMessage?.trim()) throw new BadRequestException('Subject and message required');
     const conversation = new this.conversationModel({
       shopId: new Types.ObjectId(shopId),
       adminUserId: new Types.ObjectId(userId),
@@ -25,7 +27,7 @@ export class MessagingService {
       type: dto.type || 'general',
       priority: dto.priority || 'normal',
       status: 'open',
-      unreadCountSuperAdmin: dto.initialMessage ? 1 : 0,
+      unreadCountSuperAdmin: 0,
     });
 
     const saved = await conversation.save();
@@ -48,6 +50,8 @@ export class MessagingService {
     senderType: 'admin' | 'super_admin',
     dto: SendMessageDto,
   ): Promise<MessageDocument> {
+    if (!Types.ObjectId.isValid(dto.conversationId) || !Types.ObjectId.isValid(senderId)) throw new BadRequestException('Invalid message identity');
+    if (!dto.content?.trim()) throw new BadRequestException('Message required');
     const conversation = await this.conversationModel.findById(dto.conversationId);
     if (!conversation) {
       throw new NotFoundException('Conversation not found');
@@ -58,6 +62,7 @@ export class MessagingService {
       throw new ForbiddenException('Access denied to this conversation');
     }
 
+    if (conversation.status === 'closed') throw new BadRequestException('This ticket is closed');
     const message = new this.messageModel({
       conversationId: new Types.ObjectId(dto.conversationId),
       senderId: new Types.ObjectId(senderId),
@@ -65,6 +70,7 @@ export class MessagingService {
       content: dto.content,
       attachments: dto.attachments || [],
       status: 'sent',
+      supportEmailState: 'queued',
     });
 
     const saved = await message.save();
@@ -74,7 +80,7 @@ export class MessagingService {
       lastMessageId: saved._id,
       lastMessageAt: new Date(),
       lastMessagePreview: dto.content.substring(0, 100),
-      status: conversation.status === 'resolved' ? 'open' : conversation.status,
+      status: senderType === 'admin' && ['resolved', 'pending'].includes(conversation.status) ? 'open' : conversation.status,
     };
 
     // Increment unread count for the other party
@@ -149,7 +155,7 @@ export class MessagingService {
     }
 
     // Verify access
-    if (userType === 'admin' && shopId && conversation.shopId.toString() !== shopId) {
+    if (userType === 'admin' && (!shopId || conversation.shopId.toString() !== shopId)) {
       throw new ForbiddenException('Access denied');
     }
 
@@ -181,12 +187,14 @@ export class MessagingService {
     conversationId: string,
     userId: string,
     userType: 'admin' | 'super_admin',
+    shopId?: string,
   ) {
     const conversation = await this.conversationModel.findById(conversationId);
     if (!conversation) {
       throw new NotFoundException('Conversation not found');
     }
 
+    if (userType === 'admin' && (!shopId || conversation.shopId.toString() !== shopId)) throw new ForbiddenException('Access denied');
     // Mark all unread messages from the other party as read
     const otherSenderType = userType === 'admin' ? 'super_admin' : 'admin';
     await this.messageModel.updateMany(
@@ -239,6 +247,7 @@ export class MessagingService {
 
   // Get unread counts
   async getUnreadCount(userId: string, userType: 'admin' | 'super_admin', shopId?: string) {
+    if (userType === 'admin' && !shopId) throw new ForbiddenException('Shop account required');
     if (userType === 'admin' && shopId) {
       const result = await this.conversationModel.aggregate([
         { $match: { shopId: new Types.ObjectId(shopId) } },
