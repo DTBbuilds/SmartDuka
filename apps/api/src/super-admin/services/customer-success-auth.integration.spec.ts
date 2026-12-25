@@ -79,7 +79,7 @@ describe('customer success authenticated HTTP acceptance', () => {
   });
   it.each(['admin', 'cashier', 'branch_admin'])('denies %s both super-admin evidence routes', async role => {
     await request(app.getHttpServer()).get(base).set('Authorization', auth(token(role))).expect(403);
-    await request(app.getHttpServer()).get(base + '/' + b).set('Authorization', auth(token(role))).expect(403);
+    await request(app.getHttpServer()).get(base + '/' + String(b)).set('Authorization', auth(token(role))).expect(403);
   });
   it('returns only qualifying evidence and no contact fields to a signed super-admin session', async () => {
     const res = await request(app.getHttpServer()).get(base).set('Authorization', auth(token('super_admin'))).expect(200);
@@ -89,10 +89,10 @@ describe('customer success authenticated HTTP acceptance', () => {
     expect(res.body.rows.find((r: any) => r.shopId === String(b))).toMatchObject({ saleReadyProduct: true, paidSale: true, stage: 'selling_recent_activity' });
     expect(JSON.stringify(res.body)).not.toContain('@example.test');
     expect(JSON.stringify(res.body)).not.toContain('+6140000');
-    await request(app.getHttpServer()).get(base + '/' + deleted).set('Authorization', auth(token('super_admin'))).expect(404);
+    await request(app.getHttpServer()).get(base + '/' + String(deleted)).set('Authorization', auth(token('super_admin'))).expect(404);
   });
   it('binds the owner guide to JWT shop rather than a requested foreign shop', async () => {
-    const res = await request(app.getHttpServer()).get('/api/v1/shops/setup-journey?shopId=' + b).set('Authorization', auth(token('admin'))).expect(200);
+    const res = await request(app.getHttpServer()).get('/api/v1/shops/setup-journey?shopId=' + String(b)).set('Authorization', auth(token('admin'))).expect(200);
     expect(res.body).toMatchObject({ approved: true, product: false, paidSale: false });
     const other = await request(app.getHttpServer()).get('/api/v1/shops/setup-journey').set('Authorization', auth(token('admin', String(b)))).expect(200);
     expect(other.body).toMatchObject({ approved: true, product: true, paidSale: true });
