@@ -27,13 +27,27 @@ export const settingsIssues: Record<SettingsFailure, PosIssue> = {
   unavailable: { title: 'Couldn’t load shop settings', message: 'Check your connection and retry here. Your cart is unchanged.' },
 };
 
+export type PosStockIssue = { productId: string; requested: number; available: number };
+
+export function readPosStockIssues(input: unknown): PosStockIssue[] {
+  if (!Array.isArray(input)) return [];
+  return input.filter((line): line is PosStockIssue =>
+    line && typeof line.productId === 'string' && Number.isFinite(line.requested) && line.requested >= 1 &&
+    Number.isFinite(line.available) && line.available >= 0 && line.available < line.requested
+  );
+}
+
 export class PosCheckoutError extends Error {
+  readonly stockFailure: boolean;
+  readonly stockIssues: PosStockIssue[];
   readonly issue: PosIssue;
   readonly taxFailure: SettingsFailure | null;
-  constructor(readonly status: number, body?: { message?: unknown; code?: unknown }) {
+  constructor(readonly status: number, body?: { message?: unknown; code?: unknown; stockIssues?: unknown }) {
     super('Checkout request was rejected');
     const legacy = typeof body?.message === 'string' ? body.message : '';
     const code = body?.code;
+    this.stockFailure = (status === 400 || status === 409) && (code === 'POS_STOCK_CHANGED' || /^(Insufficient stock|Product not found or unavailable)/.test(legacy));
+    this.stockIssues = this.stockFailure ? readPosStockIssues(body?.stockIssues) : [];
     this.taxFailure = code === 'POS_TAX_REVIEW' || legacy.startsWith('Shop tax settings require review') ? 'invalid'
       : code === 'POS_TAX_UNAVAILABLE' || legacy.startsWith('Shop tax settings unavailable') ? 'unavailable' : null;
     if (this.taxFailure) this.issue = settingsIssues[this.taxFailure];
@@ -41,7 +55,7 @@ export class PosCheckoutError extends Error {
     else if (status === 403) this.issue = settingsIssues.access;
     else if (code === 'POS_QUOTE_CHANGED' || legacy.startsWith('Checkout quote mismatch')) {
       this.issue = { title: 'The checkout total changed', message: 'Review the latest prices and tax, then restart checkout with the updated total.' };
-    } else if (code === 'POS_STOCK_CHANGED' || /^(Insufficient stock|Product not found or unavailable)/.test(legacy)) {
+    } else if (this.stockFailure) {
       this.issue = { title: 'Stock changed', message: 'Check the available stock and update the quantities in your cart before trying again.' };
     } else if (status === 429) {
       this.issue = { title: 'Too many checkout attempts', message: 'Wait a moment and check Orders before trying again.' };

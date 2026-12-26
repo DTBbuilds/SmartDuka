@@ -80,7 +80,7 @@ export function POSProductsListView({
   }
 
   return (
-    <div className={`${maxHeight} overflow-y-auto overscroll-contain rounded-lg bg-slate-50 dark:bg-slate-950/50`}>
+    <div className={`${maxHeight} overflow-y-auto overscroll-contain pb-24 lg:pb-0 rounded-lg bg-slate-50 dark:bg-slate-950/50`}>
       {/* Mobile: Grid view for better tap targets */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-2 p-2 lg:p-0 lg:gap-0">
         {products.map((product) => {
@@ -94,75 +94,34 @@ export function POSProductsListView({
           const wasJustAdded = recentlyAdded.has(product._id);
 
           return (
-            <div key={product._id}>
-              {/* Mobile Card View (< lg) */}
+            <div key={product._id} className="min-w-0">
+              {/* Give price, stock and the add control separate rows at phone widths. */}
               <button
-                onClick={() => !isOutOfStock && handleAddToCart(product)}
+                type="button"
+                onClick={() => handleAddToCart(product)}
                 disabled={isOutOfStock}
-                className={`lg:hidden w-full text-left rounded-xl border-2 p-3 transition-all duration-200 active:scale-[0.97] ${
-                  isOutOfStock 
-                    ? 'opacity-50 bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 cursor-not-allowed' 
-                    : wasJustAdded
-                    ? 'bg-green-50 dark:bg-green-950/30 border-green-400 dark:border-green-600 shadow-md'
-                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-primary/50 hover:shadow-md active:bg-primary/5'
-                }`}
+                aria-label={isOutOfStock ? `${product.name}: no more available` : `Add ${product.name}`}
+                data-pos-product-card
+                className={`lg:hidden group flex h-full w-full min-w-0 flex-col gap-2 rounded-xl border bg-card p-2.5 text-left shadow-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary sm:p-3 ${wasJustAdded ? 'border-emerald-500/60' : 'border-border hover:border-primary/50'}`}
               >
-                {/* Product Image + Name */}
-                <div className="flex items-start gap-2 mb-2">
-                  {product.image ? (
-                    <img
-                      src={product.image}
-                      alt={product.name}
-                      className="w-10 h-10 rounded-lg object-cover flex-shrink-0 bg-muted"
-                      loading="lazy"
-                    />
-                  ) : (
-                    <div className="w-10 h-10 rounded-lg bg-muted flex items-center justify-center flex-shrink-0">
-                      <Package className="h-4 w-4 text-muted-foreground" />
-                    </div>
-                  )}
-                  <h4 className="font-semibold text-sm leading-tight line-clamp-2">
-                    {product.name}
-                  </h4>
-                </div>
-                
-                {/* Price & Stock Row */}
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-base text-primary">
-                    {formatCurrency(product.price)}
+                <div className="flex min-w-0 items-start gap-2">
+                  <span className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg bg-muted sm:size-10">
+                    {product.image ? <img src={product.image} alt="" className="size-full object-cover" loading="lazy" />
+                      : <Package aria-hidden="true" className="size-4 text-muted-foreground" />}
                   </span>
-                  
-                  <div className="flex items-center gap-2">
-                    {/* Stock Badge - Shows available stock with cart indicator */}
-                    <span className={`text-xs font-medium px-2 py-0.5 rounded-full transition-all ${
-                      isOutOfStock
-                        ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-400'
-                        : isLowStock
-                        ? 'bg-yellow-100 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-400'
-                        : 'bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-400'
-                    }`}>
-                      {isOutOfStock ? 'Out' : availableStock}
-                      {inCart > 0 && !isOutOfStock && (
-                        <span className="ml-1 opacity-60">(-{inCart})</span>
-                      )}
-                    </span>
-                    
-                    {/* Add Icon */}
-                    <div className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${
-                      isOutOfStock 
-                        ? 'bg-slate-200 dark:bg-slate-700' 
-                        : wasJustAdded
-                        ? 'bg-green-500 text-white'
-                        : 'bg-primary text-primary-foreground'
-                    }`}>
-                      {wasJustAdded ? (
-                        <Check className="h-4 w-4 animate-in zoom-in duration-200" />
-                      ) : (
-                        <Plus className="h-4 w-4" />
-                      )}
-                    </div>
-                  </div>
+                  <span className="min-w-0 break-words text-sm font-semibold leading-tight">{product.name}</span>
                 </div>
+                <span className="mt-auto text-sm font-bold tabular-nums text-foreground [overflow-wrap:anywhere] sm:text-base">
+                  {formatCurrency(product.price)}
+                </span>
+                <span className={`flex flex-wrap gap-x-1.5 gap-y-0.5 text-[11px] leading-tight ${isLowStock ? 'text-amber-700 dark:text-amber-300' : 'text-muted-foreground'}`}>
+                  <span>{isOutOfStock ? (inCart ? 'None left' : 'Out of stock') : `${availableStock} left`}</span>
+                  {inCart > 0 && <span className="font-semibold">· {inCart} in cart</span>}
+                </span>
+                <span data-pos-add-control className={`flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg px-1 text-sm font-semibold ${isOutOfStock ? 'bg-muted text-muted-foreground' : wasJustAdded ? 'bg-emerald-600 text-white' : 'bg-primary text-primary-foreground group-active:brightness-90'}`}>
+                  {wasJustAdded ? <Check aria-hidden="true" className="size-4 shrink-0" /> : !isOutOfStock && <Plus aria-hidden="true" className="size-4 shrink-0" />}
+                  {isOutOfStock ? 'Unavailable' : wasJustAdded ? 'Added' : 'Add'}
+                </span>
               </button>
 
               {/* Desktop List View (>= lg) */}
@@ -217,7 +176,7 @@ export function POSProductsListView({
                   onClick={() => handleAddToCart(product)}
                   disabled={isOutOfStock}
                   size="sm"
-                  variant={wasJustAdded ? 'default' : 'default'}
+                  variant="default"
                   className={`h-8 px-3 gap-1.5 transition-all ${
                     wasJustAdded ? 'bg-green-500 hover:bg-green-600' : ''
                   }`}

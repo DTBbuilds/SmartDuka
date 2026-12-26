@@ -350,43 +350,22 @@ describe('SalesService', () => {
     });
   });
 
-  describe('validateStockAvailability', () => {
-    it('should return valid for sufficient stock', async () => {
-      inventoryService.getProductById.mockResolvedValue({ stock: 100 });
-
-      const result = await (service as any).validateStockAvailability(
-        mockShopId,
-        [{ productId: 'prod1', name: 'Test', quantity: 5 }],
-      );
-
-      expect(result.isValid).toBe(true);
-      expect(result.errors).toHaveLength(0);
+  describe('checkout stock recovery', () => {
+    it('returns the server stock without creating a sale or taking inventory', async () => {
+      inventoryService.getProductById.mockResolvedValue({ stock: 1 });
+      await expect(service.checkout(mockShopId, mockUserId, mockBranchId, mockCheckoutDto)).rejects.toMatchObject({
+        response: { code: 'POS_STOCK_CHANGED', stockIssues: [{ productId: 'prod1', requested: 2, available: 1 }] },
+      });
+      expect(inventoryService.updateStock).not.toHaveBeenCalled();
+      expect(paymentTransactionService.createTransaction).not.toHaveBeenCalled();
     });
 
-    it('should return invalid for insufficient stock', async () => {
-      inventoryService.getProductById.mockResolvedValue({ stock: 2 });
-
-      const result = await (service as any).validateStockAvailability(
-        mockShopId,
-        [{ productId: 'prod1', name: 'Test Product', quantity: 5 }],
-      );
-
-      expect(result.isValid).toBe(false);
-      expect(result.errors).toContain(
-        'Test Product: Only 2 available, requested 5',
-      );
-    });
-
-    it('should return invalid for non-existent product', async () => {
+    it('reports unavailable lines with zero sellable units and no stock write', async () => {
       inventoryService.getProductById.mockResolvedValue(null);
-
-      const result = await (service as any).validateStockAvailability(
-        mockShopId,
-        [{ productId: 'nonexistent', name: 'Missing Product', quantity: 1 }],
-      );
-
-      expect(result.isValid).toBe(false);
-      expect(result.errors).toContain('Product "Missing Product" not found');
+      await expect(service.checkout(mockShopId, mockUserId, mockBranchId, mockCheckoutDto)).rejects.toMatchObject({
+        response: { code: 'POS_STOCK_CHANGED', stockIssues: [{ productId: 'prod1', requested: 2, available: 0 }] },
+      });
+      expect(inventoryService.updateStock).not.toHaveBeenCalled();
     });
   });
 });

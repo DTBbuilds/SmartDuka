@@ -620,7 +620,7 @@ describe('P0-3A checkout server authority', () => {
       await expect(service.checkout(SHOP, USER_A, undefined, {
         items: [{ productId: PRODUCT, name: 'X', quantity: 6, unitPrice: 100 }, { productId: PRODUCT, name: 'X', quantity: 6, unitPrice: 100 }],
         payments: [{method:'cash',amount:1392}],
-      })).rejects.toThrow('Insufficient stock');
+      })).rejects.toMatchObject({ response: { code: 'POS_STOCK_CHANGED', stockIssues: [{ productId: PRODUCT, requested: 12, available: 10 }] } });
       expect(orderCtorArgs).toHaveLength(0);
       expect(inventoryService.updateStock).not.toHaveBeenCalled();
     });

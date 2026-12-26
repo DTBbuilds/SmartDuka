@@ -442,6 +442,9 @@ export class InventoryService implements OnModuleInit {
         const branchStock = product.branchInventory?.[branchId]?.stock ?? 0;
         doc.stock = branchStock;
         doc._branchStock = branchStock; // Additional field for clarity
+        // POS can sell no more than the shared stock decremented at checkout.
+        // This is an availability cap; branch inventory records are unchanged.
+        doc.checkoutStock = Math.max(0, Math.min(branchStock, product.stock ?? 0));
         return doc as ProductDocument;
       });
     }
