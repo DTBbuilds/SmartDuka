@@ -44,6 +44,7 @@ interface POSCartCompactProps {
   selectedCustomer?: CustomerWithLoyalty | null;
   loyaltyPointsToRedeem?: number;
   onCustomerNameChange: (name: string) => void;
+  onCustomerOpenChange?: (open: boolean) => void;
   onSelectCustomer?: (customer: CustomerWithLoyalty | null) => void;
   onPointsRedemption?: (points: number) => void;
   onRemoveItem: (productId: string) => void;
@@ -68,6 +69,7 @@ export function POSCartCompact({
   loyaltyPointsToRedeem = 0,
   onCustomerNameChange,
   onSelectCustomer,
+  onCustomerOpenChange,
   onPointsRedemption,
   onRemoveItem,
   onCheckout,
@@ -79,7 +81,7 @@ export function POSCartCompact({
   const [showCustomerInfo, setShowCustomerInfo] = useState(false);
   
   // Calculate final total with loyalty discount
-  const finalTotal = total - loyaltyPointsToRedeem;
+  const finalTotal = Math.max(0, total - loyaltyPointsToRedeem);
 
   return (
     <div className="w-full flex flex-col overflow-hidden flex-shrink-0">
@@ -190,7 +192,7 @@ export function POSCartCompact({
           <Separator className="my-0.5" />
           <div className="flex justify-between text-xs font-bold bg-primary/5 p-1 rounded">
             <span>Total Due</span>
-            <span className="text-primary text-sm">{checkoutBlocked ? "Pending" : formatCurrency(total)}</span>
+            <span className="text-primary text-sm">{checkoutBlocked ? "Pending" : formatCurrency(finalTotal)}</span>
           </div>
         </div>
       )}
@@ -201,6 +203,8 @@ export function POSCartCompact({
           <CustomerSelect
             selectedCustomer={selectedCustomer || null}
             onSelectCustomer={onSelectCustomer}
+            onOpenChange={onCustomerOpenChange}
+              pointsToRedeem={loyaltyPointsToRedeem}
             onPointsRedemption={onPointsRedemption}
             cartTotal={total}
             className="w-full"
