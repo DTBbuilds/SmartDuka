@@ -1,7 +1,7 @@
 name: Isolated M-Pesa checkout
 on:
   pull_request:
-    branches: [main]
+    branches: [main, fix/sd-mpesa-pos-readiness]
     paths:
       - 'apps/api/src/payments/**'
       - 'apps/api/src/branches/**'
