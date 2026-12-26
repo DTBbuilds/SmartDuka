@@ -137,33 +137,27 @@ export class SalesService {
       stockItems.set(productId, { productId, name: item.name, quantity });
     }
 
-    // STEP 2: LOAD AUTHORITATIVE PRODUCT DATA (tenant-scoped via JWT shop)
-    // Product name/price/cost always come from the server, never the client.
+    // Resolve availability from the same shop-wide stock that sales deduct.
+    // The client receives only quantities for its own requested product IDs.
     const productMap = new Map<string, any>();
+    const stockIssues: Array<{ productId: string; requested: number; available: number }> = [];
+    let hasUnavailableProduct = false;
     for (const item of stockItems.values()) {
-      const product = await this.inventoryService.getProductById(
-        shopId,
-        item.productId,
-      );
-      if (!product || product.deletedAt != null || product.status === 'inactive') {
-        throw new BadRequestException(
-          `Product not found or unavailable: ${item.name || item.productId}`,
-        );
+      const product = await this.inventoryService.getProductById(shopId, item.productId);
+      const sellable = product && product.deletedAt == null && product.status !== 'inactive';
+      if (!sellable) hasUnavailableProduct = true;
+      const available = sellable && typeof product.stock === "number" && Number.isFinite(product.stock) ? Math.max(0, product.stock) : 0;
+      if (available < item.quantity) {
+        stockIssues.push({ productId: item.productId, requested: item.quantity, available });
       }
-      productMap.set(item.productId, product);
+      if (sellable) productMap.set(item.productId, product);
     }
-
-    // STEP 2a: VALIDATE STOCK AVAILABILITY (BEFORE creating order)
-    // This prevents overselling and ensures multi-tenant isolation
-    const stockValidation = await this.validateStockAvailability(
-      shopId,
-      [...stockItems.values()],
-      productMap,
-    );
-    if (!stockValidation.isValid) {
-      throw new BadRequestException(
-        { code: 'POS_STOCK_CHANGED', message: `Insufficient stock: ${stockValidation.errors.join('; ')}` },
-      );
+    if (stockIssues.length) {
+      throw new BadRequestException({
+        code: 'POS_STOCK_CHANGED',
+        message: hasUnavailableProduct ? 'Product not found or unavailable' : 'Insufficient stock: review the quantities in the cart.',
+        stockIssues,
+      });
     }
 
     // Tax comes only from the tenant's persisted settings. An outage is
@@ -841,61 +835,6 @@ export class SalesService {
         'This idempotency key was already used for a different checkout. Use a new key for a new checkout.',
       );
     }
-  }
-
-  /**
-   * VALIDATE STOCK AVAILABILITY
-   *
-   * Checks if all items have sufficient stock before checkout
-   * Multi-tenant safe: filters by shopId
-   *
-   * @param shopId - Shop ID for multi-tenant isolation
-   * @param items - Items to validate
-   * @param products - Optional pre-loaded tenant-scoped products (avoids re-fetch)
-   * @returns Validation result with errors if any
-   */
-  private async validateStockAvailability(
-    shopId: string,
-    items: Array<{ productId: string; name: string; quantity: number }>,
-    products?: Map<string, any>,
-  ): Promise<{ isValid: boolean; errors: string[] }> {
-    const errors: string[] = [];
-
-    for (const item of items) {
-      try {
-        // Use pre-loaded tenant-scoped product when provided, else fetch
-        const product =
-          products?.get(item.productId) ??
-          (await this.inventoryService.getProductById(shopId, item.productId));
-
-        if (!product) {
-          errors.push(`Product "${item.name}" not found`);
-          continue;
-        }
-
-        const currentStock = product.stock || 0;
-
-        // Check if product is out of stock
-        if (currentStock <= 0) {
-          errors.push(
-            `${item.name}: OUT OF STOCK - Cannot sell items with zero stock`,
-          );
-        } else if (currentStock < item.quantity) {
-          errors.push(
-            `${item.name}: Only ${currentStock} available, requested ${item.quantity}`,
-          );
-        }
-      } catch (error: any) {
-        errors.push(
-          `Error validating ${item.name}: ${error?.message || 'Unknown error'}`,
-        );
-      }
-    }
-
-    return {
-      isValid: errors.length === 0,
-      errors,
-    };
   }
 
   async listOrders(shopId: string, limit = 50): Promise<OrderDocument[]> {

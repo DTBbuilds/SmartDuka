@@ -8,6 +8,7 @@ on:
       - 'apps/api/src/messaging/**'
       - 'apps/api/src/support/**'
       - 'scripts/test-support-browser.cjs'
+      - 'scripts/test-pos-mobile-stock-browser.cjs'
       - '.github/workflows/support-browser.yml'
 
 permissions:
@@ -49,7 +50,9 @@ jobs:
             sleep 2
           done
           curl -fsS http://127.0.0.1:3000/ >/dev/null
-          NODE_PATH="$RUNNER_TEMP/support-browser/node_modules" node scripts/test-support-browser.cjs
+          export NODE_PATH="$RUNNER_TEMP/support-browser/node_modules"
+          node scripts/test-support-browser.cjs
+          node scripts/test-pos-mobile-stock-browser.cjs
       - name: Upload local server log
         if: always()
         uses: actions/upload-artifact@v4

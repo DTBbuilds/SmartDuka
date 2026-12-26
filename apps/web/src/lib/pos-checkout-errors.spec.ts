@@ -30,6 +30,17 @@ describe('POS checkout recovery', () => {
     expect(checkoutIssue(new PosCheckoutError(409, { message: 'Airtel reference already used' })).title).toBe('Sale not confirmed');
   });
 
+  test('stock rejections include valid cart limits without leaking an internal message', () => {
+    const issue = new PosCheckoutError(400, { code: 'POS_STOCK_CHANGED', message: 'private detail', stockIssues: [
+      { productId: 'p1', available: 2, requested: 3 },
+      { productId: 'invalid', available: -1, requested: 2 },
+      { productId: 'not-a-rejection', available: 4, requested: 2 },
+    ] });
+    expect(issue.stockIssues).toEqual([{ productId: 'p1', available: 2, requested: 3 }]);
+    expect(issue.issue.message).not.toContain('private detail');
+    expect(new PosCheckoutError(400, { message: 'Insufficient stock: private detail' }).stockFailure).toBe(true);
+  });
+
   test('only genuine cash transport failures are eligible for the offline queue', () => {
     expect(canQueueCashCheckout('cash', new PosCheckoutError(0))).toBe(true);
     expect(canQueueCashCheckout('cash', new PosCheckoutError(503))).toBe(true);

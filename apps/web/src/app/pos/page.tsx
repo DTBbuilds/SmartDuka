@@ -86,6 +86,7 @@ import { KeyboardShortcutsHelp } from "@/components/keyboard-shortcuts-help";
 import { useBarcodeScanner } from "@/hooks/use-barcode-scanner";
 import { smartCache } from "@/lib/smart-cache-manager";
 import { usePOSProducts } from "@/hooks/use-smart-cache";
+import { POSStockReview } from "@/components/pos-stock-review";
 import { POSCheckoutStatus } from "@/components/pos-checkout-status";
 import { canQueueCashCheckout, checkoutIssue, PosCheckoutError, PosSettingsError, readPosSettings, settingsIssues, type SettingsFailure } from "@/lib/pos-checkout-errors";
 import { validateCheckoutSession, probeSupportsQuoteIntegrity, type CheckoutQuote } from "@/lib/checkout-session";
@@ -150,6 +151,8 @@ function POSContent() {
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [checkoutMessage, setCheckoutMessage] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [stockReview, setStockReview] = useState<{ scope: string; limits: Record<string, number>; checking: boolean } | null>(null);
+  const [catalogueRevision, setCatalogueRevision] = useState(0);
   const [isCheckingOut, setIsCheckingOut] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const [isSyncingOffline, setIsSyncingOffline] = useState(false);
@@ -473,6 +476,10 @@ function POSContent() {
 
   // Get shopId from user context for multi-tenant isolation (moved up for receipts persistence)
   const shopId = user?.shopId || (shop as any)?._id || shop?.id || '';
+  const inventoryScope = `${shopId}:${currentBranch?._id ?? ''}`;
+  const currentInventoryScope = useRef(inventoryScope);
+  useEffect(() => { currentInventoryScope.current = inventoryScope; }, [inventoryScope]);
+  const currentStockReview = stockReview?.scope === inventoryScope ? stockReview : null;
   const activeSettings = settings && settings.shopId === shopId && settings.token === token && settings.request === settingsRequest ? settings : null;
   const shopSettings = activeSettings?.data ?? null;
   const settingsReady = !!shopSettings && !!token;
@@ -704,6 +711,7 @@ function POSContent() {
         setLoading(true);
         setError(null);
         const params = new URLSearchParams();
+        params.set("status", "active");
         if (q) params.set("q", q);
         if (tab !== "all") params.set("categoryId", tab);
         // Filter products by branch - each branch sees only its own products
@@ -714,7 +722,7 @@ function POSContent() {
         if (token) {
           headers.Authorization = `Bearer ${token}`;
         }
-        const res = await fetch(url, { signal: controller.signal, headers });
+        const res = await fetch(url, { signal: controller.signal, headers, cache: "no-store" });
         if (!res.ok) throw new Error(`Failed to load products (${res.status})`);
         const prodText = await res.text();
         const data = prodText ? JSON.parse(prodText) : [];
@@ -722,12 +730,13 @@ function POSContent() {
           _id: product._id ?? product.id,
           name: product.name,
           price: product.price ?? 0,
-          stock: product.stock,
+          stock: Number.isFinite(product.checkoutStock) ? product.checkoutStock : product.stock,
           categoryId: product.categoryId,
           updatedAt: product.updatedAt,
           barcode: product.barcode,
           image: product.image || undefined,
         }));
+        if (controller.signal.aborted) return;
         setProducts(normalized);
         // Cache products with shopId for multi-tenant isolation
         if (typeof window !== "undefined" && shopId) {
@@ -758,7 +767,7 @@ function POSContent() {
     };
     run();
     return () => controller.abort();
-  }, [q, tab, currentBranch?._id]);
+  }, [q, tab, currentBranch?._id, token, shopId, catalogueRevision]);
 
   // Tax is required. Business profile, Airtel readiness and capability probing
   // are separate and must never invalidate a good tax response.
@@ -927,6 +936,7 @@ function POSContent() {
       : round2(subtotalAfterDiscount + tax);
 
   const payable = round2(Math.max(0, total - loyaltyPointsToRedeem));
+  const unitsInCart = cartItems.reduce((count, item) => count + item.quantity, 0);
 
   // Create a map of productId -> quantity in cart for real-time stock display
   const cartQuantities = useMemo(() => {
@@ -937,16 +947,74 @@ function POSContent() {
     return quantities;
   }, [cartItems]);
 
-  // Create a map of productId -> total stock for mobile cart validation
+  // Keep server-rejected quantities even when a product is no longer in
+  // the current search/category. A later catalogue response can't override them.
   const productStocks = useMemo(() => {
-    const stocks: Record<string, number> = {};
-    products.forEach(product => {
+    const stocks: Record<string, number> = { ...currentStockReview?.limits };
+    for (const product of products) {
       if (product.stock !== undefined) {
-        stocks[product._id] = product.stock;
+        stocks[product._id] = Math.min(stocks[product._id] ?? Infinity, product.stock);
       }
-    });
+    }
     return stocks;
-  }, [products]);
+  }, [products, currentStockReview]);
+  const stockReviewLines = cartItems.flatMap(item => {
+    const available = productStocks[item.productId];
+    return available !== undefined && item.quantity > available ? [{ ...item, available: Math.floor(available) }] : [];
+  });
+  const stockCheckoutBlocked = stockReviewLines.length > 0 || !!currentStockReview?.checking;
+
+  const refreshCatalogue = () => setCatalogueRevision((revision) => revision + 1);
+
+  const reviewRejectedStock = (error: unknown) => {
+    if (!(error instanceof PosCheckoutError) || !error.stockFailure) return false;
+    const ids = new Set(cartItems.map(item => item.productId));
+    const limits = Object.fromEntries(error.stockIssues.filter(line => ids.has(line.productId))
+      .map(line => [line.productId, Math.floor(line.available)]));
+    setCheckoutError(null);
+    setFeedbackType(null);
+    setShowPaymentMethodModal(false);
+    setShowPaymentConfirmation(false);
+    setIsCheckoutMode(false);
+    setSelectedPaymentMethod(null);
+    setCheckoutQuote(null);
+    setShowMobileCart(window.innerWidth < 1024);
+    refreshCatalogue();
+
+    if (Object.keys(limits).length || !token) {
+      setStockReview({ scope: inventoryScope, limits, checking: false });
+      return true;
+    }
+
+    // Older API releases send no line data. Refresh the cart by ID rather
+    // than relying on products in the current page or current search.
+    setStockReview({ scope: inventoryScope, limits, checking: true });
+    void (async () => {
+      const cart = cartItems.slice(0, 40);
+      let found = false;
+      for (let i = 0; i < cart.length; i += 5) {
+        await Promise.all(cart.slice(i, i + 5).map(async (item) => {
+          try {
+            const response = await fetch(`${config.apiUrl}/inventory/products/${encodeURIComponent(item.productId)}`, {
+              headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
+              signal: AbortSignal.timeout(5000),
+            });
+            if (!response.ok) return;
+            const product = await response.json();
+            const cap = !product || product.deletedAt != null || product.status === 'inactive' ? 0 : product.stock;
+            if (Number.isFinite(cap) && cap >= 0) {
+              limits[item.productId] = Math.floor(cap);
+              if (item.quantity > cap) found = true;
+            }
+          } catch { /* Never replace an unknown quantity with guessed stock. */ }
+        }));
+      }
+      if (currentInventoryScope.current !== inventoryScope) return;
+      setStockReview({ scope: inventoryScope, limits, checking: false });
+      if (!found) setCheckoutError('Stock could not be confirmed for this sale. Review the cart and try again.');
+    })();
+    return true;
+  };
 
   const handleAddToCart = useCallback((product: Product, options?: { fromBarcode?: boolean; showFeedback?: boolean }) => {
     const { fromBarcode = false, showFeedback = true } = options || {};
@@ -956,7 +1024,7 @@ function POSContent() {
       // Check current quantity in cart
       const existingItem = prev.find((item) => item.productId === product._id);
       const currentInCart = existingItem?.quantity || 0;
-      const availableStock = (product.stock ?? 0) - currentInCart;
+      const availableStock = Math.min(product.stock ?? 0, productStocks[product._id] ?? Infinity) - currentInCart;
       
       if (availableStock <= 0) {
         // Schedule toast outside of setState to avoid state update during render
@@ -995,7 +1063,7 @@ function POSContent() {
         },
       ];
     });
-  }, [toast]);
+  }, [toast, productStocks]);
 
   const handleBarcodeScanned = useCallback(async (barcode: string) => {
     const parsedCode = parsePOSScanPayload(barcode);
@@ -1139,7 +1207,7 @@ function POSContent() {
       toast({ type: 'info', title: 'Cart is empty', message: 'Add items before checkout' });
       return false;
     }
-    if (!settingsReady) {
+    if (stockCheckoutBlocked || !settingsReady) {
       if (typeof window !== 'undefined' && window.innerWidth < 1024) setShowMobileCart(true);
       return false;
     }
@@ -1151,7 +1219,7 @@ function POSContent() {
     // POS-CURRENCY-CHECKOUT-P0: freeze the canonical quote for this checkout
     // session. Every later step validates against it.
     setCheckoutQuote({
-      itemCount: cartItems.reduce((sum, item) => sum + item.quantity, 0),
+      itemCount: unitsInCart,
       total: payable,
       currency: shop?.currency,
     });
@@ -1224,7 +1292,9 @@ function POSContent() {
     }
 
     if (!res.ok) {
-      throw new PosCheckoutError(res.status, order);
+      const problem = new PosCheckoutError(res.status, order);
+      reviewRejectedStock(problem);
+      throw problem;
     }
 
     const orderId = order._id || order.id;
@@ -1359,10 +1429,10 @@ function POSContent() {
         setFeedbackType(null);
       } catch (err: any) {
         setIsCheckingOut(false);
-        setFeedbackType('error');
-        const issue = checkoutIssue(err);
-        setFeedbackMessage(issue.message);
-        toast({ type: 'error', ...issue });
+        if (reviewRejectedStock(err)) return;
+        setCheckoutError(checkoutIssue(err).message);
+        setFeedbackType(null);
+        setShowMobileCart(window.innerWidth < 1024);
       }
     } else if (paymentMethod === 'card' || paymentMethod === 'stripe') {
       // P0-10D: the canonical pending order AND the Stripe PaymentIntent
@@ -1512,6 +1582,9 @@ function POSContent() {
     
     toast({ type: 'success', title: 'Payment successful', message: providerRef ? `${methodLabel} reference: ${providerRef}` : `${methodLabel} payment confirmed` });
     
+    // Refresh server stock after a recorded sale, never double-decrement locally.
+    refreshCatalogue();
+    setStockReview(null);
     // Reset cart quickly — receipt modal is already visible
     setTimeout(() => {
       setShowSuccessAnimation(false);
@@ -1556,7 +1629,7 @@ function POSContent() {
       // queued, or cleared unless the checkout session is internally
       // consistent.
       const verdict = validateCheckoutSession({
-        cartItemsCount: cartItems.length,
+        cartItemsCount: unitsInCart,
         cartTotal: payable,
         quote: checkoutQuote,
       });
@@ -1755,6 +1828,8 @@ function POSContent() {
       // Show receipt preview instead of auto-printing
       setShowReceiptPreview(true);
       
+      refreshCatalogue();
+      setStockReview(null);
       // Reset cart quickly — receipt modal is already visible
       setTimeout(() => {
         setShowSuccessAnimation(false);
@@ -1784,6 +1859,7 @@ function POSContent() {
         toast({ type: 'error', title: 'Airtel receipt not confirmed', message });
         return;
       }
+      if (reviewRejectedStock(err)) return;
       setIsCheckoutMode(false);
       setShowPaymentConfirmation(false);
       setSelectedPaymentMethod(null);
@@ -1810,10 +1886,10 @@ function POSContent() {
         }
       }
       const issue = checkoutIssue(err);
-      setCheckoutError(issue.message);
-      setFeedbackType('error');
-      setFeedbackMessage(issue.message);
-      toast({ type: 'error', ...issue });
+      // One persistent cart notice, not competing overlays above and below.
+      if (!(err instanceof PosCheckoutError && err.taxFailure)) setCheckoutError(issue.message);
+      setFeedbackType(null);
+      setShowMobileCart(window.innerWidth < 1024);
     } finally {
       setIsCheckingOut(false);
     }
@@ -1854,13 +1930,9 @@ function POSContent() {
     }
     
     // Check if new quantity exceeds available stock
-    const product = products.find(p => p._id === productId);
-    if (product && product.stock !== undefined && quantity > product.stock) {
-      toast({ 
-        type: 'error', 
-        title: 'Insufficient stock', 
-        message: `Only ${product.stock} available` 
-      });
+    const stock = productStocks[productId];
+    if (stock !== undefined && quantity > stock) {
+      setCheckoutError(`Only ${stock} available. Choose a lower quantity.`);
       return;
     }
     
@@ -2029,6 +2101,14 @@ function POSContent() {
     enabled: !isCheckoutMode,
   });
 
+  const stockReviewPanel = <POSStockReview lines={stockReviewLines}
+    checking={currentStockReview?.checking}
+    onAdjust={(productId, available) => {
+      setCheckoutError(null);
+      setCartItems(items => available === 0 ? items.filter(item => item.productId !== productId)
+        : items.map(item => item.productId === productId ? { ...item, quantity: available } : item));
+    }} />;
+
   const checkoutStatus = !settingsReady ? <POSCheckoutStatus
     loading={!settingsFailure}
     issue={settingsFailure ? settingsIssues[settingsFailure] : undefined}
@@ -2038,7 +2118,7 @@ function POSContent() {
 
   return (
     <main className="bg-background flex flex-col min-h-screen">
-      <ToastContainer toasts={toasts} onDismiss={dismiss} />
+
       
       {/* Quantity Pad Modal */}
       <QuantityPadModal
@@ -2193,6 +2273,7 @@ function POSContent() {
           </div>
         </div>
       </header>
+      <ToastContainer toasts={toasts} onDismiss={dismiss} inlineOnMobile />
 
       {/* Scanner Bar removed - using modal-based BarcodeScannerZXing instead */}
 
@@ -2201,7 +2282,7 @@ function POSContent() {
       <div className="flex-1 w-full px-2 lg:px-4 py-2 lg:py-4 pb-24 lg:pb-4 overflow-hidden">
         <div className="grid gap-2 lg:gap-4 grid-cols-1 lg:grid-cols-[1fr_380px] xl:grid-cols-[1fr_420px] h-[calc(100vh-140px)] lg:h-[calc(100vh-100px)]">
           <section className="space-y-2 lg:space-y-3 overflow-hidden flex flex-col">
-            <Card className="border-dashed lg:border-solid flex-1 flex flex-col overflow-hidden">
+            <Card className="min-w-0 flex-1 overflow-hidden border-0 shadow-none flex flex-col lg:border lg:shadow-sm">
               <CardHeader className="p-2 lg:p-4 pb-0">
                 {/* Search Bar - Compact on mobile */}
                 <div className="flex items-center gap-2 rounded-full border bg-slate-50 dark:bg-slate-900/50 px-3 py-2">
@@ -2240,7 +2321,7 @@ function POSContent() {
                   {categoryTabs.map((category) => (
                     <TabsContent key={category.id} value={category.id} className="flex-1 overflow-hidden mt-0 lg:mt-2">
                       <POSProductsListView
-                        products={products}
+                        products={products.map(product => ({ ...product, stock: productStocks[product._id] ?? product.stock }))}
                         onAddToCart={handleAddToCart}
                         isLoading={loading}
                         error={error || undefined}
@@ -2273,6 +2354,7 @@ function POSContent() {
 
           {/* Cart section - Hidden on mobile, shown on desktop */}
           <section className="hidden lg:flex flex-col overflow-y-auto h-full gap-1">
+            {stockReviewPanel}
             {/* Cart Component - Fixed height, scrollable items */}
             <POSCartCompact
               cartItems={cartItems}
@@ -2285,7 +2367,7 @@ function POSContent() {
               checkoutMessage={checkoutMessage}
               checkoutError={checkoutError}
               checkoutStatus={checkoutStatus}
-              checkoutBlocked={!settingsReady}
+              checkoutBlocked={!settingsReady || stockCheckoutBlocked}
               formatCurrency={formatCurrency}
               shopSettings={shopSettings}
               selectedCustomer={selectedCustomer}
@@ -2534,7 +2616,9 @@ function POSContent() {
         onUpdateQuantity={handleUpdateQuantity}
         onCheckout={handleCheckout}
         checkoutStatus={checkoutStatus}
-        checkoutBlocked={!settingsReady}
+        stockReview={stockReviewPanel}
+        checkoutError={checkoutError}
+        checkoutBlocked={!settingsReady || stockCheckoutBlocked}
         selectedCustomer={selectedCustomer}
         loyaltyPointsToRedeem={loyaltyPointsToRedeem}
         onSelectCustomer={setSelectedCustomer}
@@ -2549,9 +2633,9 @@ function POSContent() {
 
       {/* Fixed Bottom Checkout Bar */}
       <POSCheckoutBar
-        cartItemsCount={cartItems.length}
+        cartItemsCount={unitsInCart}
         cartTotal={total}
-        checkoutBlocked={!settingsReady}
+        checkoutBlocked={!settingsReady || stockCheckoutBlocked}
         isCheckingOut={isCheckingOut}
         receiptsCount={receiptsHistory.length}
         onHoldSale={handleHoldSale}

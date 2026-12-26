@@ -173,13 +173,16 @@ export function POSCheckoutBar({
             onClick={() => handleButtonPress('mobile-checkout', onCheckout)}
             disabled={isCheckingOut}
             aria-label={checkoutBlocked ? "Review cart" : `Review cart: ${cartItemsCount} items totaling ${formatCurrency(cartTotal)}`}
-            className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-xl bg-primary px-4 text-primary-foreground shadow-sm disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            className="grid min-h-[56px] w-full grid-cols-[1fr_auto] items-center gap-2 rounded-xl bg-primary px-3 py-2 text-left text-primary-foreground shadow-sm disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <span className="flex min-w-0 items-center gap-2 text-sm font-bold">
               <ShoppingCart aria-hidden="true" className="h-5 w-5 shrink-0" />
-              {isCheckingOut ? 'Processing…' : `Review cart · ${cartItemsCount} item${cartItemsCount === 1 ? '' : 's'}`}
+              <span className="min-w-0 leading-tight">
+                {isCheckingOut ? 'Processing…' : 'Review cart'}
+                {!isCheckingOut && <span className="block text-[11px] font-medium opacity-90">{cartItemsCount} item{cartItemsCount === 1 ? '' : 's'}</span>}
+              </span>
             </span>
-            <span className="shrink-0 text-base font-bold tabular-nums">{checkoutBlocked ? "Total pending" : formatCurrency(cartTotal)}</span>
+            <span className="max-w-[44vw] text-right text-sm font-bold tabular-nums [overflow-wrap:anywhere]">{checkoutBlocked ? "Total pending" : formatCurrency(cartTotal)}</span>
           </button>
         </div>
       )}

@@ -36,6 +36,8 @@ interface POSMobileCartSheetProps {
   onUpdateQuantity: (productId: string, quantity: number) => void;
   onCheckout: () => boolean;
   checkoutStatus?: React.ReactNode;
+  stockReview?: React.ReactNode;
+  checkoutError?: string | null;
   checkoutBlocked?: boolean;
   onClearCart: () => void;
   /** Map of productId -> available stock for validation */
@@ -62,6 +64,8 @@ export function POSMobileCartSheet({
   onUpdateQuantity,
   onCheckout,
   checkoutStatus,
+  stockReview,
+  checkoutError,
   checkoutBlocked,
   onClearCart,
   productStocks = {},
@@ -87,7 +91,7 @@ export function POSMobileCartSheet({
       />
 
       {/* Sheet */}
-      <div className="fixed inset-x-0 bottom-0 z-50 lg:hidden bg-background rounded-t-3xl shadow-2xl max-h-[85vh] flex flex-col animate-in slide-in-from-bottom duration-300">
+      <div role="dialog" aria-label="Review cart" className="fixed inset-x-0 bottom-0 z-50 lg:hidden bg-background rounded-t-3xl shadow-2xl max-h-[87dvh] flex flex-col overflow-hidden animate-in slide-in-from-bottom duration-300">
         {/* Handle */}
         <div className="flex justify-center py-2">
           <div className="w-12 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600" />
@@ -115,14 +119,16 @@ export function POSMobileCartSheet({
                 Clear
               </Button>
             )}
-            <Button variant="ghost" size="icon" onClick={onClose}>
+            <Button variant="ghost" size="icon" aria-label="Close cart" onClick={onClose}>
               <X className="h-5 w-5" />
             </Button>
           </div>
         </div>
 
         {/* Cart Items */}
-        <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-3">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 sm:px-4">
+          {stockReview}
+          {checkoutError && <p role="alert" className="mb-2 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm font-medium text-foreground">{checkoutError}</p>}
           {cartItems.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
               <ShoppingCart className="h-12 w-12 mb-3 opacity-30" />
@@ -130,94 +136,39 @@ export function POSMobileCartSheet({
               <p className="text-xs mt-1">Tap products to add them</p>
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-2 pt-2">
               {cartItems.map((item) => {
                 const maxStock = productStocks[item.productId] ?? Infinity;
-                const isAtMaxStock = item.quantity >= maxStock;
-                const availableMore = maxStock - item.quantity;
-                
+                const canAdd = item.quantity < maxStock;
+                const lineTotal = (item.unitPrice - (item.discount ?? 0)) * item.quantity;
                 return (
-                <div
-                  key={item.productId}
-                  className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50"
-                >
-                  {/* Product Image */}
-                  {item.image ? (
-                    <img src={item.image} alt={item.name} className="w-11 h-11 rounded-lg object-cover flex-shrink-0 bg-muted" loading="lazy" />
-                  ) : (
-                    <div className="w-11 h-11 rounded-lg bg-muted flex items-center justify-center flex-shrink-0">
-                      <Package className="h-5 w-5 text-muted-foreground" />
-                    </div>
-                  )}
-                  {/* Item Info */}
-                  <div className="flex-1 min-w-0">
-                    <h4 className="font-medium text-sm truncate">{item.name}</h4>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm text-primary font-semibold">
-                        {formatCurrency(item.unitPrice)}
-                      </span>
-                      {item.discount && item.discount > 0 && (
-                        <span className="text-xs text-green-600">
-                          -{formatCurrency(item.discount)}
-                        </span>
-                      )}
-                      {/* Stock indicator */}
-                      {maxStock !== Infinity && (
-                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${
-                          availableMore <= 0 
-                            ? 'bg-red-100 text-red-600 dark:bg-red-950 dark:text-red-400'
-                            : availableMore <= 3
-                            ? 'bg-yellow-100 text-yellow-600 dark:bg-yellow-950 dark:text-yellow-400'
-                            : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
-                        }`}>
-                          {availableMore <= 0 ? 'Max' : `${availableMore} left`}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Quantity Controls */}
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => {
-                        if (item.quantity > 1) {
-                          onUpdateQuantity(item.productId, item.quantity - 1);
-                        } else {
-                          onRemoveItem(item.productId);
-                        }
-                      }}
-                      className="w-8 h-8 rounded-full bg-slate-200 dark:bg-slate-700 flex items-center justify-center active:scale-95 transition-transform"
-                    >
-                      {item.quantity === 1 ? (
-                        <Trash2 className="h-3.5 w-3.5 text-destructive" />
-                      ) : (
-                        <Minus className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                    <span className="w-8 text-center font-semibold text-sm">
-                      {item.quantity}
+                  <div key={item.productId} data-pos-cart-line className="grid min-w-0 grid-cols-[2.25rem_minmax(0,1fr)] gap-x-2.5 gap-y-2 rounded-xl border bg-card p-2.5">
+                    <span className="grid size-9 place-items-center overflow-hidden rounded-lg bg-muted">
+                      {item.image ? <img src={item.image} alt="" className="size-full object-cover" loading="lazy" />
+                        : <Package aria-hidden="true" className="size-4 text-muted-foreground" />}
                     </span>
-                    <button
-                      onClick={() => !isAtMaxStock && onUpdateQuantity(item.productId, item.quantity + 1)}
-                      disabled={isAtMaxStock}
-                      className={`w-8 h-8 rounded-full flex items-center justify-center active:scale-95 transition-all ${
-                        isAtMaxStock 
-                          ? 'bg-slate-200 dark:bg-slate-700 text-slate-400 cursor-not-allowed'
-                          : 'bg-primary text-primary-foreground'
-                      }`}
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="min-w-0">
+                      <h4 className="break-words text-sm font-semibold leading-tight">{item.name}</h4>
+                      <p className="mt-0.5 text-xs text-muted-foreground">{formatCurrency(item.unitPrice)} each</p>
+                    </div>
+                    <div className="col-span-2 flex min-w-0 flex-wrap items-center justify-between gap-2 border-t pt-2">
+                      <div className="flex shrink-0 items-center rounded-lg border bg-muted/40">
+                        <button type="button" aria-label={item.quantity === 1 ? `Remove ${item.name}` : `Decrease ${item.name}`}
+                          onClick={() => item.quantity === 1 ? onRemoveItem(item.productId) : onUpdateQuantity(item.productId, item.quantity - 1)}
+                          className="grid size-11 place-items-center rounded-l-lg text-foreground hover:bg-muted">
+                          {item.quantity === 1 ? <Trash2 aria-hidden="true" className="size-4" /> : <Minus aria-hidden="true" className="size-4" />}
+                        </button>
+                        <span data-pos-cart-quantity className="min-w-7 px-1 text-center text-sm font-bold tabular-nums">{item.quantity}</span>
+                        <button type="button" aria-label={`Increase ${item.name}`} disabled={!canAdd}
+                          onClick={() => onUpdateQuantity(item.productId, item.quantity + 1)}
+                          className="grid size-11 place-items-center rounded-r-lg text-foreground hover:bg-muted disabled:opacity-35">
+                          <Plus aria-hidden="true" className="size-4" />
+                        </button>
+                      </div>
+                      <p className="min-w-0 text-right text-sm font-bold tabular-nums [overflow-wrap:anywhere]">{formatCurrency(lineTotal)}</p>
+                    </div>
                   </div>
-
-                  {/* Line Total */}
-                  <div className="text-right min-w-[70px]">
-                    <p className="font-semibold text-sm">
-                      {formatCurrency(item.unitPrice * item.quantity - (item.discount || 0))}
-                    </p>
-                  </div>
-                </div>
-              );
+                );
               })}
             </div>
           )}
@@ -325,11 +276,11 @@ export function POSMobileCartSheet({
                 if (onCheckout()) onClose();
               }}
               disabled={isCheckingOut || checkoutBlocked || cartItems.length === 0}
-              className="w-full h-14 text-lg font-semibold gap-2"
+              className="min-h-12 w-full whitespace-normal text-base font-semibold gap-2"
               size="lg"
             >
               <ShoppingCart className="h-5 w-5" />
-              {isCheckingOut ? 'Processing...' : checkoutBlocked ? 'Checkout paused' : `Pay ${checkoutBlocked ? "Pending" : formatCurrency(total - loyaltyPointsToRedeem)}`}
+              {isCheckingOut ? 'Processing...' : checkoutBlocked ? 'Checkout paused' : `Pay ${formatCurrency(total - loyaltyPointsToRedeem)}`}
             </Button>
           </div>
         )}
