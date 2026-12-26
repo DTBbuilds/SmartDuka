@@ -47,7 +47,7 @@ async function run(browser, fixture) {
   const page=await context.newPage();
   try {
     await page.goto(origin+'/pos',{waitUntil:'domcontentloaded'});
-    await page.getByRole('button',{name:'Add '+product.name}).click({timeout:20000});
+    await page.getByRole('button',{name:width<1024 ? 'Add '+product.name : 'Add',exact:true}).click({timeout:20000});
     if(width<1024) {
       await page.getByRole('button',{name:/Review cart/}).click();
       await page.getByRole('button',{name:/^Pay /}).click();
