@@ -56,7 +56,8 @@ export class TransactionControlsService {
    * truths. Failed is terminal per the Daraja result-code flow; completed is
    * caught by the paid-order guard.
    */
-  private static readonly EXTERNAL_METHODS = new Set(['mpesa', 'stripe']);
+  private static readonly EXTERNAL_PAYMENT_METHODS = ['mpesa', 'stripe'] as const;
+  private static readonly EXTERNAL_METHODS = new Set<string>(TransactionControlsService.EXTERNAL_PAYMENT_METHODS);
 
   constructor(
     @InjectModel(Order.name) private orderModel: Model<OrderDocument>,
@@ -481,8 +482,8 @@ export class TransactionControlsService {
    * API calls are made from the void path.
    */
   private async assertNoUnresolvedExternalPayment(order: {
-    _id: unknown;
-    shopId: unknown;
+    _id: Types.ObjectId;
+    shopId: Types.ObjectId;
     payments?: { method: string; status?: string; amount: number }[];
   }): Promise<void> {
     const pendingEmbedded = (order.payments ?? []).some(
@@ -495,7 +496,7 @@ export class TransactionControlsService {
         shopId: order.shopId,
         orderId: order._id,
         paymentMethod: {
-          $in: [...TransactionControlsService.EXTERNAL_METHODS],
+          $in: [...TransactionControlsService.EXTERNAL_PAYMENT_METHODS],
         },
         status: { $in: ['pending', 'completed'] },
       })
@@ -612,7 +613,7 @@ export class TransactionControlsService {
                   $not: {
                     $elemMatch: {
                       method: {
-                        $in: [...TransactionControlsService.EXTERNAL_METHODS],
+                        $in: [...TransactionControlsService.EXTERNAL_PAYMENT_METHODS],
                       },
                       status: 'pending',
                     },
