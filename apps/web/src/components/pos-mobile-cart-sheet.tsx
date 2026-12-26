@@ -44,6 +44,7 @@ interface POSMobileCartSheetProps {
   productStocks?: Record<string, number>;
   selectedCustomer?: CustomerWithLoyalty | null;
   loyaltyPointsToRedeem?: number;
+  onCustomerOpenChange?: (open: boolean) => void;
   onSelectCustomer?: (customer: CustomerWithLoyalty | null) => void;
   onPointsRedemption?: (points: number) => void;
   formatCurrency?: (value: number) => string;
@@ -72,6 +73,7 @@ export function POSMobileCartSheet({
   selectedCustomer,
   loyaltyPointsToRedeem = 0,
   onSelectCustomer,
+  onCustomerOpenChange,
   onPointsRedemption,
   formatCurrency: formatCurrencyProp,
 }: POSMobileCartSheetProps) {
@@ -180,6 +182,8 @@ export function POSMobileCartSheet({
             <CustomerSelect
               selectedCustomer={selectedCustomer || null}
               onSelectCustomer={onSelectCustomer}
+              onOpenChange={onCustomerOpenChange}
+              pointsToRedeem={loyaltyPointsToRedeem}
               onPointsRedemption={onPointsRedemption}
               cartTotal={total}
               className="w-full"
@@ -265,7 +269,7 @@ export function POSMobileCartSheet({
               )}
               <div className="flex justify-between font-bold text-lg pt-2 border-t">
                 <span>Total</span>
-                <span className="text-primary">{checkoutBlocked ? "Pending" : formatCurrency(total - loyaltyPointsToRedeem)}</span>
+                <span className="text-primary">{checkoutBlocked ? "Pending" : formatCurrency(Math.max(0, total - loyaltyPointsToRedeem))}</span>
               </div>
             </div>
 
@@ -280,7 +284,7 @@ export function POSMobileCartSheet({
               size="lg"
             >
               <ShoppingCart className="h-5 w-5" />
-              {isCheckingOut ? 'Processing...' : checkoutBlocked ? 'Checkout paused' : `Pay ${formatCurrency(total - loyaltyPointsToRedeem)}`}
+              {isCheckingOut ? 'Processing...' : checkoutBlocked ? 'Checkout paused' : `Pay ${formatCurrency(Math.max(0, total - loyaltyPointsToRedeem))}`}
             </Button>
           </div>
         )}
