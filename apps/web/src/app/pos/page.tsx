@@ -2179,7 +2179,7 @@ function POSContent() {
   /> : null;
 
   return (
-    <main className="bg-background flex flex-col min-h-screen">
+    <main className="bg-background flex flex-col min-h-screen lg:min-h-0 lg:h-[calc(100dvh-var(--admin-top,0px))]">
 
       
       {/* Quantity Pad Modal */}
@@ -2260,7 +2260,7 @@ function POSContent() {
       />
       
       {/* Header - Ultra compact on mobile */}
-      <header className="sticky top-16 lg:top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 py-1.5 lg:py-2">
+      <header className="shrink-0 sticky top-16 lg:top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 py-1.5 lg:py-2">
         <div className="w-full px-2 lg:px-4">
           <div className="flex items-center justify-between gap-2 text-xs">
             {/* Left: Shop name */}
@@ -2341,8 +2341,8 @@ function POSContent() {
 
       {/* Main content - Responsive grid (hidden during checkout) */}
       {!isCheckoutMode && (
-      <div className="flex-1 w-full px-2 lg:px-4 py-2 lg:py-4 pb-24 lg:pb-4 overflow-hidden">
-        <div className="grid gap-2 lg:gap-4 grid-cols-1 lg:grid-cols-[1fr_380px] xl:grid-cols-[1fr_420px] h-[calc(100vh-140px)] lg:h-[calc(100vh-100px)]">
+      <div className="flex-1 min-h-0 w-full px-2 lg:px-4 py-2 lg:py-3 pb-24 lg:pb-3 overflow-hidden">
+        <div className="grid gap-2 lg:gap-4 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_420px] lg:grid-rows-[minmax(0,1fr)] h-[calc(100vh-140px)] lg:h-full">
           <section className="space-y-2 lg:space-y-3 overflow-hidden flex flex-col">
             <Card className="min-w-0 flex-1 overflow-hidden border-0 shadow-none flex flex-col lg:border lg:shadow-sm">
               <CardHeader className="p-2 lg:p-4 pb-0">
@@ -2707,7 +2707,7 @@ function POSContent() {
         productStocks={productStocks}
       />
 
-      {/* Fixed Bottom Checkout Bar */}
+      {/* Desktop actions occupy their own flex row. Only the mobile summary floats. */}
       <POSCheckoutBar
         cartItemsCount={unitsInCart}
         cartTotal={total}
