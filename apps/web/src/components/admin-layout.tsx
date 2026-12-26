@@ -23,36 +23,30 @@ interface AdminLayoutProps {
 
 export function AdminLayout({ children }: AdminLayoutProps) {
   const pathname = usePathname();
-  const { user, isDemoMode, isShopPending, loading } = useAuth();
+  const { user, isDemoMode, loading } = useAuth();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
-  // Sync with localStorage and listen for sidebar toggle events
+  // The sidebar and content offset must change together, including across tabs.
   useEffect(() => {
-    const saved = localStorage.getItem('smartduka:sidebar-collapsed');
-    if (saved !== null) {
-      setSidebarCollapsed(JSON.parse(saved));
-    }
-
-    // Listen for storage changes (cross-tab)
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === 'smartduka:sidebar-collapsed' && e.newValue) {
-        setSidebarCollapsed(JSON.parse(e.newValue));
-      }
+    const key = 'smartduka:sidebar-collapsed';
+    const sync = () => {
+      try { setSidebarCollapsed(localStorage.getItem(key) === 'true'); }
+      catch { /* Keep the in-memory preference if storage is unavailable. */ }
     };
-
-    // Listen for custom sidebar toggle event (same-tab)
-    const handleSidebarToggle = (e: CustomEvent<boolean>) => {
-      setSidebarCollapsed(e.detail);
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === key || event.key === null) sync();
     };
-
+    sync();
     window.addEventListener('storage', handleStorage);
-    window.addEventListener('sidebar-toggle', handleSidebarToggle as EventListener);
-
-    return () => {
-      window.removeEventListener('storage', handleStorage);
-      window.removeEventListener('sidebar-toggle', handleSidebarToggle as EventListener);
-    };
+    return () => window.removeEventListener('storage', handleStorage);
   }, []);
+
+  function toggleSidebar() {
+    const next = !sidebarCollapsed;
+    setSidebarCollapsed(next);
+    try { localStorage.setItem('smartduka:sidebar-collapsed', String(next)); }
+    catch { /* The toggle still works for this session. */ }
+  }
 
   // Check if current route is a public route (no sidebar)
   const isPublicRoute = PUBLIC_ROUTES.some(route => pathname?.startsWith(route));
@@ -84,7 +78,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
   return (
     <div className="min-h-screen bg-background">
       {/* Desktop Sidebar */}
-      <AdminSidebar />
+      <AdminSidebar isCollapsed={sidebarCollapsed} onToggle={toggleSidebar} />
 
       {/* Mobile Navigation */}
       <AdminMobileNav />
@@ -92,9 +86,8 @@ export function AdminLayout({ children }: AdminLayoutProps) {
       {/* Main Content Area */}
       <main
         className={cn(
-          'min-h-screen transition-all duration-300 ease-in-out',
-          'lg:ml-64', // Default expanded width
-          sidebarCollapsed && 'lg:ml-16', // Collapsed width
+          'min-h-screen motion-safe:transition-[margin-left] duration-200',
+          sidebarCollapsed ? 'lg:ml-16' : 'lg:ml-64',
           'pt-16 lg:pt-0', // Top padding for mobile nav
           isDemoMode && 'pt-28 lg:pt-12 lg:[--admin-top:3rem]' // Extra padding for demo banner
         )}

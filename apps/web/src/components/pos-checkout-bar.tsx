@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '@smartduka/ui';
 import { Pause, X, Percent, Plus, ShoppingCart, Receipt, QrCode, Trash2, Tag, ScanLine, History } from 'lucide-react';
 import { cn } from '@smartduka/ui';
@@ -8,6 +8,7 @@ import { cn } from '@smartduka/ui';
 interface POSCheckoutBarProps {
   cartItemsCount: number;
   cartTotal?: number;
+  shortcutsEnabled?: boolean;
   checkoutBlocked?: boolean;
   isCheckingOut: boolean;
   receiptsCount?: number;
@@ -25,6 +26,7 @@ export function POSCheckoutBar({
   cartItemsCount,
   cartTotal = 0,
   checkoutBlocked,
+  shortcutsEnabled = true,
   isCheckingOut,
   receiptsCount = 0,
   onHoldSale,
@@ -36,6 +38,26 @@ export function POSCheckoutBar({
   onOpenReceiptsHistory,
   formatCurrency = (v) => `KSh ${v.toLocaleString()}`,
 }: POSCheckoutBarProps) {
+  const toolbar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    function handleFunctionKey(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.isComposing) return;
+      const key = event.key && event.key !== 'Unidentified' ? event.key : event.code;
+      if (!/^F[234578]$/.test(key)) return;
+      const root = toolbar.current;
+      if (!root || !root.getClientRects().length) return;
+      const button = root.querySelector<HTMLButtonElement>(`button[aria-keyshortcuts="${key}"]`);
+      if (!button) return;
+      // Reserve plain F-keys on desktop, including F5 while a sale is in progress.
+      event.preventDefault();
+      if (!shortcutsEnabled || isCheckingOut || event.repeat || button.disabled) return;
+      if (document.querySelector('[role="dialog"]:not([data-state="closed"]), [role="alertdialog"], dialog[open]')) return;
+      button.click();
+    }
+    window.addEventListener('keydown', handleFunctionKey, true);
+    return () => window.removeEventListener('keydown', handleFunctionKey, true);
+  }, [shortcutsEnabled, isCheckingOut]);
+
   const [pressedButton, setPressedButton] = useState<string | null>(null);
 
   const handleButtonPress = (buttonId: string, callback: () => void) => {
@@ -47,7 +69,7 @@ export function POSCheckoutBar({
   return (
     <>
       {/* Desktop: reserve the actual toolbar height, including wrapped shortcuts */}
-      <div role="group" aria-label="Sale actions" className="hidden lg:block shrink-0 mt-auto border-t border-border bg-background">
+      <div ref={toolbar} role="group" aria-label="Sale actions" className="hidden lg:block shrink-0 mt-auto border-t border-border bg-background">
         <div className="max-w-full px-4 py-2.5 flex flex-wrap gap-2 items-center justify-between">
           {/* Left side - Action buttons */}
           <div className="flex gap-1.5 flex-wrap">
@@ -60,6 +82,7 @@ export function POSCheckoutBar({
                 "gap-1.5 h-9 transition-all duration-150 active:scale-95",
                 pressedButton === 'hold' && "scale-95 bg-yellow-100"
               )}
+              aria-keyshortcuts="F3"
               title="Hold current sale (F3)"
               aria-label="Hold current sale"
             >
@@ -77,6 +100,7 @@ export function POSCheckoutBar({
                 "gap-1.5 h-9 transition-all duration-150 active:scale-95 hover:bg-red-50 hover:text-red-600 hover:border-red-200",
                 pressedButton === 'clear' && "scale-95 bg-red-100"
               )}
+              aria-keyshortcuts="F4"
               title="Clear cart (F4)"
               aria-label="Clear cart"
             >
@@ -94,6 +118,7 @@ export function POSCheckoutBar({
                 "gap-1.5 h-9 transition-all duration-150 active:scale-95 hover:bg-green-50 hover:text-green-600 hover:border-green-200",
                 pressedButton === 'discount' && "scale-95 bg-green-100"
               )}
+              aria-keyshortcuts="F7"
               title="Apply discount (F7)"
               aria-label="Apply discount"
             >
@@ -110,6 +135,7 @@ export function POSCheckoutBar({
                 "gap-1.5 h-9 transition-all duration-150 active:scale-95 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200",
                 pressedButton === 'scanner' && "scale-95 bg-blue-100"
               )}
+              aria-keyshortcuts="F5"
               title="Open barcode scanner (F5)"
               aria-label="Open barcode scanner"
             >
@@ -129,6 +155,7 @@ export function POSCheckoutBar({
                 "gap-1.5 h-9 relative transition-all duration-150 active:scale-95",
                 pressedButton === 'receipts' && "scale-95"
               )}
+              aria-keyshortcuts="F8"
               title="View receipts history (F8)"
               aria-label={`View receipts history, ${receiptsCount} receipts`}
             >
@@ -150,6 +177,7 @@ export function POSCheckoutBar({
                 "gap-2 px-4 xl:px-6 h-11 transition-all duration-200 active:scale-95 shadow-sm hover:shadow-md",
                 pressedButton === 'checkout' && "scale-95"
               )}
+              aria-keyshortcuts="F2"
               title="Complete checkout (F2)"
               aria-label={checkoutBlocked ? "Checkout paused" : `Checkout ${cartItemsCount} items for ${formatCurrency(cartTotal)}`}
             >

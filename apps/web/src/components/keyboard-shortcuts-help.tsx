@@ -26,7 +26,11 @@ export function KeyboardShortcutsHelp({ isOpen, onClose }: KeyboardShortcutsHelp
     {
       title: 'Checkout & Cart',
       shortcuts: [
-        { key: 'Ctrl + Enter', description: 'Complete checkout' },
+        { key: 'F2', description: 'Open checkout' },
+        { key: 'F3', description: 'Hold current sale' },
+        { key: 'F4', description: 'Clear cart with confirmation' },
+        { key: 'F7', description: 'Discount first cart item' },
+        { key: 'Ctrl + Enter', description: 'Open checkout' },
         { key: 'Esc', description: 'Clear cart / Cancel' },
         { key: 'Ctrl + H', description: 'Hold current sale' },
         { key: 'Ctrl + N', description: 'New sale (clear cart)' },
@@ -55,14 +59,14 @@ export function KeyboardShortcutsHelp({ isOpen, onClose }: KeyboardShortcutsHelp
       shortcuts: [
         { key: '/', description: 'Focus search box' },
         { key: 'Ctrl + B', description: 'Open barcode scanner' },
-        { key: 'F2', description: 'Quick product lookup' },
+        { key: 'F5', description: 'Open barcode scanner' },
       ],
     },
     {
       title: 'Navigation',
       shortcuts: [
         { key: 'Ctrl + R', description: 'View receipts history' },
-        { key: 'Alt + H', description: 'View held sales' },
+        { key: 'F8', description: 'View receipts history' },
         { key: 'Ctrl + P', description: 'Print last receipt' },
         { key: 'Ctrl + Shift + S', description: 'Sync offline orders' },
         { key: '?', description: 'Show this help' },
