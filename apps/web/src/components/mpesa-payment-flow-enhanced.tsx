@@ -1,5 +1,6 @@
 'use client';
 
+import { OperationProgress } from "@/components/operation-progress";
 import { useState, useEffect } from 'react';
 import {
   Button,
@@ -153,7 +154,6 @@ export function MpesaPaymentFlowEnhanced({
     error,
     errorInfo,
     timeRemaining,
-    progress,
     phaseMessage,
     initiatePayment,
     retryPayment,
@@ -260,7 +260,7 @@ export function MpesaPaymentFlowEnhanced({
     switch (phase) {
       case 'sending_request':
         return {
-          icon: <Loader2 className="h-12 w-12 text-green-600 animate-spin" />,
+          icon: <Loader2 className="h-12 w-12 text-green-600 motion-safe:animate-spin" />,
           title: 'Sending Request',
           subtitle: 'Connecting to M-Pesa...',
           showProgress: true,
@@ -270,7 +270,7 @@ export function MpesaPaymentFlowEnhanced({
           icon: (
             <div className="relative">
               <Smartphone className="h-12 w-12 text-green-600" />
-              <div className="absolute -top-1 -right-1 h-4 w-4 bg-green-500 rounded-full animate-ping" />
+              <div className="absolute -top-1 -right-1 h-4 w-4 bg-green-500 rounded-full motion-safe:animate-ping" />
             </div>
           ),
           title: 'Check Your Phone',
@@ -291,21 +291,21 @@ export function MpesaPaymentFlowEnhanced({
         };
       case 'processing':
         return {
-          icon: <Loader2 className="h-12 w-12 text-blue-600 animate-spin" />,
+          icon: <Loader2 className="h-12 w-12 text-blue-600 motion-safe:animate-spin" />,
           title: 'Processing Payment',
           subtitle: 'M-Pesa is processing your payment...',
           showProgress: true,
         };
       case 'verifying':
         return {
-          icon: <CheckCircle2 className="h-12 w-12 text-blue-600 animate-pulse" />,
+          icon: <Loader2 className="h-12 w-12 text-blue-600 motion-safe:animate-spin" />,
           title: 'Verifying',
           subtitle: 'Confirming your payment...',
           showProgress: true,
         };
       default:
         return {
-          icon: <Smartphone className="h-12 w-12 text-green-600 animate-pulse" />,
+          icon: <Smartphone className="h-12 w-12 text-green-600 motion-safe:animate-pulse" />,
           title: 'Processing',
           subtitle: phaseMessage,
           showProgress: true,
@@ -406,7 +406,7 @@ export function MpesaPaymentFlowEnhanced({
               >
                 {isLoading ? (
                   <>
-                    <Loader2 className="h-5 w-5 mr-2 animate-spin" />
+                    <Loader2 className="h-5 w-5 mr-2 motion-safe:animate-spin" />
                     Sending...
                   </>
                 ) : (
@@ -456,20 +456,9 @@ export function MpesaPaymentFlowEnhanced({
                 <p className="text-muted-foreground">{phaseContent.subtitle}</p>
               </div>
 
-              {/* Progress Bar */}
               {phaseContent.showProgress && (
-                <div className="space-y-2">
-                  <div className="h-2 w-full bg-muted rounded-full overflow-hidden">
-                    <div 
-                      className="h-full bg-gradient-to-r from-green-500 to-blue-500 rounded-full transition-all duration-500"
-                      style={{ width: `${progress}%` }}
-                    />
-                  </div>
-                  <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>{phaseMessage}</span>
-                    <span>{progress}%</span>
-                  </div>
-                </div>
+                <OperationProgress label="Payment not yet confirmed" elapsed={false}
+                  hint="Wait for confirmation before starting another payment." />
               )}
 
               {/* Countdown Timer */}
@@ -478,7 +467,7 @@ export function MpesaPaymentFlowEnhanced({
                 <span className={`text-2xl font-mono font-bold ${timeRemaining < 30 ? 'text-red-500' : ''}`}>
                   {formatTime(timeRemaining)}
                 </span>
-                <span className="text-sm text-muted-foreground">remaining</span>
+                <span className="text-sm text-muted-foreground">left to check</span>
               </div>
 
               {/* Phase-specific Instructions */}
@@ -572,7 +561,7 @@ export function MpesaPaymentFlowEnhanced({
               {/* Success Animation */}
               <div className="flex justify-center">
                 <div className="h-28 w-28 rounded-full bg-gradient-to-br from-green-100 to-emerald-100 dark:from-green-900/30 dark:to-emerald-900/30 flex items-center justify-center">
-                  <div className="h-20 w-20 rounded-full bg-green-500 flex items-center justify-center animate-pulse">
+                  <div className="h-20 w-20 rounded-full bg-green-500 flex items-center justify-center motion-safe:animate-pulse">
                     <Check className="h-10 w-10 text-white" />
                   </div>
                 </div>
