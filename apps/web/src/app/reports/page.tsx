@@ -1,5 +1,6 @@
 'use client';
 
+import { OperationProgress } from "@/components/operation-progress";
 import { config } from '@/lib/config';
 import { useEffect, useState } from 'react';
 import {
@@ -87,7 +88,7 @@ function ReportsContent() {
         {loading ? (
           <Card>
             <CardContent className="py-8">
-              <p className="text-center text-muted-foreground">Loading...</p>
+              <OperationProgress label="Preparing sales report" />
             </CardContent>
           </Card>
         ) : sales ? (
