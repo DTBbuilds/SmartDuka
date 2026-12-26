@@ -1,5 +1,6 @@
 'use client';
 
+import { airtelCheckoutBlock, cardCheckoutBlock, mpesaCheckoutBlock, type AirtelCheckoutStatus, type MpesaCheckoutStatus, type PaymentBlock } from '@/lib/pos-payment-options';
 import { checkoutIssue, PosCheckoutError } from '@/lib/pos-checkout-errors';
 import { useState, useEffect } from 'react';
 import Image from 'next/image';
@@ -72,13 +73,6 @@ export const defaultPaymentOptions: PaymentOption[] = [
   },
 ];
 
-interface MpesaConfigStatus {
-  isConfigured: boolean;
-  isVerified: boolean;
-  isEnabled: boolean;
-  shortCode?: string;
-}
-
 interface PaymentMethodModalProps {
   isOpen: boolean;
   total: number;
@@ -86,10 +80,13 @@ interface PaymentMethodModalProps {
   customerName?: string;
   customerPhone?: string;
   paymentOptions?: PaymentOption[];
-  mpesaConfigStatus?: MpesaConfigStatus | null;
+  mpesaConfigStatus?: MpesaCheckoutStatus | null;
   stripeConnectReady?: boolean;
   shopCurrency?: string;
   airtelTill?: string;
+  airtelStatus: AirtelCheckoutStatus;
+  airtelRestriction?: string;
+  onRefreshMethods: () => void;
   onConfirm: (paymentMethod: string, amountTendered?: number, phoneNumber?: string) => void;
   onCancel: () => void;
   /**
@@ -143,16 +140,19 @@ export function PaymentMethodModal({
   stripeConnectReady,
   shopCurrency,
   airtelTill,
+  airtelStatus,
+  airtelRestriction,
+  onRefreshMethods,
   onConfirm,
   onCancel,
   onPrepareCardOrder,
 }: PaymentMethodModalProps) {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const currencyConfig = getCurrencyConfig(shopCurrency);
 
   // Filter payment options: hide M-Pesa/Send Money for non-KES shops
   const isKes = shopCurrency === 'KES';
-  const availableOptions = isKes && airtelTill
+  const availableOptions = isKes
     ? [...paymentOptions, { id: 'airtel_money', label: 'Airtel Money', icon: Smartphone, description: 'Pay the shop Till', primary: true }]
     : paymentOptions;
   const filteredPaymentOptions = availableOptions.filter(o => {
@@ -164,7 +164,7 @@ export function PaymentMethodModal({
   const [amountTendered, setAmountTendered] = useState<number>(0);
   const [phoneNumber, setPhoneNumber] = useState<string>(initialPhone || '');
   const [phoneError, setPhoneError] = useState<string>('');
-  const [step, setStep] = useState<'select' | 'cash-input' | 'mpesa-input' | 'card-input' | 'send-money-input' | 'airtel-input'>('select');
+  const [step, setStep] = useState<'select' | 'method-unavailable' | 'cash-input' | 'mpesa-input' | 'card-input' | 'send-money-input' | 'airtel-input'>('select');
   const [sendMoneyReference, setSendMoneyReference] = useState<string>('');
   const [sendMoneyConfirmed, setSendMoneyConfirmed] = useState<boolean>(false);
   
@@ -176,34 +176,31 @@ export function PaymentMethodModal({
 
   const formatCurrency = (value: number) => formatMoney(value, shopCurrency);
 
+  const blockFor = (methodId: string): PaymentBlock | null => {
+    if (methodId === 'mpesa') return mpesaCheckoutBlock(mpesaConfigStatus);
+    if (methodId === 'airtel_money') return airtelCheckoutBlock(airtelStatus, airtelRestriction);
+    if (methodId === 'stripe' || methodId === 'card') return cardCheckoutBlock(stripeConnectReady);
+    return null;
+  };
+  const selectedBlock = selectedMethod ? blockFor(selectedMethod) : null;
+  const blockedOption = filteredPaymentOptions.find(option => option.id === selectedMethod);
+
   const handleMethodSelect = async (methodId: string) => {
     setSelectedMethod(methodId);
+    if (blockFor(methodId)) {
+      setStep('method-unavailable');
+      return;
+    }
     
     if (methodId === 'cash') {
       // For cash, show amount input step
       setStep('cash-input');
       setAmountTendered(0);
     } else if (methodId === 'mpesa') {
-      // Check M-Pesa config status before proceeding
-      if (!mpesaConfigStatus?.isConfigured) {
-        setPhoneError('M-Pesa is not configured. Go to Settings → Payments → M-Pesa to set up your credentials.');
-        setStep('mpesa-input');
-        return;
-      }
-      if (!mpesaConfigStatus?.isEnabled) {
-        setPhoneError('M-Pesa payments are disabled. Enable M-Pesa in Settings → Payments.');
-        setStep('mpesa-input');
-        return;
-      }
-      if (!mpesaConfigStatus?.isVerified) {
-        setPhoneError('M-Pesa credentials not verified. Verify your credentials in Settings → Payments → M-Pesa.');
-        setStep('mpesa-input');
-        return;
-      }
-      // For M-Pesa, show phone input step
       setStep('mpesa-input');
       setPhoneError('');
-    } else if (methodId === 'airtel_money' && airtelTill) {
+    } else if (methodId === 'airtel_money') {
+      if (!airtelTill) return;
       setStep('airtel-input');
       setSendMoneyReference('');
       setSendMoneyConfirmed(false);
@@ -213,12 +210,6 @@ export function PaymentMethodModal({
       setSendMoneyReference('');
       setSendMoneyConfirmed(false);
     } else if (methodId === 'stripe' || methodId === 'card') {
-      // Block if Stripe Connect is not ready
-      if (stripeConnectReady === false) {
-        setStripeError('Card payments are not configured. Go to Settings → Card Payments to connect your Stripe account.');
-        setStep('card-input');
-        return;
-      }
       // Check minimum amount for card payments
       if (!checkCardMinimum(total, shopCurrency)) {
         setStripeError(`Amount too small for card payment. Minimum is ${formatCardMinimum(shopCurrency)}. Please use cash or M-Pesa for smaller amounts.`);
@@ -317,6 +308,7 @@ export function PaymentMethodModal({
   };
 
   const handleMpesaConfirm = () => {
+    if (mpesaCheckoutBlock(mpesaConfigStatus)) { setStep('method-unavailable'); return; }
     if (!phoneNumber.trim()) {
       setPhoneError('Please enter a phone number');
       return;
@@ -389,7 +381,7 @@ export function PaymentMethodModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={handleClose}>
-      <DialogContent className="max-w-sm p-0 overflow-hidden">
+      <DialogContent className="max-w-sm p-0 max-h-[calc(100dvh-1rem)] overflow-y-auto">
         {step === 'select' ? (
           <>
             {/* Header */}
@@ -405,13 +397,9 @@ export function PaymentMethodModal({
             <div className="p-4 space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 {primaryOptions.map((option) => {
-                  // Check if M-Pesa is not configured
-                  const isMpesaDisabled = option.id === 'mpesa' && (
-                    !mpesaConfigStatus?.isConfigured || 
-                    !mpesaConfigStatus?.isEnabled || 
-                    !mpesaConfigStatus?.isVerified
-                  );
-                  
+                  const block = blockFor(option.id);
+                  const isMpesaDisabled = Boolean(block);
+
                   return (
                     <button
                       key={option.id}
@@ -424,7 +412,7 @@ export function PaymentMethodModal({
                     >
                       {isMpesaDisabled && (
                         <div className="absolute -top-2 -right-2 bg-amber-500 text-white text-[10px] px-1.5 py-0.5 rounded-full font-medium">
-                          Setup
+                          {block?.tab ? 'Setup' : 'Unavailable'}
                         </div>
                       )}
                       {/* Branded logo or icon */}
@@ -448,7 +436,7 @@ export function PaymentMethodModal({
                       <div className="text-center">
                         <p className="font-semibold text-sm">{option.label}</p>
                         {isMpesaDisabled ? (
-                          <p className="text-xs text-amber-600 dark:text-amber-400">Not configured</p>
+                          <p className="text-xs text-amber-600 dark:text-amber-400">{block?.label}</p>
                         ) : option.description && (
                           <p className="text-xs text-muted-foreground">{option.description}</p>
                         )}
@@ -472,7 +460,8 @@ export function PaymentMethodModal({
 
                   <div className="grid grid-cols-2 gap-2">
                     {secondaryOptions.map((option) => {
-                      const isCardDisabled = (option.id === 'card' || option.id === 'stripe') && stripeConnectReady === false;
+                      const block = blockFor(option.id);
+                      const isCardDisabled = Boolean(block);
                       const isCard = option.id === 'card' || option.id === 'stripe';
                       return (
                         <button
@@ -485,7 +474,7 @@ export function PaymentMethodModal({
                           }`}
                         >
                           {isCardDisabled && (
-                            <span className="absolute -top-1.5 -right-1.5 bg-amber-500 text-white text-[9px] px-1.5 py-0.5 rounded-full font-medium">Setup</span>
+                            <span className="absolute -top-1.5 -right-1.5 bg-amber-500 text-white text-[9px] px-1.5 py-0.5 rounded-full font-medium">{block?.tab ? 'Setup' : 'Unavailable'}</span>
                           )}
                           {isCard ? (
                             <div className="flex items-center gap-1">
@@ -498,7 +487,7 @@ export function PaymentMethodModal({
                           <div className="text-left">
                             <span className="text-sm font-medium">{option.label}</span>
                             {isCardDisabled && (
-                              <p className="text-[10px] text-amber-600 dark:text-amber-400 leading-tight">Not configured</p>
+                              <p className="text-[10px] text-amber-600 dark:text-amber-400 leading-tight">{block?.label}</p>
                             )}
                           </div>
                         </button>
@@ -626,6 +615,33 @@ export function PaymentMethodModal({
               </Button>
             </div>
           </>
+        ) : step === 'method-unavailable' ? (
+          <>
+            <DialogHeader className="px-4 pt-4 pb-3 border-b">
+              <DialogTitle>{blockedOption?.label ?? 'Payment method'}</DialogTitle>
+              <DialogDescription>Review availability before starting a payment.</DialogDescription>
+            </DialogHeader>
+            <div className="p-4 space-y-4">
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
+                <p className="font-semibold">{selectedBlock?.label ?? 'Ready to recheck'}</p>
+                <p className="mt-1">{selectedBlock?.detail ?? 'Go back to select the payment method.'}</p>
+              </div>
+              {selectedBlock?.tab && (user?.role === 'admin' ? (
+                <>
+                  <Button asChild className="min-h-11 w-full">
+                    <a href={'/settings?tab=' + selectedBlock.tab} target="_blank" rel="noopener noreferrer">
+                      {selectedBlock.tab === 'mpesa' ? 'Configure M-Pesa' : selectedBlock.tab === 'airtel' ? 'Configure Airtel Money' : 'Configure Card Payments'}
+                    </a>
+                  </Button>
+                  <p className="text-xs text-muted-foreground">Settings opens in a new tab. Your cart stays here. Return and refresh payment options after saving.</p>
+                </>
+              ) : <p className="text-sm text-muted-foreground">Ask your shop admin to configure this payment method.</p>)}
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" className="min-h-11 flex-1" onClick={handleBack}>Back</Button>
+                <Button variant="outline" className="min-h-11 flex-1" onClick={() => { onRefreshMethods(); handleBack(); }}>Refresh payment options</Button>
+              </div>
+            </div>
+          </>
         ) : step === 'card-input' ? (
           <>
             {/* Card Payment Step */}
@@ -661,19 +677,10 @@ export function PaymentMethodModal({
                     <p className="text-sm font-medium">{stripeError}</p>
                   </div>
                   <div className="flex gap-2 w-full px-4">
-                    {stripeError?.toLowerCase().includes('not configured') ? (
-                      <Button
-                        variant="default"
-                        className="flex-1 bg-blue-600 hover:bg-blue-700"
-                        onClick={() => window.location.href = '/settings?tab=stripe'}
-                      >
-                        Configure Card Payments
-                      </Button>
-                    ) : (
-                      <Button variant="outline" className="flex-1" onClick={() => createStripePaymentIntent()}>
-                        Try Again
-                      </Button>
-                    )}
+                    <Button variant="outline" className="flex-1" onClick={() => {
+                      if (cardCheckoutBlock(stripeConnectReady)) setStep('method-unavailable');
+                      else void createStripePaymentIntent();
+                    }}>Try Again</Button>
                   </div>
                 </div>
               ) : (
@@ -728,6 +735,7 @@ export function PaymentMethodModal({
               </label>
               <Button className="w-full" disabled={!airtelTill || !sendMoneyConfirmed || !/^[A-Z0-9]{5,40}$/.test(sendMoneyReference.trim())}
                 onClick={() => {
+                  if (airtelCheckoutBlock(airtelStatus, airtelRestriction)) { setStep('method-unavailable'); return; }
                   if (!airtelTill || !sendMoneyConfirmed || !/^[A-Z0-9]{5,40}$/.test(sendMoneyReference.trim())) return;
                   onConfirm('airtel_money', total, sendMoneyReference.trim());
                   resetState();
@@ -845,51 +853,8 @@ export function PaymentMethodModal({
             </DialogHeader>
 
             <div className="p-4 space-y-4">
-              {/* M-Pesa Not Configured Warning - Block phone input */}
-              {(!mpesaConfigStatus?.isConfigured || !mpesaConfigStatus?.isEnabled || !mpesaConfigStatus?.isVerified) ? (
-                <div className="space-y-4">
-                  <div className="p-4 rounded-lg bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800">
-                    <div className="flex items-start gap-3">
-                      <div className="p-2 rounded-full bg-amber-100 dark:bg-amber-900/50">
-                        <X className="h-5 w-5 text-amber-600 dark:text-amber-400" />
-                      </div>
-                      <div>
-                        <p className="font-semibold text-amber-800 dark:text-amber-200">M-Pesa Not Available</p>
-                        <p className="text-sm text-amber-700 dark:text-amber-300 mt-1">
-                          {!mpesaConfigStatus?.isConfigured 
-                            ? 'M-Pesa has not been set up for this shop yet.'
-                            : !mpesaConfigStatus?.isEnabled
-                            ? 'M-Pesa payments are currently disabled.'
-                            : 'M-Pesa credentials have not been verified.'}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-lg bg-muted/50 border border-border">
-                    <p className="text-sm font-medium mb-2">To enable M-Pesa payments:</p>
-                    <ol className="text-xs text-muted-foreground space-y-1 list-decimal list-inside">
-                      <li>Go to <strong>Settings → Payments → M-Pesa</strong></li>
-                      <li>Enter your Safaricom Daraja API credentials</li>
-                      <li>Verify your credentials</li>
-                      <li>Enable M-Pesa payments</li>
-                    </ol>
-                  </div>
-
-                  <div className="flex gap-2">
-                    <Button variant="outline" className="flex-1" onClick={handleBack}>
-                      <ArrowRight className="h-4 w-4 mr-2 rotate-180" />
-                      Back
-                    </Button>
-                    <Button 
-                      variant="default" 
-                      className="flex-1 bg-amber-600 hover:bg-amber-700"
-                      onClick={() => window.location.href = '/settings?tab=mpesa'}
-                    >
-                      Configure M-Pesa
-                    </Button>
-                  </div>
-                </div>
+              {mpesaCheckoutBlock(mpesaConfigStatus) ? (
+                <Button variant="outline" onClick={() => setStep('method-unavailable')}>Review M-Pesa availability</Button>
               ) : (
                 <>
                   {/* Phone Number Input - Only show when M-Pesa is configured */}
