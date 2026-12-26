@@ -96,7 +96,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
           'lg:ml-64', // Default expanded width
           sidebarCollapsed && 'lg:ml-16', // Collapsed width
           'pt-16 lg:pt-0', // Top padding for mobile nav
-          isDemoMode && 'pt-28 lg:pt-12' // Extra padding for demo banner
+          isDemoMode && 'pt-28 lg:pt-12 lg:[--admin-top:3rem]' // Extra padding for demo banner
         )}
       >
         {children}
