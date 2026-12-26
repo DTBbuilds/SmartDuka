@@ -139,6 +139,8 @@ type PendingOrderRow = {
   items: CartItem[];
   total: number;
   customerName?: string;
+  customer?: CustomerWithLoyalty;
+  heldShopId?: string;
   notes?: string;
   // Full stored checkout payload — replayed as-is on manual retry so the
   // original idempotencyKey is preserved.
@@ -172,6 +174,7 @@ function POSContent() {
   const [isSyncingOffline, setIsSyncingOffline] = useState(false);
   const [customerName, setCustomerName] = useState("");
   const [orderNotes, setOrderNotes] = useState("");
+  const [customerDialogOpen, setCustomerDialogOpen] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerWithLoyalty | null>(null);
   const [loyaltyPointsToRedeem, setLoyaltyPointsToRedeem] = useState(0);
   const [cashierId, setCashierId] = useState("local-cashier");
@@ -269,7 +272,7 @@ function POSContent() {
   const [selectedCartIndex, setSelectedCartIndex] = useState<number>(-1);
 
   // Setup keyboard shortcuts
-  useKeyboardShortcuts([
+  useKeyboardShortcuts(customerDialogOpen ? [] : [
     // Core checkout operations
     {
       ...POS_SHORTCUTS.CHECKOUT,
@@ -1242,7 +1245,7 @@ function POSContent() {
   // Hardware barcode scanner integration - works without opening camera modal
   // Must be after handleBarcodeScanned is defined
   const hardwareScanner = useBarcodeScanner({
-    enabled: !isScannerOpen && !showPaymentMethodModal && !showMpesaFlow, // Disable when modals are open
+    enabled: !customerDialogOpen && !isScannerOpen && !showPaymentMethodModal && !showMpesaFlow, // Disable when modals are open
     onBarcodeScanned: handleBarcodeScanned,
     minLength: 4,
     maxLength: 50,
@@ -1252,6 +1255,7 @@ function POSContent() {
 
   // New checkout flow: clicking checkout opens payment method selection
   const handleCheckout = (): boolean => {
+    if (customerDialogOpen || isCheckingOut) return false;
     if (airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shopId) {
       setSelectedPaymentMethod('airtel_money');
       setShowPaymentConfirmation(true);
@@ -1584,7 +1588,7 @@ function POSContent() {
       amount: orderTotal,
       itemCount: cartItems.reduce((sum, item) => sum + item.quantity, 0),
       paymentMethod: methodLabel,
-      customerName: customerName || undefined,
+      customerName: selectedCustomer?.name || customerName || undefined,
       status: 'completed',
     };
 
@@ -1763,7 +1767,7 @@ function POSContent() {
         notes: orderNotes || undefined,
         customerId: selectedCustomer?._id || undefined,
         customerName: selectedCustomer?.name || customerName || undefined,
-        customerPhone: selectedCustomer?.phone || customerName || undefined,
+        customerPhone: selectedCustomer?.phone || undefined,
         loyaltyPointsToRedeem: loyaltyPointsToRedeem > 0 ? loyaltyPointsToRedeem : undefined,
         cashierId,
         cashierName,
@@ -1828,7 +1832,7 @@ function POSContent() {
         amount: order.total ?? total,
         itemCount: cartItems.reduce((sum, item) => sum + item.quantity, 0),
         paymentMethod: paymentMethodLabel,
-        customerName: customerName || undefined,
+        customerName: selectedCustomer?.name || customerName || undefined,
         status: 'completed',
       };
 
@@ -1972,13 +1976,31 @@ function POSContent() {
     setCheckoutStep(0);
     setSelectedPaymentMethod(null);
     setAmountTendered(0);
-    setOrderNotes("");
-    setCustomerName("");
-    setSelectedCustomer(null);
-    setLoyaltyPointsToRedeem(0);
+    // Cancelling payment keeps the customer and redemption with the cart.
     setFeedbackType(null);
     setShowSuccessAnimation(false);
     setCheckoutQuote(null);
+  };
+
+  useEffect(() => {
+    if (cartItems.length === 0) {
+      setSelectedCustomer(null);
+      setCustomerName('');
+      setLoyaltyPointsToRedeem(0);
+    }
+  }, [cartItems.length]);
+
+  useEffect(() => {
+    if (loyaltyPointsToRedeem > 0 && total <= loyaltyPointsToRedeem) {
+      setLoyaltyPointsToRedeem(0);
+      if (cartItems.length) toast({ type: 'info', title: 'Points reset', message: 'The cart total changed. Choose points again before checkout.' });
+    }
+  }, [total, loyaltyPointsToRedeem, cartItems.length, toast]);
+
+  const selectSaleCustomer = (customer: CustomerWithLoyalty | null) => {
+    setSelectedCustomer(customer);
+    setCustomerName('');
+    setLoyaltyPointsToRedeem(0);
   };
 
   const handleRemoveItem = (productId: string) => {
@@ -2036,7 +2058,9 @@ function POSContent() {
       createdAt: Date.now(),
       items: cartItems,
       total: total,
-      customerName: customerName || 'Walk-in',
+      customerName: selectedCustomer?.name || customerName || 'Walk-in',
+      customer: selectedCustomer ?? undefined,
+      heldShopId: shopId,
       notes: orderNotes || undefined,
     };
 
@@ -2054,7 +2078,7 @@ function POSContent() {
 
   const handleResumeSale = (saleId: number) => {
     const sale = heldSales.find((s) => s.id === saleId);
-    if (!sale) return;
+    if (!sale || sale.heldShopId !== shopId) return;
 
     if (cartItems.length > 0) {
       const confirmed = window.confirm(
@@ -2064,7 +2088,9 @@ function POSContent() {
     }
 
     setCartItems(sale.items);
-    setCustomerName(sale.customerName || '');
+    setCustomerName(sale.customer ? '' : sale.customerName || '');
+    setSelectedCustomer(sale.customer ?? null);
+    setLoyaltyPointsToRedeem(0);
     setOrderNotes(sale.notes || '');
     setHeldSales((prev) => prev.filter((s) => s.id !== saleId));
     
@@ -2161,7 +2187,7 @@ function POSContent() {
       }
     },
     onOpenScanner: () => setIsScannerOpen(true),
-    enabled: !isCheckoutMode,
+    enabled: !isCheckoutMode && !customerDialogOpen,
   });
 
   const stockReviewPanel = <POSStockReview lines={stockReviewLines}
@@ -2237,7 +2263,7 @@ function POSContent() {
           total: checkoutQuote.total,
           amountTendered: selectedPaymentMethod === 'cash' ? amountTendered : undefined,
           change: selectedPaymentMethod === 'cash' ? Math.max(0, amountTendered - checkoutQuote.total) : undefined,
-          customerName: customerName || undefined,
+          customerName: selectedCustomer?.name || customerName || undefined,
           itemCount: checkoutQuote.itemCount,
         } : null}
         isProcessing={isCheckingOut}
@@ -2459,7 +2485,8 @@ function POSContent() {
               selectedCustomer={selectedCustomer}
               loyaltyPointsToRedeem={loyaltyPointsToRedeem}
               onCustomerNameChange={setCustomerName}
-              onSelectCustomer={setSelectedCustomer}
+              onCustomerOpenChange={setCustomerDialogOpen}
+              onSelectCustomer={selectSaleCustomer}
               onPointsRedemption={setLoyaltyPointsToRedeem}
               onRemoveItem={handleRemoveItem}
               onCheckout={handleCheckout}
@@ -2638,7 +2665,7 @@ function POSContent() {
         isOpen={showPaymentMethodModal}
         total={checkoutQuote?.total ?? payable}
         itemCount={cartItems.reduce((sum, item) => sum + item.quantity, 0)}
-        customerName={customerName || undefined}
+        customerName={selectedCustomer?.name || customerName || undefined}
         mpesaConfigStatus={mpesaConfigStatus}
         stripeConnectReady={stripeConnectReady}
         airtelTill={airtelSetup && airtelSetup.shopId === airtelShopId && !pendingOrderId && !loyaltyPointsToRedeem &&
@@ -2660,7 +2687,7 @@ function POSContent() {
         orderId={pendingOrderId || ''}
         amount={mpesaAmount ?? total}
         formatCurrency={formatCurrency}
-        customerName={customerName || undefined}
+        customerName={selectedCustomer?.name || customerName || undefined}
         phoneNumber={mpesaPhoneNumber || undefined}
         onSuccess={handleMpesaSuccess}
         onCancel={handleMpesaCancel}
@@ -2698,11 +2725,14 @@ function POSContent() {
         checkoutBlocked={!settingsReady || stockCheckoutBlocked}
         selectedCustomer={selectedCustomer}
         loyaltyPointsToRedeem={loyaltyPointsToRedeem}
-        onSelectCustomer={setSelectedCustomer}
+        onCustomerOpenChange={setCustomerDialogOpen}
+        onSelectCustomer={selectSaleCustomer}
         onPointsRedemption={setLoyaltyPointsToRedeem}
         onClearCart={() => {
           setCartItems([]);
           setCustomerName('');
+          setSelectedCustomer(null);
+          setLoyaltyPointsToRedeem(0);
           toast({ type: 'info', title: 'Cart cleared' });
         }}
         productStocks={productStocks}
@@ -2711,7 +2741,7 @@ function POSContent() {
       {/* Desktop actions occupy their own flex row. Only the mobile summary floats. */}
       <POSCheckoutBar
         cartItemsCount={unitsInCart}
-        cartTotal={total}
+        cartTotal={payable}
         checkoutBlocked={!settingsReady || stockCheckoutBlocked}
         isCheckingOut={isCheckingOut}
         receiptsCount={receiptsHistory.length}
@@ -2752,3 +2782,4 @@ export default function POSPage() {
     </AuthGuard>
   );
 }
+
