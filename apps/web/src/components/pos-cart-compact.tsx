@@ -30,6 +30,9 @@ interface POSCartCompactProps {
   total: number;
   customerName: string;
   isCheckingOut: boolean;
+  settingsIssue?: string;
+  onRetrySettings?: () => void;
+  canResumePayment?: boolean;
   checkoutMessage: string | null;
   checkoutError: string | null;
   shopSettings?: {
@@ -57,6 +60,9 @@ export function POSCartCompact({
   total,
   customerName,
   isCheckingOut,
+  settingsIssue,
+  onRetrySettings,
+  canResumePayment = false,
   checkoutMessage,
   checkoutError,
   shopSettings,
@@ -186,7 +192,7 @@ export function POSCartCompact({
           <Separator className="my-0.5" />
           <div className="flex justify-between text-xs font-bold bg-primary/5 p-1 rounded">
             <span>Total Due</span>
-            <span className="text-primary text-sm">{formatCurrency(total)}</span>
+            <span className="text-primary text-sm">{settingsIssue ? "Pending verification" : formatCurrency(total)}</span>
           </div>
         </div>
       )}
@@ -246,14 +252,22 @@ export function POSCartCompact({
 
       {/* Checkout Button - Always at bottom */}
       {cartItems.length > 0 && (
-        <div className="flex-shrink-0 px-2 py-2">
+        <div className="flex-shrink-0 px-2 py-2 space-y-2">
+          {settingsIssue && (
+            <div role={onRetrySettings ? 'alert' : 'status'} className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-foreground space-y-2">
+              <p className="font-semibold">{onRetrySettings ? 'Checkout temporarily unavailable' : 'Preparing checkout'}</p>
+              <p className="text-xs">{settingsIssue}</p>
+              <p className="text-xs text-muted-foreground">Your cart stays here. Do not collect a new payment until checkout is ready.</p>
+              {onRetrySettings && <Button type="button" variant="outline" size="sm" onClick={onRetrySettings}>Retry settings</Button>}
+            </div>
+          )}
           <Button
             className="w-full h-10 text-sm font-semibold"
-            disabled={isCheckingOut}
+            disabled={isCheckingOut || (!!settingsIssue && !canResumePayment)}
             onClick={onCheckout}
             aria-label="Complete checkout"
           >
-            {isCheckingOut ? 'Processing…' : `Checkout • ${formatCurrency(finalTotal)}`}
+            {isCheckingOut ? 'Processing…' : canResumePayment ? 'Resume payment record' : settingsIssue ? 'Checkout unavailable' : `Checkout • ${formatCurrency(finalTotal)}`}
           </Button>
         </div>
       )}
