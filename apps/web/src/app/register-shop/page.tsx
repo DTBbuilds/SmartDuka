@@ -3,7 +3,7 @@
 import { SmartDukaLogo } from '@/components/brand/smartduka-logo';
 
 import { useState, useEffect, useRef, Suspense } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ShoppingCart, Eye, EyeOff, Store, User, ArrowRight, ArrowLeft, Building2, MapPin, Info, CheckCircle, Loader2, BarChart3, Users, Shield, Zap, Package, Crown, Sparkles, Check, Star, Mail, ShieldCheck, AlertCircle, ChevronDown, Search, Globe } from "lucide-react";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label } from "@smartduka/ui";
@@ -13,6 +13,7 @@ import { CURRENCY_OPTIONS, getDefaultCurrencyForCountry, SUPPORTED_COUNTRIES } f
 import { validatePhoneForCountry } from "@/lib/phone-validation";
 import { CartLoader } from "@/components/ui/cart-loader";
 import { ThemeToggleOutline } from "@/components/theme-toggle";
+import { RegistrationResultError, type RegistrationDestination } from '@/lib/registration-handoff';
 import { api } from "@/lib/api-client";
 
 // Subscription Plan Interface
@@ -321,7 +322,6 @@ function CountryDropdown({ value, onChange, countries }: CountryDropdownProps) {
 }
 
 function RegisterShopContent() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const { registerShop, registerShopWithGoogle, loginWithGoogle } = useAuth();
   // FREE_MODE: Skip plan selection — start at shop info (step 2)
@@ -396,6 +396,20 @@ function RegisterShopContent() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+
+  const registrationInFlight = useRef(false);
+  const [registrationExit, setRegistrationExit] = useState<{ destination: RegistrationDestination; confirmed: boolean } | null>(null);
+  const finish = (destination: RegistrationDestination) => {
+    setRegistrationExit({ destination, confirmed: true });
+    // A new document bypasses prefetched signed-out routes and uses the
+    // first-party cookie already written by AuthProvider. No form resubmission.
+    window.location.replace(destination);
+  };
+  const handleUnconfirmedRegistration = (error: unknown) => {
+    if (!(error instanceof RegistrationResultError) || error.outcome !== 'unconfirmed') return false;
+    setRegistrationExit({ destination: '/login', confirmed: false });
+    return true;
+  };
 
   // OTP verification state
   const [otpCode, setOtpCode] = useState(['', '', '', '', '', '']);
@@ -624,17 +638,21 @@ function RegisterShopContent() {
 
     // For Google flow, skip OTP (Google already verified email)
     if (isGoogleFlow && googleProfile) {
+      if (registrationInFlight.current) return;
+      registrationInFlight.current = true;
       setIsLoading(true);
       try {
         if (!onboardingProof) throw new Error('Google verification expired. Sign in with Google again.');
-        await registerShopWithGoogle(onboardingProof, {
+        const destination = await registerShopWithGoogle(onboardingProof, {
           shopName: shopData.shopName, businessType: shopData.businessType,
           country: shopData.country, county: shopData.county, city: shopData.city,
           address: shopData.address, description: shopData.description, taxSetup: registrationTax(),
           currency: shopData.currency, phone: adminData.phone,
         });
-        router.push("/onboarding");
+        finish(destination);
       } catch (err: any) {
+        if (handleUnconfirmedRegistration(err)) return;
+        registrationInFlight.current = false;
         setOnboardingProof('');
         setError((err.message || "Registration failed") + ' Please sign in with Google again before retrying.');
       } finally {
@@ -655,11 +673,13 @@ function RegisterShopContent() {
   };
 
   const handleVerifyAndRegister = async () => {
+    if (registrationInFlight.current) return;
     const code = otpCode.join('');
     if (code.length !== 6) {
       setOtpError('Please enter the full 6-digit code');
       return;
     }
+    registrationInFlight.current = true;
     setOtpLoading(true);
     setOtpError('');
     try {
@@ -668,12 +688,14 @@ function RegisterShopContent() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: adminData.email, code, type: 'registration' }),
+        signal: AbortSignal.timeout(15000),
       });
       const verifyData = await verifyRes.json();
       if (!verifyRes.ok) {
         setOtpError(verifyData.message || 'Invalid verification code');
         setOtpCode(['', '', '', '', '', '']);
         otpInputRefs.current[0]?.focus();
+        registrationInFlight.current = false;
         setOtpLoading(false);
         return;
       }
@@ -685,10 +707,11 @@ function RegisterShopContent() {
         subscriptionPlanCode: selectedPlan!.code,
         billingCycle: billingCycle,
       };
-      await registerShop(shopDataWithPlan, adminData);
-      router.push("/onboarding");
+      finish(await registerShop(shopDataWithPlan, adminData));
     } catch (err: any) {
-      setOtpError(err.message || 'Registration failed');
+      if (handleUnconfirmedRegistration(err)) return;
+      registrationInFlight.current = false;
+      setOtpError(err instanceof RegistrationResultError ? err.message : 'Couldn’t verify your code. Check your connection and try again.');
       setOtpLoading(false);
     }
   };
@@ -718,6 +741,26 @@ function RegisterShopContent() {
   };
 
   const passwordStrength = getPasswordStrength();
+
+  if (registrationExit) {
+    const { destination, confirmed } = registrationExit;
+    return <main className="grid min-h-[100dvh] place-items-center p-6">
+      <section className="w-full max-w-sm space-y-4 rounded-2xl border bg-card p-6 text-center">
+        <SmartDukaLogo size="lg" />
+        <div role="status">
+          <h1 className="text-xl font-semibold">{confirmed ? 'Shop created' : 'Registration not confirmed'}</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {confirmed && destination !== '/login' ? 'Your account is ready. Continue if your workspace doesn’t open automatically.'
+              : confirmed ? 'Your shop was created, but we couldn’t start your session. Sign in to open it.'
+              : 'Check whether your shop was created by signing in first. Don’t submit the registration again yet.'}
+          </p>
+        </div>
+        <a className="inline-flex rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground" href={destination}>
+          {destination === '/admin' ? 'Open dashboard' : destination === '/login' ? 'Go to sign in' : 'Open workspace status'}
+        </a>
+      </section>
+    </main>;
+  }
 
   return (
     <div className="min-h-[100dvh] bg-background lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">

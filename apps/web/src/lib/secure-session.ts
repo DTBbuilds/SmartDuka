@@ -63,6 +63,17 @@ export function storeToken(token: string, sessionId?: string, expiresIn?: number
   localStorage.setItem(SESSION_META_KEY, JSON.stringify(meta));
 }
 
+/** First-party route marker used by the Next.js proxy. The API continues
+ * to verify the session and authorize every protected request. */
+export function syncWorkspaceRoutingCookie(accessToken: string): void {
+  if (typeof window === 'undefined') return;
+  const cookieFlags = [
+    `smartduka_token=${accessToken}`, 'path=/', `max-age=${7 * 24 * 60 * 60}`, 'SameSite=Lax',
+  ];
+  if (window.location.protocol === 'https:') cookieFlags.push('Secure');
+  document.cookie = cookieFlags.join('; ');
+}
+
 /**
  * Store CSRF token (readable by JS for inclusion in headers)
  */
