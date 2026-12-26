@@ -22,7 +22,6 @@ import {
   Link as LinkIcon,
   Shield,
   Zap,
-  Lock,
 } from "lucide-react";
 import { config } from "@/lib/config";
 
@@ -58,6 +57,7 @@ export function StripeConnectSettings({
 }: StripeConnectSettingsProps) {
   const [status, setStatus] = useState<StripeConnectStatus | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [setupUnavailable, setSetupUnavailable] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   const [isDisconnecting, setIsDisconnecting] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -113,18 +113,23 @@ export function StripeConnectSettings({
         headers: { Authorization: `Bearer ${token}` },
       });
       const data = await res.json();
-      if (data.success && data.url) {
+      const reason = String(data?.message || data?.error || "");
+      if (/STRIPE_(CONNECT_CLIENT_ID|CONNECT_REDIRECT_URI|SECRET_KEY)|Stripe( Connect)? is not configured/i.test(reason)) {
+        setSetupUnavailable(true);
+        return;
+      }
+      if (res.ok && data?.success && data.url) {
         window.location.href = data.url;
       } else {
         onMessage({
           type: "error",
-          text: data.message || "Failed to generate Stripe authorization URL",
+          text: "Stripe setup could not start. Please try again or contact support.",
         });
       }
     } catch (err: any) {
       onMessage({
         type: "error",
-        text: err.message || "Failed to start Stripe connection",
+        text: "Could not reach Stripe setup. Check your connection and try again.",
       });
     } finally {
       setIsConnecting(false);
@@ -232,7 +237,7 @@ export function StripeConnectSettings({
       {/* ── Hero Card with Branding ── */}
       <Card className="overflow-hidden border-0 shadow-lg">
         {/* Purple gradient header */}
-        <div className="bg-gradient-to-r from-[#635BFF] via-[#7B73FF] to-[#A399FF] px-4 sm:px-6 py-6 sm:py-8">
+        <div className="bg-gradient-to-r from-[#635BFF] via-[#5146C7] to-[#483BB8] px-4 sm:px-6 py-6 sm:py-8">
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
             {/* Logo strip */}
             <div className="flex items-center gap-3 bg-white/95 rounded-xl px-4 py-2.5 shadow-md">
@@ -243,7 +248,7 @@ export function StripeConnectSettings({
             </div>
             <div className="flex-1">
               <h2 className="text-white text-lg sm:text-xl font-bold">Card Payment Configuration</h2>
-              <p className="text-purple-200 text-sm mt-0.5">Accept Visa, Mastercard & more via Stripe</p>
+              <p className="text-white text-sm mt-0.5">Accept Visa, Mastercard & more via Stripe</p>
             </div>
             {isConnected && (
               <div className="flex items-center gap-2">
@@ -263,24 +268,6 @@ export function StripeConnectSettings({
             )}
           </div>
 
-          {/* Accepted cards strip */}
-          {!isConnected && (
-            <div className="mt-5 flex items-center gap-2 text-purple-200 text-xs">
-              <span>Accept:</span>
-              <div className="flex items-center gap-2 bg-white/15 rounded-lg px-3 py-1.5">
-                <Image src="/images/payments/visa.svg" alt="Visa" width={40} height={14} className="h-3.5 w-auto brightness-0 invert" unoptimized />
-                <Image src="/images/payments/mastercard.svg" alt="Mastercard" width={28} height={18} className="h-4.5 w-auto" unoptimized />
-                <span className="text-white/80 text-[10px]">+ Apple Pay, Google Pay</span>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Trust / Security strip */}
-        <div className="bg-purple-50 dark:bg-purple-950/40 border-b border-purple-200 dark:border-purple-800 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-center gap-3 sm:gap-6 text-xs text-purple-700 dark:text-purple-400">
-          <span className="flex items-center gap-1"><Lock className="h-3.5 w-3.5" /> 256-bit SSL</span>
-          <span className="flex items-center gap-1"><Shield className="h-3.5 w-3.5" /> PCI DSS Level 1</span>
-          <span className="flex items-center gap-1"><CheckCircle className="h-3.5 w-3.5" /> Stripe Certified</span>
         </div>
       </Card>
 
@@ -327,9 +314,11 @@ export function StripeConnectSettings({
                 <CreditCard className="h-5 w-5 text-muted-foreground" />
               </div>
               <div>
-                <h3 className="font-semibold text-sm">Not Connected</h3>
+                <h3 className="font-semibold text-sm" role="status">{setupUnavailable ? "Card setup unavailable" : "Not connected"}</h3>
                 <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-                  Connect your Stripe account to start accepting card payments. Setup takes less than 5 minutes.
+                  {setupUnavailable
+                    ? "SmartDuka needs to finish setting up Stripe. Contact SmartDuka support or use another enabled payment method."
+                    : "Connect your Stripe account to start accepting card payments."}
                 </p>
               </div>
             </div>
@@ -398,9 +387,9 @@ export function StripeConnectSettings({
                 </Button>
               </>
             ) : (
-              <Button onClick={handleConnect} disabled={isConnecting} size="lg" className="bg-[#635BFF] hover:bg-[#5349E0] text-white shadow-lg shadow-[#635BFF]/25">
+              <Button onClick={handleConnect} disabled={isConnecting || setupUnavailable} size="lg" className="bg-[#635BFF] hover:bg-[#5349E0] text-white shadow-lg shadow-[#635BFF]/25">
                 {isConnecting ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <LinkIcon className="h-4 w-4 mr-2" />}
-                Connect Stripe Account
+                {setupUnavailable ? "Setup unavailable" : isConnecting ? "Opening Stripe…" : "Connect Stripe Account"}
               </Button>
             )}
           </div>

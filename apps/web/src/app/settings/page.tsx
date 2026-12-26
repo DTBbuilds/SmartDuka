@@ -1,5 +1,6 @@
 "use client";
 
+import { airtelShopScope } from "@/lib/airtel-shop-scope";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
@@ -43,6 +44,7 @@ export default function SettingsPage() {
   }, [searchParams]);
 
   // Settings navigation items - M-Pesa only for KES shops
+  const airtelShopId = airtelShopScope(user?.shopId, shop);
   const isKes = shop?.currency === 'KES';
   const settingsNavItems = [
     { id: 'shop', label: 'Shop Settings', icon: Store, description: 'Business information' },
@@ -613,11 +615,19 @@ export default function SettingsPage() {
         </TabsContent>
         )}
 
-        {isKes && shop?.id && token && (
-          <TabsContent value="airtel">
-            <AirtelTillSettings shopId={shop.id} token={token} />
-          </TabsContent>
-        )}
+        <TabsContent value="airtel">
+          {isKes && airtelShopId && token && user?.role === 'admin' ? (
+            <AirtelTillSettings key={airtelShopId} shopId={airtelShopId} token={token} />
+          ) : (
+            <Card><CardContent className="space-y-3 pt-6">
+              <h2 className="font-semibold">Airtel Money setup</h2>
+              <p role="alert">{!token || !airtelShopId || !shop?.currency
+                ? 'We could not confirm your shop. Sign in again with your shop admin account.'
+                : !isKes ? 'Airtel Money is available for shops using KES.' : 'Ask a shop admin to configure the Airtel Till.'}</p>
+              <Button variant="outline" onClick={() => setActiveTab('shop')}>View shop settings</Button>
+            </CardContent></Card>
+          )}
+        </TabsContent>
 
         <TabsContent value="stripe">
           <StripeConnectSettings

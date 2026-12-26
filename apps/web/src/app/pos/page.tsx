@@ -1,5 +1,6 @@
 "use client";
 
+import { airtelShopScope } from "@/lib/airtel-shop-scope";
 import {
   Badge,
   Button,
@@ -138,6 +139,8 @@ type PendingOrderRow = {
   items: CartItem[];
   total: number;
   customerName?: string;
+  customer?: CustomerWithLoyalty;
+  heldShopId?: string;
   notes?: string;
   // Full stored checkout payload — replayed as-is on manual retry so the
   // original idempotencyKey is preserved.
@@ -171,6 +174,7 @@ function POSContent() {
   const [isSyncingOffline, setIsSyncingOffline] = useState(false);
   const [customerName, setCustomerName] = useState("");
   const [orderNotes, setOrderNotes] = useState("");
+  const [customerDialogOpen, setCustomerDialogOpen] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerWithLoyalty | null>(null);
   const [loyaltyPointsToRedeem, setLoyaltyPointsToRedeem] = useState(0);
   const [cashierId, setCashierId] = useState("local-cashier");
@@ -268,7 +272,7 @@ function POSContent() {
   const [selectedCartIndex, setSelectedCartIndex] = useState<number>(-1);
 
   // Setup keyboard shortcuts
-  useKeyboardShortcuts([
+  useKeyboardShortcuts(customerDialogOpen ? [] : [
     // Core checkout operations
     {
       ...POS_SHORTCUTS.CHECKOUT,
@@ -498,10 +502,11 @@ function POSContent() {
     paymentStatus.request === settingsRequest ? paymentStatus : null;
   const mpesaConfigStatus = currentPaymentStatus?.mpesa;
   const stripeConnectReady = currentPaymentStatus?.stripe;
+  const airtelShopId = airtelShopScope(user?.shopId, shop);
   const airtelTillConfigured = typeof shopSettings?.airtelMoneyTill === 'string' && /^[0-9]{5,12}$/.test(shopSettings.airtelMoneyTill);
   const currentAirtelProbe = airtelProbe && airtelProbe.shopId === shopId && airtelProbe.token === token &&
     airtelProbe.request === settingsRequest ? airtelProbe : null;
-  const airtelStatus: AirtelCheckoutStatus = !shopSettings ? 'checking' : !airtelTillConfigured ? 'setup' :
+  const airtelStatus: AirtelCheckoutStatus = !airtelShopId ? 'unavailable' : !shopSettings ? 'checking' : !airtelTillConfigured ? 'setup' :
     !currentAirtelProbe ? 'checking' : currentAirtelProbe.available ? 'ready' : 'unavailable';
   const settingsFailure = !token ? 'session' : !shopId ? 'access' : activeSettings?.failure;
   const retrySettings = () => setSettingsRequest((current) => current + 1);
@@ -864,7 +869,7 @@ function POSContent() {
         if (bt.posConfig?.defaultOrderType) setOrderType(bt.posConfig.defaultOrderType);
       }).catch(() => { /* optional profile */ });
 
-      if (shop?.id === shopId && /^[0-9]{5,12}$/.test(data.airtelMoneyTill || '')) {
+      if (airtelShopId === shopId && /^[0-9]{5,12}$/.test(data.airtelMoneyTill || '')) {
         void fetchSetting('/sales/manual-airtel-availability').then(async (res) => {
           const body = res.ok ? await res.json() : null;
           if (controller.signal.aborted) return;
@@ -878,7 +883,7 @@ function POSContent() {
     };
     void load();
     return () => controller.abort();
-  }, [shopId, shop?.id, token, settingsRequest]);
+  }, [shopId, airtelShopId, token, settingsRequest]);
 
   useEffect(() => {
     if (!shopId || !token) return;
@@ -1240,7 +1245,7 @@ function POSContent() {
   // Hardware barcode scanner integration - works without opening camera modal
   // Must be after handleBarcodeScanned is defined
   const hardwareScanner = useBarcodeScanner({
-    enabled: !isScannerOpen && !showPaymentMethodModal && !showMpesaFlow, // Disable when modals are open
+    enabled: !customerDialogOpen && !isScannerOpen && !showPaymentMethodModal && !showMpesaFlow, // Disable when modals are open
     onBarcodeScanned: handleBarcodeScanned,
     minLength: 4,
     maxLength: 50,
@@ -1250,7 +1255,8 @@ function POSContent() {
 
   // New checkout flow: clicking checkout opens payment method selection
   const handleCheckout = (): boolean => {
-    if (airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shop?.id) {
+    if (customerDialogOpen || isCheckingOut) return false;
+    if (airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shopId) {
       setSelectedPaymentMethod('airtel_money');
       setShowPaymentConfirmation(true);
       return true;
@@ -1385,7 +1391,7 @@ function POSContent() {
     setSelectedPaymentMethod(paymentMethod);
 
     if (paymentMethod === 'airtel_money') {
-      if (shop?.currency !== 'KES' || airtelStatus !== 'ready' || !airtelSetup || airtelSetup.shopId !== shop?.id || !referenceOrPhone || pendingOrderId || loyaltyPointsToRedeem || navigator.onLine === false) {
+      if (shop?.currency !== 'KES' || airtelStatus !== 'ready' || !airtelSetup || airtelSetup.shopId !== airtelShopId || !referenceOrPhone || pendingOrderId || loyaltyPointsToRedeem || navigator.onLine === false) {
         setSelectedPaymentMethod(null);
         toast({ type: 'error', title: 'Airtel sale cannot be recorded', message: 'Check the existing payment before taking another.' });
         return;
@@ -1582,7 +1588,7 @@ function POSContent() {
       amount: orderTotal,
       itemCount: cartItems.reduce((sum, item) => sum + item.quantity, 0),
       paymentMethod: methodLabel,
-      customerName: customerName || undefined,
+      customerName: selectedCustomer?.name || customerName || undefined,
       status: 'completed',
     };
 
@@ -1645,21 +1651,21 @@ function POSContent() {
     // Refresh server stock after a recorded sale, never double-decrement locally.
     refreshCatalogue();
     setStockReview(null);
-    // Reset cart quickly — receipt modal is already visible
-    setTimeout(() => {
-      setShowSuccessAnimation(false);
-      setCartItems([]);
-      setOrderNotes("");
-      setCustomerName("");
-      setSelectedCustomer(null);
-      setLoyaltyPointsToRedeem(0);
-      setSelectedPaymentMethod(null);
-      setPendingOrderId(null);
-      setMpesaPhoneNumber('');
-      setFeedbackType(null);
-      setCheckoutQuote(null);
-      clearCheckoutIdempotencyKey();
-    }, 800);
+    // Clear only the completed sale, before a new cart can be started.
+    setShowPaymentConfirmation(false);
+    setIsCheckoutMode(false);
+    setShowSuccessAnimation(false);
+    setCartItems([]);
+    setOrderNotes("");
+    setCustomerName("");
+    setSelectedCustomer(null);
+    setLoyaltyPointsToRedeem(0);
+    setSelectedPaymentMethod(null);
+    setPendingOrderId(null);
+    setMpesaPhoneNumber('');
+    setFeedbackType(null);
+    setCheckoutQuote(null);
+    clearCheckoutIdempotencyKey();
   };
 
   // Handle M-Pesa payment cancel
@@ -1675,7 +1681,7 @@ function POSContent() {
 
   const handleConfirmPayment = async () => {
     const recordingAirtel = selectedPaymentMethod === 'airtel_money';
-    if (isCheckingOut || (!recordingAirtel && airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shop?.id)) return;
+    if (isCheckingOut || (!recordingAirtel && airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shopId)) return;
     let replayPayload: Parameters<typeof addPendingOrder>[1]['payload'] | undefined;
     try {
       if (!token || !settingsReady || !checkoutQuote) {
@@ -1717,7 +1723,7 @@ function POSContent() {
       
       if (recordingAirtel) {
         const attempt = airtelAttempt.current;
-        if (!attempt || attempt.shopId !== shop?.id || pendingOrderId) throw new Error('Check the existing payment before taking another.');
+        if (!attempt || attempt.shopId !== airtelShopId || pendingOrderId) throw new Error('Check the existing payment before taking another.');
         if (navigator.onLine === false) throw new Error('Reconnect, then record the same Airtel receipt. Do not take payment again.');
         if (loyaltyPointsToRedeem) throw new Error('Manual Airtel is not available with loyalty redemption.');
         paymentDetails.reference = attempt.reference;
@@ -1761,7 +1767,7 @@ function POSContent() {
         notes: orderNotes || undefined,
         customerId: selectedCustomer?._id || undefined,
         customerName: selectedCustomer?.name || customerName || undefined,
-        customerPhone: selectedCustomer?.phone || customerName || undefined,
+        customerPhone: selectedCustomer?.phone || undefined,
         loyaltyPointsToRedeem: loyaltyPointsToRedeem > 0 ? loyaltyPointsToRedeem : undefined,
         cashierId,
         cashierName,
@@ -1802,7 +1808,6 @@ function POSContent() {
       setFeedbackType('success');
       setFeedbackMessage('Payment processed successfully!');
       setCheckoutMessage(`Order ${order.orderNumber ?? "created"} completed successfully.`);
-      setShowSuccessAnimation(true);
 
       // QUALITY-CORE1: surface the server's payment verdict — a checkout the
       // server accepted as partially tendered must never be presented as a
@@ -1827,7 +1832,7 @@ function POSContent() {
         amount: order.total ?? total,
         itemCount: cartItems.reduce((sum, item) => sum + item.quantity, 0),
         paymentMethod: paymentMethodLabel,
-        customerName: customerName || undefined,
+        customerName: selectedCustomer?.name || customerName || undefined,
         status: 'completed',
       };
 
@@ -1892,22 +1897,22 @@ function POSContent() {
       
       refreshCatalogue();
       setStockReview(null);
-      // Reset cart quickly — receipt modal is already visible
-      setTimeout(() => {
-        setShowSuccessAnimation(false);
-        setCartItems([]);
-        setOrderNotes("");
-        setCustomerName("");
-        setSelectedCustomer(null);
-        setLoyaltyPointsToRedeem(0);
-        setSelectedPaymentMethod(null);
-        setAmountTendered(0);
-        setCheckoutStep(0);
-        setFeedbackType(null);
-        setCheckoutQuote(null);
-        clearCheckoutIdempotencyKey();
-        refreshPendingCount();
-      }, 800);
+      // Clear only the completed sale, before a new cart can be started.
+      setShowPaymentConfirmation(false);
+      setIsCheckoutMode(false);
+      setShowSuccessAnimation(false);
+      setCartItems([]);
+      setOrderNotes("");
+      setCustomerName("");
+      setSelectedCustomer(null);
+      setLoyaltyPointsToRedeem(0);
+      setSelectedPaymentMethod(null);
+      setAmountTendered(0);
+      setCheckoutStep(0);
+      setFeedbackType(null);
+      setCheckoutQuote(null);
+      clearCheckoutIdempotencyKey();
+      refreshPendingCount();
     } catch (err: any) {
       if (recordingAirtel) {
         const definitive = err instanceof PosCheckoutError && err.status >= 400 && err.status < 500 && ![408, 429].includes(err.status);
@@ -1963,7 +1968,7 @@ function POSContent() {
   // payment method, or correct tender. Cart clearing is an explicit action
   // (Clear button / F4) or a post-success/post-offline-queue step.
   const resetCheckout = () => {
-    if (airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shop?.id) return;
+    if (airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shopId) return;
     airtelAttempt.current = null;
     setAirtelUnresolved(false);
     setIsCheckoutMode(false);
@@ -1971,13 +1976,31 @@ function POSContent() {
     setCheckoutStep(0);
     setSelectedPaymentMethod(null);
     setAmountTendered(0);
-    setOrderNotes("");
-    setCustomerName("");
-    setSelectedCustomer(null);
-    setLoyaltyPointsToRedeem(0);
+    // Cancelling payment keeps the customer and redemption with the cart.
     setFeedbackType(null);
     setShowSuccessAnimation(false);
     setCheckoutQuote(null);
+  };
+
+  useEffect(() => {
+    if (cartItems.length === 0) {
+      setSelectedCustomer(null);
+      setCustomerName('');
+      setLoyaltyPointsToRedeem(0);
+    }
+  }, [cartItems.length]);
+
+  useEffect(() => {
+    if (loyaltyPointsToRedeem > 0 && total <= loyaltyPointsToRedeem) {
+      setLoyaltyPointsToRedeem(0);
+      if (cartItems.length) toast({ type: 'info', title: 'Points reset', message: 'The cart total changed. Choose points again before checkout.' });
+    }
+  }, [total, loyaltyPointsToRedeem, cartItems.length, toast]);
+
+  const selectSaleCustomer = (customer: CustomerWithLoyalty | null) => {
+    setSelectedCustomer(customer);
+    setCustomerName('');
+    setLoyaltyPointsToRedeem(0);
   };
 
   const handleRemoveItem = (productId: string) => {
@@ -2035,7 +2058,9 @@ function POSContent() {
       createdAt: Date.now(),
       items: cartItems,
       total: total,
-      customerName: customerName || 'Walk-in',
+      customerName: selectedCustomer?.name || customerName || 'Walk-in',
+      customer: selectedCustomer ?? undefined,
+      heldShopId: shopId,
       notes: orderNotes || undefined,
     };
 
@@ -2053,7 +2078,7 @@ function POSContent() {
 
   const handleResumeSale = (saleId: number) => {
     const sale = heldSales.find((s) => s.id === saleId);
-    if (!sale) return;
+    if (!sale || sale.heldShopId !== shopId) return;
 
     if (cartItems.length > 0) {
       const confirmed = window.confirm(
@@ -2063,7 +2088,9 @@ function POSContent() {
     }
 
     setCartItems(sale.items);
-    setCustomerName(sale.customerName || '');
+    setCustomerName(sale.customer ? '' : sale.customerName || '');
+    setSelectedCustomer(sale.customer ?? null);
+    setLoyaltyPointsToRedeem(0);
     setOrderNotes(sale.notes || '');
     setHeldSales((prev) => prev.filter((s) => s.id !== saleId));
     
@@ -2160,7 +2187,7 @@ function POSContent() {
       }
     },
     onOpenScanner: () => setIsScannerOpen(true),
-    enabled: !isCheckoutMode,
+    enabled: !isCheckoutMode && !customerDialogOpen,
   });
 
   const stockReviewPanel = <POSStockReview lines={stockReviewLines}
@@ -2179,7 +2206,7 @@ function POSContent() {
   /> : null;
 
   return (
-    <main className="bg-background flex flex-col min-h-screen">
+    <main className="bg-background flex flex-col min-h-screen lg:min-h-0 lg:h-[calc(100dvh-var(--admin-top,0px))]">
 
       
       {/* Quantity Pad Modal */}
@@ -2236,7 +2263,7 @@ function POSContent() {
           total: checkoutQuote.total,
           amountTendered: selectedPaymentMethod === 'cash' ? amountTendered : undefined,
           change: selectedPaymentMethod === 'cash' ? Math.max(0, amountTendered - checkoutQuote.total) : undefined,
-          customerName: customerName || undefined,
+          customerName: selectedCustomer?.name || customerName || undefined,
           itemCount: checkoutQuote.itemCount,
         } : null}
         isProcessing={isCheckingOut}
@@ -2247,7 +2274,7 @@ function POSContent() {
 
       {/* Transaction Feedback */}
       <TransactionFeedback
-        type={feedbackType}
+        type={showPaymentConfirmation && feedbackType === "loading" ? null : feedbackType}
         message={feedbackMessage}
         onComplete={() => setFeedbackType(null)}
       />
@@ -2260,7 +2287,7 @@ function POSContent() {
       />
       
       {/* Header - Ultra compact on mobile */}
-      <header className="sticky top-16 lg:top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 py-1.5 lg:py-2">
+      <header className="shrink-0 sticky top-16 lg:top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 py-1.5 lg:py-2">
         <div className="w-full px-2 lg:px-4">
           <div className="flex items-center justify-between gap-2 text-xs">
             {/* Left: Shop name */}
@@ -2341,8 +2368,8 @@ function POSContent() {
 
       {/* Main content - Responsive grid (hidden during checkout) */}
       {!isCheckoutMode && (
-      <div className="flex-1 w-full px-2 lg:px-4 py-2 lg:py-4 pb-24 lg:pb-4 overflow-hidden">
-        <div className="grid gap-2 lg:gap-4 grid-cols-1 lg:grid-cols-[1fr_380px] xl:grid-cols-[1fr_420px] h-[calc(100vh-140px)] lg:h-[calc(100vh-100px)]">
+      <div className="flex-1 min-h-0 w-full px-2 lg:px-4 py-2 lg:py-3 pb-24 lg:pb-3 overflow-hidden">
+        <div className="grid gap-2 lg:gap-4 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_420px] lg:grid-rows-[minmax(0,1fr)] h-[calc(100vh-140px)] lg:h-full">
           <section className="space-y-2 lg:space-y-3 overflow-hidden flex flex-col">
             <Card className="min-w-0 flex-1 overflow-hidden border-0 shadow-none flex flex-col lg:border lg:shadow-sm">
               <CardHeader className="p-2 lg:p-4 pb-0">
@@ -2458,7 +2485,8 @@ function POSContent() {
               selectedCustomer={selectedCustomer}
               loyaltyPointsToRedeem={loyaltyPointsToRedeem}
               onCustomerNameChange={setCustomerName}
-              onSelectCustomer={setSelectedCustomer}
+              onCustomerOpenChange={setCustomerDialogOpen}
+              onSelectCustomer={selectSaleCustomer}
               onPointsRedemption={setLoyaltyPointsToRedeem}
               onRemoveItem={handleRemoveItem}
               onCheckout={handleCheckout}
@@ -2637,10 +2665,10 @@ function POSContent() {
         isOpen={showPaymentMethodModal}
         total={checkoutQuote?.total ?? payable}
         itemCount={cartItems.reduce((sum, item) => sum + item.quantity, 0)}
-        customerName={customerName || undefined}
+        customerName={selectedCustomer?.name || customerName || undefined}
         mpesaConfigStatus={mpesaConfigStatus}
         stripeConnectReady={stripeConnectReady}
-        airtelTill={airtelSetup && airtelSetup.shopId === shop?.id && !pendingOrderId && !loyaltyPointsToRedeem &&
+        airtelTill={airtelSetup && airtelSetup.shopId === airtelShopId && !pendingOrderId && !loyaltyPointsToRedeem &&
           (typeof navigator === 'undefined' || navigator.onLine) ? airtelSetup.till : undefined}
         airtelStatus={airtelStatus}
         airtelRestriction={pendingOrderId ? 'Check the pending payment before accepting another payment for this sale.' :
@@ -2659,7 +2687,7 @@ function POSContent() {
         orderId={pendingOrderId || ''}
         amount={mpesaAmount ?? total}
         formatCurrency={formatCurrency}
-        customerName={customerName || undefined}
+        customerName={selectedCustomer?.name || customerName || undefined}
         phoneNumber={mpesaPhoneNumber || undefined}
         onSuccess={handleMpesaSuccess}
         onCancel={handleMpesaCancel}
@@ -2697,20 +2725,23 @@ function POSContent() {
         checkoutBlocked={!settingsReady || stockCheckoutBlocked}
         selectedCustomer={selectedCustomer}
         loyaltyPointsToRedeem={loyaltyPointsToRedeem}
-        onSelectCustomer={setSelectedCustomer}
+        onCustomerOpenChange={setCustomerDialogOpen}
+        onSelectCustomer={selectSaleCustomer}
         onPointsRedemption={setLoyaltyPointsToRedeem}
         onClearCart={() => {
           setCartItems([]);
           setCustomerName('');
+          setSelectedCustomer(null);
+          setLoyaltyPointsToRedeem(0);
           toast({ type: 'info', title: 'Cart cleared' });
         }}
         productStocks={productStocks}
       />
 
-      {/* Fixed Bottom Checkout Bar */}
+      {/* Desktop actions occupy their own flex row. Only the mobile summary floats. */}
       <POSCheckoutBar
         cartItemsCount={unitsInCart}
-        cartTotal={total}
+        cartTotal={payable}
         checkoutBlocked={!settingsReady || stockCheckoutBlocked}
         isCheckingOut={isCheckingOut}
         receiptsCount={receiptsHistory.length}
@@ -2751,3 +2782,4 @@ export default function POSPage() {
     </AuthGuard>
   );
 }
+

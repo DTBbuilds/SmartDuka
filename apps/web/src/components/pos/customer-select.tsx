@@ -1,10 +1,10 @@
 'use client';
 
-import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { createPortal } from 'react-dom';
-import { Search, User, Phone, Star, Gift, Plus, X, Crown, Check, Loader2 } from 'lucide-react';
-import { Button, Input, Label } from '@smartduka/ui';
-import { useCustomerSearch, useCustomers, Customer, CustomerWithLoyalty, LoyaltyAccount, PointsPreview } from '@/hooks/use-customers';
+import { useState, useCallback, useRef, useEffect } from 'react';
+import { useAuth } from '@/lib/auth-context';
+import { Search, User, Phone, Gift, Plus, X, Check, Loader2 } from 'lucide-react';
+import { Button, Input, Label, Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@smartduka/ui';
+import { useCustomerSearch, useCustomers, Customer, CustomerWithLoyalty, PointsPreview } from '@/hooks/use-customers';
 import { cn } from '@/lib/utils';
 
 interface CustomerSelectProps {
@@ -12,6 +12,8 @@ interface CustomerSelectProps {
   onSelectCustomer: (customer: CustomerWithLoyalty | null) => void;
   onPointsRedemption?: (points: number) => void;
   cartTotal?: number;
+  pointsToRedeem?: number;
+  onOpenChange?: (open: boolean) => void;
   className?: string;
 }
 
@@ -34,135 +36,139 @@ export function CustomerSelect({
   onSelectCustomer,
   onPointsRedemption,
   cartTotal = 0,
+  pointsToRedeem = 0,
+  onOpenChange,
   className,
 }: CustomerSelectProps) {
-  const { query, results, searching, search, clear } = useCustomerSearch(300);
-  const { getCustomer, quickRegister, getCustomerLoyalty, getPointsPreview, getRecentCustomers } = useCustomers();
-  const [isOpen, setIsOpen] = useState(false);
-  const [showQuickRegister, setShowQuickRegister] = useState(false);
-  const [newCustomerName, setNewCustomerName] = useState('');
-  const [newCustomerPhone, setNewCustomerPhone] = useState('');
-  const [registering, setRegistering] = useState(false);
-  const [pointsToRedeem, setPointsToRedeem] = useState(0);
+  const { shop, user } = useAuth();
+  const { query, results, searching, searchError, search, clear } = useCustomerSearch();
+  const { searchCustomers, quickRegister, getCustomerLoyalty, getPointsPreview, getRecentCustomers } = useCustomers(false);
+  const [isOpen, setOpen] = useState(false);
+  const [register, setRegister] = useState(false);
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [error, setError] = useState('');
+  const [progress, setProgress] = useState('');
+  const [notice, setNotice] = useState('');
+  const busy = useRef(false);
+  const alive = useRef(true);
+  const owner = useRef(user?.shopId);
+  owner.current = user?.shopId;
   const [pointsPreview, setPointsPreview] = useState<PointsPreview | null>(null);
-  const [recentCustomers, setRecentCustomers] = useState<Customer[]>([]);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const scrollableRef = useRef<HTMLDivElement>(null);
+  const [recent, setRecent] = useState<Customer[]>([]);
+  const rows = query.trim() ? results : recent;
+  const isKenya = shop?.currency === 'KES';
 
-  // Track trigger position for portal dropdown
-  // NOTE: These hooks MUST be above the early return for selectedCustomer
-  const triggerRef = useRef<HTMLDivElement>(null);
-  const [dropdownStyle, setDropdownStyle] = useState<React.CSSProperties>({});
-
-  // Update dropdown position when open
   useEffect(() => {
-    if (!isOpen || !triggerRef.current) return;
-    const updatePosition = () => {
-      const rect = triggerRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const gap = 4;
-      const bottomMargin = 16; // stay above taskbar
-      const availableBelow = window.innerHeight - rect.bottom - gap - bottomMargin;
-      setDropdownStyle({
-        position: 'fixed',
-        top: rect.bottom + gap,
-        left: rect.left,
-        width: rect.width,
-        maxHeight: Math.max(200, availableBelow),
-        zIndex: 9999,
-      });
-    };
-    updatePosition();
-    window.addEventListener('scroll', updatePosition, true);
-    window.addEventListener('resize', updatePosition);
-    return () => {
-      window.removeEventListener('scroll', updatePosition, true);
-      window.removeEventListener('resize', updatePosition);
-    };
-  }, [isOpen]);
-
-  // Auto-scroll to bottom when Quick Register opens so buttons are visible
-  useEffect(() => {
-    if (showQuickRegister && scrollableRef.current) {
-      setTimeout(() => {
-        scrollableRef.current?.scrollTo({ top: scrollableRef.current.scrollHeight, behavior: 'smooth' });
-      }, 50);
-    }
-  }, [showQuickRegister]);
-
-  // Click-outside detection for portal dropdown
-  const portalRef = useRef<HTMLDivElement>(null);
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
   useEffect(() => {
     if (!isOpen) return;
-    const handler = (e: MouseEvent) => {
-      const target = e.target as Node;
-      const inTrigger = containerRef.current?.contains(target);
-      const inPortal = portalRef.current?.contains(target);
-      if (!inTrigger && !inPortal) {
-        setIsOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [isOpen]);
-
-  // Load recent customers when dropdown opens
+    onOpenChange?.(true);
+    return () => onOpenChange?.(false);
+  }, [isOpen, onOpenChange]);
   useEffect(() => {
-    if (isOpen && recentCustomers.length === 0) {
-      getRecentCustomers().then(setRecentCustomers).catch(() => {});
-    }
-  }, [isOpen, recentCustomers.length, getRecentCustomers]);
+    if (!isOpen) return;
+    let active = true;
+    setRecent([]);
+    getRecentCustomers().then(list => { if (active) setRecent(list); });
+    return () => { active = false; };
+  }, [isOpen, getRecentCustomers]);
 
-  // Fetch points preview when customer is selected and cart total changes
   useEffect(() => {
+    let active = true;
+    setPointsPreview(null);
     if (selectedCustomer?.loyalty && cartTotal > 0) {
-      getPointsPreview(selectedCustomer._id, cartTotal)
-        .then(setPointsPreview)
-        .catch(() => setPointsPreview(null));
-    } else {
-      setPointsPreview(null);
+      getPointsPreview(selectedCustomer._id, cartTotal).then(value => { if (active) setPointsPreview(value); });
     }
-  }, [selectedCustomer?._id, selectedCustomer?.loyalty, cartTotal, getPointsPreview]);
+    return () => { active = false; };
+  }, [selectedCustomer, cartTotal, getPointsPreview]);
 
-  const handleSelectCustomer = useCallback(async (customer: Customer) => {
-    const customerWithLoyalty = await getCustomer(customer._id);
-    onSelectCustomer(customerWithLoyalty);
-    setIsOpen(false);
+  function close() {
+    if (busy.current) return;
+    setOpen(false);
+    setRegister(false);
+    setError('');
+    setName('');
+    setPhone('');
     clear();
-  }, [getCustomer, onSelectCustomer, clear]);
+  }
 
-  const handleQuickRegister = useCallback(async () => {
-    if (!newCustomerName.trim() || !newCustomerPhone.trim()) return;
-    
-    setRegistering(true);
-    try {
-      const customer = await quickRegister(newCustomerName.trim(), newCustomerPhone.trim());
-      if (customer) {
-        const customerWithLoyalty = await getCustomer(customer._id);
-        onSelectCustomer(customerWithLoyalty);
-        setShowQuickRegister(false);
-        setNewCustomerName('');
-        setNewCustomerPhone('');
-        setIsOpen(false);
+  function startRegistration() {
+    const text = query.trim();
+    const numeric = /^[+\d() .-]+$/.test(text);
+    setName(numeric ? '' : text);
+    setPhone(numeric ? text : '');
+    setError('');
+    setRegister(true);
+  }
+
+  async function attach(existing?: Customer) {
+    if (busy.current) return;
+    const digits = phone.replace(/\D/g, '');
+    if (!existing) {
+      if (isKenya && /^(?:0[17]|254[17])/.test(digits) && !/^(?:0|254)[17]\d{8}$/.test(digits)) {
+        return setError('Use 10 digits starting with 07 or 01, or include the +254 country code.');
       }
-    } finally {
-      setRegistering(false);
+      if (!name.trim()) return setError('Enter the customer’s name.');
+      if (!/^\+?[\d() .-]+$/.test(phone.trim()) || !/^\d{7,15}$/.test(digits)) {
+        return setError('Enter a valid phone number with 7 to 15 digits.');
+      }
     }
-  }, [newCustomerName, newCustomerPhone, quickRegister, getCustomer, onSelectCustomer]);
+    busy.current = true;
+    setError('');
+    try {
+      let customer = existing;
+      if (!customer) {
+        setProgress('Checking for an existing customer…');
+        const local = isKenya && /^(?:254|0)?[17]\d{8}$/.test(digits);
+        const key = local ? digits.slice(-9) : digits;
+        const matches = await searchCustomers(key);
+        if (!alive.current || owner.current !== user?.shopId) return;
+        if (matches.some(row => {
+          const saved = row.phone.replace(/\D/g, '');
+          return local ? /^(?:254|0)?[17]\d{8}$/.test(saved) && saved.endsWith(key) : saved === key;
+        })) {
+          setRegister(false);
+          search(key);
+          setError('This number is already registered. Check the name and select the correct customer.');
+          return;
+        }
+        setProgress('Registering customer…');
+        customer = await quickRegister(name.trim(), digits);
+      }
+      if (!alive.current || owner.current !== user?.shopId) return;
+      setProgress('Checking loyalty points…');
+      const account = await getCustomerLoyalty(customer._id, !existing);
+      if (!alive.current || owner.current !== user?.shopId) return;
+      const loyalty = account && account.tier && Number.isFinite(account.availablePoints) ? account : undefined;
+      setNotice((existing ? 'Customer added to sale.' : 'Customer registered and added to sale.') +
+        (loyalty ? '' : ' Loyalty balance unavailable. You can continue checkout.'));
+      busy.current = false;
+      close();
+      onSelectCustomer({ ...customer, loyalty });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not add customer. Search by phone before retrying.');
+    } finally {
+      busy.current = false;
+      setProgress('');
+    }
+  }
+
 
   const handleClearCustomer = useCallback(() => {
+    setNotice('');
     onSelectCustomer(null);
-    setPointsToRedeem(0);
     onPointsRedemption?.(0);
   }, [onSelectCustomer, onPointsRedemption]);
 
   const handlePointsChange = useCallback((points: number) => {
     const maxPoints = selectedCustomer?.loyalty?.availablePoints || 0;
-    const validPoints = Math.min(Math.max(0, points), maxPoints);
-    setPointsToRedeem(validPoints);
+    // Checkout requires a positive payable balance.
+    const validPoints = Math.min(Math.max(0, points), maxPoints, Math.max(0, Math.ceil(cartTotal) - 1));
     onPointsRedemption?.(validPoints);
-  }, [selectedCustomer, onPointsRedemption]);
+  }, [selectedCustomer, cartTotal, onPointsRedemption]);
 
   // Selected customer display
   if (selectedCustomer) {
@@ -202,6 +208,7 @@ export function CustomerSelect({
           </Button>
         </div>
 
+        {notice && <p role="status" className="mt-2 text-xs text-muted-foreground">{notice}</p>}
         {/* Loyalty Points Display & Redemption */}
         {selectedCustomer.loyalty && (
           <div className="mt-4 pt-4 border-t border-primary/20 space-y-3">
@@ -258,7 +265,7 @@ export function CustomerSelect({
                     onChange={(e) => handlePointsChange(parseInt(e.target.value) || 0)}
                     placeholder="0"
                     min={0}
-                    max={selectedCustomer.loyalty.availablePoints}
+                    max={Math.min(selectedCustomer.loyalty.availablePoints, Math.max(0, Math.ceil(cartTotal) - 1))}
                     className="h-10 text-base font-medium"
                   />
                   <Button
@@ -267,7 +274,7 @@ export function CustomerSelect({
                     onClick={() => handlePointsChange(selectedCustomer.loyalty!.availablePoints)}
                     className="whitespace-nowrap"
                   >
-                    Use All
+                    Use maximum
                   </Button>
                 </div>
                 {pointsToRedeem > 0 && (
@@ -283,217 +290,73 @@ export function CustomerSelect({
     );
   }
 
-  // Customer search/select dropdown
   return (
-    <div ref={containerRef} className={cn('relative', className)}>
-      <div
-        ref={triggerRef}
-        className={cn(
-          'flex items-center gap-2 p-3 rounded-xl border-2 border-dashed cursor-pointer transition-all',
-          isOpen 
-            ? 'border-primary bg-primary/5' 
-            : 'border-muted-foreground/30 hover:border-primary/50 hover:bg-muted/50'
-        )}
-        onClick={() => {
-          setIsOpen(true);
-          setTimeout(() => inputRef.current?.focus(), 100);
-        }}
-      >
-        <div className="w-10 h-10 rounded-full bg-muted flex items-center justify-center flex-shrink-0">
-          <User className="h-5 w-5 text-muted-foreground" />
-        </div>
-        <div className="flex-1">
-          <p className="text-sm font-medium text-muted-foreground">Add Customer</p>
-          <p className="text-xs text-muted-foreground/70">Search or register a customer for loyalty points</p>
-        </div>
-        <Plus className="h-5 w-5 text-muted-foreground" />
-      </div>
-
-      {/* Dropdown - rendered via portal to escape overflow clipping */}
-      {isOpen && typeof document !== 'undefined' && createPortal(
-        <div
-          ref={portalRef}
-          style={dropdownStyle}
-          className="bg-background rounded-xl border shadow-xl overflow-hidden flex flex-col"
-        >
-          {/* Search Input - sticky at top */}
-          <div className="p-3 border-b flex-shrink-0">
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                ref={inputRef}
-                type="text"
-                value={query}
-                onChange={(e) => search(e.target.value)}
-                placeholder="Search by name or phone..."
-                className="pl-10 h-10"
-                autoFocus
-              />
-              {searching && (
-                <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-muted-foreground" />
-              )}
-            </div>
-          </div>
-
-          {/* Scrollable content area */}
-          <div ref={scrollableRef} className="flex-1 overflow-y-auto min-h-0">
-
-          {/* Results */}
-          <div>
-            {results.length > 0 ? (
-              <div className="p-2">
-                {results.map((customer) => (
-                  <button
-                    key={customer._id}
-                    onClick={() => handleSelectCustomer(customer)}
-                    className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-muted/50 transition-colors text-left"
-                  >
-                    <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
-                      <User className="h-5 w-5 text-primary" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="font-medium truncate">{customer.name}</p>
-                      <p className="text-sm text-muted-foreground">{customer.phone}</p>
-                    </div>
-                    {customer.segment === 'vip' && (
-                      <Crown className="h-4 w-4 text-amber-500" />
-                    )}
-                  </button>
-                ))}
+    <div className={className}>
+      <button type="button" aria-haspopup="dialog" aria-expanded={isOpen}
+        className="flex w-full items-center gap-3 rounded-xl border border-dashed p-3 text-left hover:border-primary hover:bg-primary/5"
+        onClick={() => { setOpen(true); }}>
+        <User className="h-5 w-5 text-muted-foreground" />
+        <span className="flex-1 text-sm font-medium">Add customer
+          <span className="block text-xs font-normal text-muted-foreground">Search or register · Optional</span>
+        </span>
+        <Plus className="h-4 w-4" />
+      </button>
+      <Dialog open={isOpen} onOpenChange={open => { if (!open) close(); }}>
+        <DialogContent className="max-h-[90dvh] w-[94vw] max-w-md overflow-y-auto rounded-xl"
+          onEscapeKeyDown={event => { if (busy.current) event.preventDefault(); }}
+          onInteractOutside={event => { if (busy.current || register) event.preventDefault(); }}>
+          <DialogHeader>
+            <DialogTitle>{register ? 'Register customer' : 'Add customer'}</DialogTitle>
+            <DialogDescription>{register ? 'Save the customer and attach them to this sale.' : 'Find a customer by name or phone number.'}</DialogDescription>
+          </DialogHeader>
+          {register ? (
+            <form className="space-y-4" onSubmit={event => { event.preventDefault(); void attach(); }}>
+              <label className="block text-sm font-medium">Customer name
+                <Input autoFocus={!name} className="mt-1 h-11" autoComplete="off" value={name} disabled={!!progress}
+                  onChange={e => { setName(e.target.value); setError(''); }} />
+              </label>
+              <label className="block text-sm font-medium">Phone number
+                <Input type="tel" autoFocus={!!name} className="mt-1 h-11" autoComplete="off" value={phone} disabled={!!progress}
+                  placeholder={isKenya ? '07… or +254…' : 'Phone number'}
+                  onChange={e => { setPhone(e.target.value); setError(''); }} />
+              </label>
+              {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+              <div className="flex gap-2">
+                <Button type="button" variant="outline" disabled={!!progress} onClick={() => {
+                  setRegister(false); setError(''); if (phone.trim()) search(phone.replace(/\D/g, ''));
+                }}>Back to search</Button>
+                <Button type="submit" className="flex-1" disabled={!!progress}>Register</Button>
               </div>
-            ) : query.trim() && !searching ? (
-              <div className="p-4 text-center">
-                <p className="text-sm text-muted-foreground mb-3">No customers found</p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setShowQuickRegister(true);
-                    // Auto-fill phone if the search query looks like a phone number
-                    const trimmed = query.trim().replace(/\D/g, '');
-                    if (trimmed.length >= 9) {
-                      setNewCustomerPhone(trimmed);
-                    }
-                  }}
-                >
-                  <Plus className="h-4 w-4 mr-1" />
-                  Register New Customer
-                </Button>
-              </div>
-            ) : !query.trim() ? (
-              <div className="p-2">
-                {/* Recent Customers - shown when search is empty */}
-                {recentCustomers.length > 0 && (
-                  <div>
-                    <p className="text-xs font-medium text-muted-foreground px-3 py-1.5">Recent Customers</p>
-                    {recentCustomers.map((customer) => (
-                      <button
-                        key={customer._id}
-                        onClick={() => handleSelectCustomer(customer)}
-                        className="w-full flex items-center gap-3 p-2.5 rounded-lg hover:bg-muted/50 transition-colors text-left"
-                      >
-                        <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center flex-shrink-0">
-                          <User className="h-4 w-4 text-muted-foreground" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium truncate">{customer.name}</p>
-                          <p className="text-xs text-muted-foreground">{customer.phone}</p>
-                        </div>
-                        {customer.segment === 'vip' && (
-                          <Crown className="h-3.5 w-3.5 text-amber-500" />
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {recentCustomers.length === 0 && (
-                  <div className="p-4 text-center">
-                    <p className="text-sm text-muted-foreground">
-                      Type to search customers by name or phone
-                    </p>
-                  </div>
-                )}
-              </div>
-            ) : null}
-          </div>
-
-          {/* Quick Register */}
-          {showQuickRegister && (
-            <div className="p-3 border-t bg-muted/30">
-              <h4 className="font-medium text-sm mb-2 flex items-center gap-2">
-                <Plus className="h-3.5 w-3.5" />
-                Quick Register
-              </h4>
-              <div className="space-y-2">
-                <Input
-                  placeholder="Customer Name"
-                  value={newCustomerName}
-                  onChange={(e) => setNewCustomerName(e.target.value)}
-                  className="h-9"
-                  autoFocus={showQuickRegister}
-                />
-                <Input
-                  placeholder="Phone Number (07...)"
-                  value={newCustomerPhone}
-                  onChange={(e) => setNewCustomerPhone(e.target.value.replace(/\D/g, '').slice(0, 12))}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && newCustomerName.trim() && newCustomerPhone.trim()) {
-                      e.preventDefault();
-                      handleQuickRegister();
-                    }
-                  }}
-                  className="h-9"
-                />
-                <div className="flex gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="flex-1 h-9"
-                    onClick={() => {
-                      setShowQuickRegister(false);
-                      setNewCustomerName('');
-                      setNewCustomerPhone('');
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    size="sm"
-                    className="flex-1 h-9"
-                    onClick={handleQuickRegister}
-                    disabled={registering || !newCustomerName.trim() || !newCustomerPhone.trim()}
-                  >
-                    {registering ? (
-                      <Loader2 className="h-4 w-4 animate-spin mr-1" />
-                    ) : (
-                      <Check className="h-4 w-4 mr-1" />
-                    )}
-                    Register
-                  </Button>
-                </div>
-              </div>
-            </div>
+            </form>
+          ) : (
+            <>
+              <Input autoFocus type="search" aria-label="Search by name or phone" placeholder="Name or phone number"
+                value={query} disabled={!!progress} onChange={e => { setError(''); search(e.target.value); }} />
+              {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+              {searchError ? <div role="alert" className="text-sm text-destructive">
+                {searchError} <button className="underline" onClick={() => search(query)}>Retry</button>
+              </div> : searching ? <p role="status" className="text-sm">Searching customers…</p> :
+                <div className="max-h-[35dvh] divide-y overflow-y-auto">
+                  {!query && rows.length > 0 && <p className="pb-2 text-xs text-muted-foreground">Recent customers</p>}
+                  {query.trim() && !rows.length && <p role="status" className="text-sm">No matching customers.</p>}
+                  {rows.map(customer => (
+                    <button type="button" key={customer._id} disabled={!!progress} onClick={() => void attach(customer)}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg p-3 text-left hover:bg-muted">
+                      <span className="min-w-0 truncate text-sm font-medium">{customer.name}
+                        <span className="block text-xs text-muted-foreground">{customer.phone}</span>
+                      </span>
+                      <Plus className="h-4 w-4 shrink-0" />
+                    </button>
+                  ))}
+                </div>}
+              <Button type="button" variant="outline" disabled={!!progress} onClick={startRegistration}>Register new customer</Button>
+            </>
           )}
-
-          {/* Quick Register Button (when search is empty) */}
-          {!showQuickRegister && !query.trim() && (
-            <div className="p-2 border-t">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="w-full justify-start text-muted-foreground h-9"
-                onClick={() => setShowQuickRegister(true)}
-              >
-                <Plus className="h-4 w-4 mr-2" />
-                Quick Register
-              </Button>
-            </div>
-          )}
-
-          </div> {/* end scrollable content area */}
-        </div>,
-        document.body
-      )}
+          <div role="status" className="flex items-center gap-2 text-sm empty:hidden">
+            {progress && <><Loader2 className="h-4 w-4 motion-safe:animate-spin" />{progress}</>}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

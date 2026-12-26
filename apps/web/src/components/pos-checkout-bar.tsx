@@ -46,9 +46,9 @@ export function POSCheckoutBar({
 
   return (
     <>
-      {/* Desktop: Full bottom bar */}
-      <div className="hidden lg:block fixed bottom-0 left-0 right-0 bg-background border-t border-border shadow-lg z-40">
-        <div className="max-w-full px-4 py-3 flex flex-wrap gap-2 items-center justify-between">
+      {/* Desktop: reserve the actual toolbar height, including wrapped shortcuts */}
+      <div role="group" aria-label="Sale actions" className="hidden lg:block shrink-0 mt-auto border-t border-border bg-background">
+        <div className="max-w-full px-4 py-2.5 flex flex-wrap gap-2 items-center justify-between">
           {/* Left side - Action buttons */}
           <div className="flex gap-1.5 flex-wrap">
             <Button
@@ -57,7 +57,7 @@ export function POSCheckoutBar({
               onClick={() => handleButtonPress('hold', onHoldSale)}
               disabled={cartItemsCount === 0}
               className={cn(
-                "gap-1.5 h-9 transition-all duration-150 hover:scale-105 active:scale-95",
+                "gap-1.5 h-9 transition-all duration-150 active:scale-95",
                 pressedButton === 'hold' && "scale-95 bg-yellow-100"
               )}
               title="Hold current sale (F3)"
@@ -74,7 +74,7 @@ export function POSCheckoutBar({
               onClick={() => handleButtonPress('clear', onClearCart)}
               disabled={cartItemsCount === 0}
               className={cn(
-                "gap-1.5 h-9 transition-all duration-150 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 hover:border-red-200",
+                "gap-1.5 h-9 transition-all duration-150 active:scale-95 hover:bg-red-50 hover:text-red-600 hover:border-red-200",
                 pressedButton === 'clear' && "scale-95 bg-red-100"
               )}
               title="Clear cart (F4)"
@@ -91,7 +91,7 @@ export function POSCheckoutBar({
               onClick={() => handleButtonPress('discount', onApplyDiscount)}
               disabled={cartItemsCount === 0}
               className={cn(
-                "gap-1.5 h-9 transition-all duration-150 hover:scale-105 active:scale-95 hover:bg-green-50 hover:text-green-600 hover:border-green-200",
+                "gap-1.5 h-9 transition-all duration-150 active:scale-95 hover:bg-green-50 hover:text-green-600 hover:border-green-200",
                 pressedButton === 'discount' && "scale-95 bg-green-100"
               )}
               title="Apply discount (F7)"
@@ -107,7 +107,7 @@ export function POSCheckoutBar({
               size="sm"
               onClick={() => handleButtonPress('scanner', onOpenScanner)}
               className={cn(
-                "gap-1.5 h-9 transition-all duration-150 hover:scale-105 active:scale-95 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200",
+                "gap-1.5 h-9 transition-all duration-150 active:scale-95 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200",
                 pressedButton === 'scanner' && "scale-95 bg-blue-100"
               )}
               title="Open barcode scanner (F5)"
@@ -120,13 +120,13 @@ export function POSCheckoutBar({
           </div>
 
           {/* Right side - Main action buttons */}
-          <div className="flex gap-2 items-center">
+          <div className="ml-auto flex flex-wrap justify-end gap-3 items-center">
             <Button
               variant="outline"
               size="sm"
               onClick={() => handleButtonPress('receipts', onOpenReceiptsHistory)}
               className={cn(
-                "gap-1.5 h-9 relative transition-all duration-150 hover:scale-105 active:scale-95",
+                "gap-1.5 h-9 relative transition-all duration-150 active:scale-95",
                 pressedButton === 'receipts' && "scale-95"
               )}
               title="View receipts history (F8)"
@@ -147,7 +147,7 @@ export function POSCheckoutBar({
               onClick={() => handleButtonPress('checkout', onCheckout)}
               disabled={isCheckingOut || checkoutBlocked || cartItemsCount === 0}
               className={cn(
-                "gap-2 px-6 h-11 transition-all duration-200 hover:scale-105 active:scale-95 shadow-lg hover:shadow-xl",
+                "gap-2 px-4 xl:px-6 h-11 transition-all duration-200 active:scale-95 shadow-sm hover:shadow-md",
                 pressedButton === 'checkout' && "scale-95"
               )}
               title="Complete checkout (F2)"
