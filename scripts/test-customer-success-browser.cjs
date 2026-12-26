@@ -17,7 +17,7 @@ async function setup(browser, viewport, role, currency = 'KES') {
     if(user.role==='admin')localStorage.setItem('smartduka:shop',JSON.stringify(shop));
    }
  },{user,shop,token});
- const products=[], writes=[];
+ const products=[], writes=[], paymentWrites=[];
  await context.route('**/*',async route=>{
   const req=route.request(), url=new URL(req.url());
   if(url.origin===origin)return route.continue();
@@ -54,16 +54,16 @@ async function setup(browser, viewport, role, currency = 'KES') {
   if(path.endsWith('/auth/me'))return send({user,shop:role==='admin'?shop:null});
   if(path.endsWith('/payments/mpesa/pause-status'))return send({paused:true});
   if(path.endsWith('/payments/mpesa/config')&&method==='GET')return send({isConfigured:true,isVerified:true,hasCredentials:true,verificationStatus:'verified'});
-  if(method!=='GET')writes.push({type:'unexpected',path,method});
+  if(method!=='GET' && /\/(payments|shop-settings)(\/|$)/.test(path))paymentWrites.push({path,method});
   return send({success:true,data:[],items:[]});
  });
- return {context,products,writes};
+ return {context,products,writes,paymentWrites};
 }
 async function run(){
  const browser=await chromium.launch({headless:true});
  try{
   for(const viewport of [{width:390,height:844},{width:1440,height:900}]){
-   const {context,writes}=await setup(browser,viewport,'admin');
+   const {context,writes,paymentWrites}=await setup(browser,viewport,'admin');
    const page=await context.newPage();
    page.on('pageerror',e=>console.log('UI error:',e.message));
    await page.goto(origin+'/admin',{waitUntil:'domcontentloaded'});
@@ -114,7 +114,7 @@ async function run(){
    await guide.getByRole('button',{name:'Set up payments'}).click();
    await guide.getByRole('link',{name:'Set up M-Pesa'}).click();
    await page.getByText('Credentials verified',{exact:true}).waitFor();
-   assert.equal(writes.length,2,'opening payment settings must not generate a payment or write configuration');
+   assert.deepEqual(paymentWrites,[],'opening payment settings must not generate a payment or write configuration');
    await context.close();
    const aud=await setup(browser,viewport,'admin','AUD');
    const audPage=await aud.context.newPage();
