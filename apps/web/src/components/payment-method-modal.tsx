@@ -395,6 +395,16 @@ export function PaymentMethodModal({
 
             {/* Primary Payment Options - Large buttons */}
             <div className="p-4 space-y-3">
+              {filteredPaymentOptions.some(option => option.id === 'cash') && Number.isFinite(total) && total > 0 && (
+                <Button type="button" variant="outline" className="min-h-12 w-full justify-between gap-2 border-primary/40 bg-primary/5"
+                  onClick={() => {
+                    onConfirm('cash', total);
+                    resetState();
+                  }}>
+                  <span>Exact cash</span>
+                  <span className="font-semibold tabular-nums">{formatCurrency(total)}</span>
+                </Button>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 {primaryOptions.map((option) => {
                   const block = blockFor(option.id);
