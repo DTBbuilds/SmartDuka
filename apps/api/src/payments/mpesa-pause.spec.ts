@@ -24,6 +24,9 @@ describe('MPESA-CANARY-GATE1 merchant-isolated pause', () => {
 
   const config = (env: Record<string, string | undefined>) => {
     const cs = new ConfigService(env);
+    // Test each explicit configuration in isolation, including a genuinely
+    // absent value, without changing the CI-wide emergency pause.
+    jest.spyOn(cs, 'get').mockImplementation((key: string) => env[key]);
     return cs;
   };
 
