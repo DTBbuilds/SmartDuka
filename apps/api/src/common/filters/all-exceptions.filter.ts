@@ -20,6 +20,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let message = 'Internal server error';
     let errors: string[] | undefined;
+    let code: string | undefined;
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
@@ -30,6 +31,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
       } else if (typeof exceptionResponse === 'object' && exceptionResponse !== null) {
         const resp = exceptionResponse as any;
         message = resp.message || exception.message;
+        // Expose only public checkout problem codes, not arbitrary exception details.
+        if (['POS_TAX_UNAVAILABLE', 'POS_TAX_REVIEW', 'POS_STOCK_CHANGED', 'POS_QUOTE_CHANGED'].includes(resp.code)) {
+          code = resp.code;
+        }
         // Handle validation errors array
         if (Array.isArray(resp.message)) {
           errors = resp.message;
@@ -58,6 +63,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
       method: request.method,
       message,
     };
+
+    if (code) errorResponse.code = code;
 
     if (errors) {
       errorResponse.errors = errors;

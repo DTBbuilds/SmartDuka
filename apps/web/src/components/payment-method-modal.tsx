@@ -1,5 +1,6 @@
 'use client';
 
+import { checkoutIssue, PosCheckoutError } from '@/lib/pos-checkout-errors';
 import { useState, useEffect } from 'react';
 import Image from 'next/image';
 import {
@@ -288,21 +289,15 @@ export function PaymentMethodModal({
       const data = text ? JSON.parse(text) : {};
       
       if (!res.ok) {
-        throw new Error(data.message || 'Failed to create payment intent');
+        throw new PosCheckoutError(res.status, data);
       }
       
       const { clientSecret } = data;
       setStripeClientSecret(clientSecret);
     } catch (err: any) {
       console.error('Stripe payment intent error:', err);
-      // Provide user-friendly error message based on error type
-      let errorMessage = 'Failed to initialize card payment';
-      if (err instanceof TypeError && err.message === 'Failed to fetch') {
-        errorMessage = 'Unable to connect to payment service. Please check your internet connection or try again later.';
-      } else if (err.message) {
-        errorMessage = err.message;
-      }
-      setStripeError(errorMessage);
+      const issue = checkoutIssue(err);
+      setStripeError(`${issue.title}. ${issue.message}`);
     } finally {
       setIsCreatingPaymentIntent(false);
     }

@@ -32,6 +32,8 @@ interface POSCartCompactProps {
   isCheckingOut: boolean;
   checkoutMessage: string | null;
   checkoutError: string | null;
+  checkoutStatus?: React.ReactNode;
+  checkoutBlocked?: boolean;
   shopSettings?: {
     tax?: {
       enabled: boolean;
@@ -59,6 +61,8 @@ export function POSCartCompact({
   isCheckingOut,
   checkoutMessage,
   checkoutError,
+  checkoutStatus,
+  checkoutBlocked,
   shopSettings,
   selectedCustomer,
   loyaltyPointsToRedeem = 0,
@@ -186,7 +190,7 @@ export function POSCartCompact({
           <Separator className="my-0.5" />
           <div className="flex justify-between text-xs font-bold bg-primary/5 p-1 rounded">
             <span>Total Due</span>
-            <span className="text-primary text-sm">{formatCurrency(total)}</span>
+            <span className="text-primary text-sm">{checkoutBlocked ? "Pending" : formatCurrency(total)}</span>
           </div>
         </div>
       )}
@@ -247,13 +251,14 @@ export function POSCartCompact({
       {/* Checkout Button - Always at bottom */}
       {cartItems.length > 0 && (
         <div className="flex-shrink-0 px-2 py-2">
+          {checkoutStatus}
           <Button
-            className="w-full h-10 text-sm font-semibold"
-            disabled={isCheckingOut}
+            className="mt-1 w-full h-10 text-sm font-semibold"
+            disabled={isCheckingOut || checkoutBlocked}
             onClick={onCheckout}
             aria-label="Complete checkout"
           >
-            {isCheckingOut ? 'Processing…' : `Checkout • ${formatCurrency(finalTotal)}`}
+            {isCheckingOut ? 'Processing…' : checkoutBlocked ? 'Checkout paused' : `Checkout • ${checkoutBlocked ? "Pending" : formatCurrency(finalTotal)}`}
           </Button>
         </div>
       )}
