@@ -1254,7 +1254,7 @@ function POSContent() {
   // New checkout flow: clicking checkout opens payment method selection
   const handleCheckout = (): boolean => {
     if (customerDialogOpen || isCheckingOut) return false;
-    if (airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shop?.id) {
+    if (airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shopId) {
       setSelectedPaymentMethod('airtel_money');
       setShowPaymentConfirmation(true);
       return true;
