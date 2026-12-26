@@ -1,5 +1,6 @@
 'use client';
 
+import { OperationProgress } from "@/components/operation-progress";
 import { useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 
@@ -39,6 +40,12 @@ export function TransactionFeedback({
 
   if (!isVisible || !type) return null;
 
+  if (type === 'loading') return (
+    <div className="pointer-events-none fixed bottom-5 right-4 z-[80] w-[min(22rem,90vw)] shadow-lg">
+      <OperationProgress label={message || "Processing checkout"} waitHint="Still waiting for confirmation. Avoid submitting twice." />
+    </div>
+  );
+
   const baseClasses =
     'fixed bottom-4 right-4 md:bottom-6 md:right-6 flex items-center gap-3 px-4 py-3 rounded-lg shadow-lg backdrop-blur-sm z-50 animate-in fade-in slide-in-from-bottom-4 duration-300';
 
@@ -56,11 +63,7 @@ export function TransactionFeedback({
 
   return (
     <div className={`${baseClasses} ${typeClasses[type]}`}>
-      <Icon
-        className={`h-5 w-5 flex-shrink-0 ${
-          type === 'loading' ? 'animate-spin' : ''
-        }`}
-      />
+      <Icon className="h-5 w-5 shrink-0" />
       <span className="text-sm font-medium">{message}</span>
     </div>
   );

@@ -1,5 +1,6 @@
 'use client';
 
+import { OperationProgress } from "@/components/operation-progress";
 import {
   Button,
   Dialog,
@@ -167,6 +168,9 @@ export function PaymentConfirmationModal({
           )}
         </div>
 
+        {isProcessing && <div className="px-4 pb-3">
+          <OperationProgress label="Recording sale" waitHint="Still waiting for confirmation. Do not submit this sale again." />
+        </div>}
         {/* Action Buttons */}
         <div className="flex gap-2 p-4 pt-0">
           <Button
@@ -177,7 +181,7 @@ export function PaymentConfirmationModal({
           >
             {isProcessing ? (
               <span className="flex items-center gap-2">
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="h-4 w-4 motion-safe:animate-spin" />
                 Processing...
               </span>
             ) : (

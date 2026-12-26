@@ -1,5 +1,6 @@
 'use client';
 
+import { OperationProgress } from "@/components/operation-progress";
 import { useState } from 'react';
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label } from '@smartduka/ui';
 import { Plus, FolderPlus, Scan, AlertCircle, CheckCircle2, Info, Camera } from 'lucide-react';
@@ -405,6 +406,7 @@ export function QuickAddProductForm({ categories, onSubmit, onCategoryCreated, t
               <p className="text-xs text-muted-foreground">Check your actual stock and all product details above. Confirm below to save.</p>
             </> : <p className="text-sm text-muted-foreground">Review the details before saving the product to your real catalogue.</p>}
           </div>}
+          {isSubmitting && <OperationProgress label="Adding product to inventory" />}
           {/* Submit button */}
           <Button
             type="submit"

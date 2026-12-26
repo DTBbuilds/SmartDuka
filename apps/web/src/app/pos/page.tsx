@@ -2247,7 +2247,7 @@ function POSContent() {
 
       {/* Transaction Feedback */}
       <TransactionFeedback
-        type={feedbackType}
+        type={showPaymentConfirmation && feedbackType === "loading" ? null : feedbackType}
         message={feedbackMessage}
         onComplete={() => setFeedbackType(null)}
       />
