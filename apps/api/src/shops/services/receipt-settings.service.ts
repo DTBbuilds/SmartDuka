@@ -17,14 +17,11 @@ export class ReceiptSettingsService {
   async getSettings(shopId: string | Types.ObjectId): Promise<ReceiptSettingsResponseDto> {
     const shopObjectId = typeof shopId === 'string' ? new Types.ObjectId(shopId) : shopId;
 
-    let settings: any = await this.receiptSettingsModel.findOne({ shopId: shopObjectId });
+    const settings = await this.receiptSettingsModel.findOne({ shopId: shopObjectId });
 
-    if (!settings) {
-      // Create default settings
-      settings = await this.createDefaultSettings(shopObjectId);
-    }
-
-    return this.mapToResponseDto(settings.toObject());
+    // Receipt settings can be read by cashiers. Only an authenticated
+    // administrator's write should create or change a shop's preferences.
+    return this.mapToResponseDto((settings ?? this.defaultSettings(shopObjectId)).toObject());
   }
 
   /**
@@ -88,7 +85,7 @@ export class ReceiptSettingsService {
     await this.receiptSettingsModel.deleteOne({ shopId: shopObjectId });
 
     // Create new default settings
-    const settings = await this.createDefaultSettings(shopObjectId);
+    const settings = await this.defaultSettings(shopObjectId).save();
 
     return this.mapToResponseDto(settings);
   }
@@ -96,8 +93,8 @@ export class ReceiptSettingsService {
   /**
    * Create default settings for a new shop
    */
-  private async createDefaultSettings(shopId: Types.ObjectId): Promise<ReceiptSettingsDocument> {
-    const defaultSettings = new this.receiptSettingsModel({
+  private defaultSettings(shopId: Types.ObjectId): ReceiptSettingsDocument {
+    return new this.receiptSettingsModel({
       shopId,
       template: 'standard',
       paperWidth: 42,
@@ -165,8 +162,6 @@ export class ReceiptSettingsService {
       showTaxBreakdownByRate: true,
       includeFiscalData: false,
     });
-
-    return defaultSettings.save();
   }
 
   /**

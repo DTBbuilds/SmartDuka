@@ -23,6 +23,8 @@ import { SecuritySettings } from "@/components/settings/security-settings";
 import { KeyboardShortcutsPanel } from "@/components/settings/keyboard-shortcuts-panel";
 import { ReportPreferencesSettings } from "@/components/settings/report-preferences-settings";
 
+import { PosReceiptSettings } from "@/components/settings/pos-receipt-settings";
+
 export default function SettingsPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -44,6 +46,7 @@ export default function SettingsPage() {
   const isKes = shop?.currency === 'KES';
   const settingsNavItems = [
     { id: 'shop', label: 'Shop Settings', icon: Store, description: 'Business information' },
+    { id: 'receipts', label: 'POS Receipts', icon: Receipt, description: 'Receipt design and printing' },
     ...(isKes ? [
       { id: 'mpesa', label: 'M-Pesa', icon: Smartphone, description: 'Payment configuration' },
       { id: 'airtel', label: 'Airtel Money', icon: Smartphone, description: 'Shop Till for manual payments' },
@@ -596,6 +599,13 @@ export default function SettingsPage() {
             </CardContent>
           </Card>
         </TabsContent>
+
+        {shop?.id && (
+          <TabsContent value="receipts">
+            <PosReceiptSettings key={shop.id} shopId={shop.id} name={shopData.name || shop.name}
+              address={shopData.address} phone={shopData.phone} email={shopData.email} currency={shop.currency} />
+          </TabsContent>
+        )}
 
         {isKes && (
         <TabsContent value="mpesa">

@@ -54,8 +54,8 @@ import { useToast } from "@/lib/use-toast";
 import { ToastContainer } from "@/components/toast-container";
 import { BarcodeScannerUnified } from "@/components/barcode-scanner-unified";
 import { parsePOSScanPayload } from "@/lib/pos-scan-payload";
+import { RECEIPT_STYLE_ENDPOINT, RECEIPT_STYLE_UPDATED, type ReceiptStyle } from "@/lib/retail-receipt";
 import { ReceiptModal } from "@/components/receipt-modal";
-import { ReceiptPreviewModal } from "@/components/receipt-preview-modal";
 import { ReceiptData } from "@/lib/receipt-generator";
 import { useKeyboardShortcuts, POS_SHORTCUTS } from "@/hooks/use-keyboard-shortcuts";
 import { usePOSKeyboardShortcuts } from "@/hooks/use-pos-keyboard-shortcuts";
@@ -94,6 +94,7 @@ import { CustomerSelect } from "@/components/pos/customer-select";
 import { CustomerWithLoyalty } from "@/hooks/use-customers";
 
 type Product = {
+  sku?: string;
   _id: string;
   name: string;
   price: number;
@@ -111,6 +112,7 @@ type Category = {
 };
 
 type CartItem = {
+  sku?: string;
   productId: string;
   name: string;
   quantity: number;
@@ -119,6 +121,13 @@ type CartItem = {
   discountType?: 'fixed' | 'percentage';
   image?: string;
 };
+
+function receiptOrderItems(items: Array<CartItem & { lineTotal?: number }> | undefined, cart: CartItem[]): ReceiptData['items'] {
+  if (!Array.isArray(items) || !items.length) return cart.map(({ name, quantity, unitPrice, sku }) => ({ name, quantity, unitPrice, sku }));
+  const skuByProduct = new Map(cart.map(item => [item.productId, item.sku]));
+  return items.map(({ productId, name, quantity, unitPrice, lineTotal }) =>
+    ({ name, quantity, unitPrice, lineTotal, sku: skuByProduct.get(productId) }));
+}
 
 type PendingOrderRow = {
   id?: number;
@@ -164,8 +173,7 @@ function POSContent() {
   const [cashierName, setCashierName] = useState("Offline Cashier");
   const [pendingOrders, setPendingOrders] = useState<PendingOrderRow[]>([]);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
-  const [isReceiptOpen, setIsReceiptOpen] = useState(false);
-  const [lastReceipt, setLastReceipt] = useState<ReceiptData | null>(null);
+  const [lastReceipt, setLastReceipt] = useState<{ shopId: string; receipt: ReceiptData } | null>(null);
   const [currentTime, setCurrentTime] = useState<string>("");
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string | null>(null);
   const [amountTendered, setAmountTendered] = useState(0);
@@ -201,7 +209,8 @@ function POSContent() {
   const [businessTypeConfig, setBusinessTypeConfig] = useState<any>(null);
   const [orderType, setOrderType] = useState<string>('standard');
   const [tableNumber, setTableNumber] = useState<string>('');
-  const [receiptsHistory, setReceiptsHistory] = useState<StoredReceipt[]>([]);
+  const [receiptHistoryState, setReceiptHistoryState] = useState<{ shopId: string; records: StoredReceipt[] }>();
+  const [receiptStyleState, setReceiptStyleState] = useState<{ shopId: string; token: string; style: ReceiptStyle }>();
   const [isReceiptsHistoryOpen, setIsReceiptsHistoryOpen] = useState(false);
   const [showPaymentMethodModal, setShowPaymentMethodModal] = useState(false);
   const [showMpesaFlow, setShowMpesaFlow] = useState(false);
@@ -500,37 +509,65 @@ function POSContent() {
   // Use smart cache for fast barcode lookups (works offline)
   const { getByBarcode: getCachedProductByBarcode, allProducts: cachedProducts } = usePOSProducts();
 
-  // Load receipts history from localStorage on mount
+  const receiptsHistory = receiptHistoryState && receiptHistoryState.shopId === shopId ? receiptHistoryState.records : [];
+  const receiptStyle = receiptStyleState && receiptStyleState.shopId === shopId && receiptStyleState.token === token
+    ? receiptStyleState.style : undefined;
+
   useEffect(() => {
-    if (typeof window === 'undefined' || !shopId) return;
-    try {
-      const stored = localStorage.getItem(`receipts-history-${shopId}`);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        // Only keep receipts from the last 7 days
-        const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-        const recentReceipts = parsed.filter((r: StoredReceipt) => {
-          const receiptDate = new Date(r.date).getTime();
-          return receiptDate > sevenDaysAgo;
+    if (!shopId || !token) return;
+    const controller = new AbortController();
+    let request = 0;
+    const load = async () => {
+      const revision = ++request;
+      try {
+        const res = await fetch(`${config.apiUrl}${RECEIPT_STYLE_ENDPOINT}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+          cache: 'no-store',
         });
-        setReceiptsHistory(recentReceipts);
-      }
-    } catch (err) {
-      console.error('Failed to load receipts history:', err);
-    }
+        if (!res.ok) return;
+        const style = await res.json();
+        if (style && !controller.signal.aborted && request === revision) {
+          setReceiptStyleState({ shopId, token, style });
+        }
+      } catch { /* Receipt styling is optional and never blocks a sale. */ }
+    };
+    const refresh = () => { void load(); };
+    refresh();
+    window.addEventListener(RECEIPT_STYLE_UPDATED, refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      controller.abort();
+      window.removeEventListener(RECEIPT_STYLE_UPDATED, refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [shopId, token]);
+
+  useEffect(() => {
+    if (!shopId) return;
+    let records: StoredReceipt[] = [];
+    try {
+      const parsed = JSON.parse(localStorage.getItem(`receipts-history-${shopId}`) || '[]');
+      const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+      if (Array.isArray(parsed)) records = parsed.filter((r: StoredReceipt) =>
+        r && typeof r.orderNumber === 'string' && Array.isArray(r.items) && new Date(r.date).getTime() > sevenDaysAgo);
+    } catch { /* Start with an empty local history if storage is unavailable. */ }
+    setReceiptHistoryState({ shopId, records });
   }, [shopId]);
 
-  // Save receipts history to localStorage when it changes
   useEffect(() => {
-    if (typeof window === 'undefined' || !shopId || receiptsHistory.length === 0) return;
+    if (!shopId || !receiptHistoryState || receiptHistoryState.shopId !== shopId) return;
     try {
-      // Keep only the last 50 receipts to avoid localStorage limits
-      const toStore = receiptsHistory.slice(0, 50);
-      localStorage.setItem(`receipts-history-${shopId}`, JSON.stringify(toStore));
-    } catch (err) {
-      console.error('Failed to save receipts history:', err);
-    }
-  }, [receiptsHistory, shopId]);
+      localStorage.setItem(`receipts-history-${shopId}`, JSON.stringify(receiptHistoryState.records.slice(0, 50)));
+    } catch { /* Storage unavailable. The receipt is still reachable in this session. */ }
+  }, [receiptHistoryState, shopId]);
+
+  const rememberReceipt = (receipt: StoredReceipt) => {
+    setReceiptHistoryState(prev => ({
+      shopId,
+      records: [receipt, ...(prev && prev.shopId === shopId ? prev.records : [])].slice(0, 50),
+    }));
+  };
 
   const categoryTabs = useMemo(
     () => [
@@ -734,6 +771,7 @@ function POSContent() {
           categoryId: product.categoryId,
           updatedAt: product.updatedAt,
           barcode: product.barcode,
+          sku: product.sku,
           image: product.image || undefined,
         }));
         if (controller.signal.aborted) return;
@@ -1059,6 +1097,7 @@ function POSContent() {
           name: product.name,
           quantity: 1,
           unitPrice: product.price,
+          sku: product.sku,
           image: product.image,
         },
       ];
@@ -1544,16 +1583,19 @@ function POSContent() {
       : undefined;
     const receipt: ReceiptData = {
       orderNumber,
-      date: new Date(),
-      items: cartItems,
+      date: canonicalOrder?.createdAt ? new Date(canonicalOrder.createdAt) : new Date(),
+      style: receiptStyle,
+      branchName: currentBranch?.name,
+      taxInclusive: shopSettings?.tax?.inclusive === true,
+      items: receiptOrderItems(canonicalOrder?.items, cartItems),
       subtotal: orderSubtotal,
       tax: orderTax,
       taxRate: shopSettings?.tax?.enabled ? shopSettings.tax.rate : 0,
       total: orderTotal,
+      discount: canonicalOrder?.loyaltyDiscount,
       customerName: selectedCustomer?.name || customerName || undefined,
       cashierName,
       paymentMethod: methodKey === 'mpesa' ? 'mpesa' : 'card',
-      notes: orderNotes || undefined,
       mpesaReceiptNumber: methodKey === 'mpesa' ? providerRef : undefined,
       // Shop details from settings or defaults
       shopName: receiptSettings.shopName || shop?.name,
@@ -1562,20 +1604,20 @@ function POSContent() {
       shopEmail: receiptSettings.shopEmail,
       shopTaxPin: receiptSettings.shopTaxPin,
       footerMessage: receiptSettings.footerMessage || 'Thank you for your purchase!',
-      currency: shop?.currency,
+      currency: canonicalOrder?.currency || shop?.currency,
       // Loyalty points info
       loyaltyPointsRedeemed: loyaltyPointsToRedeem > 0 ? loyaltyPointsToRedeem : undefined,
       loyaltyDiscount: loyaltyPointsToRedeem > 0 ? loyaltyPointsToRedeem : undefined,
       loyaltyPointsBalance: mpesaLoyaltyBalance,
     };
-    setLastReceipt(receipt);
+    setLastReceipt({ shopId, receipt });
     
     // Add to receipts history
     const storedReceipt: StoredReceipt = {
       ...receipt,
       id: `receipt-${pendingOrderId || Date.now()}`,
     };
-    setReceiptsHistory((prev) => [storedReceipt, ...prev]);
+    rememberReceipt(storedReceipt);
     
     // Show receipt preview
     setShowReceiptPreview(true);
@@ -1788,20 +1830,22 @@ function POSContent() {
         : undefined;
       const receipt: ReceiptData = {
         orderNumber: order.orderNumber || "N/A",
-        date: new Date(),
-        items: cartItems,
+        date: order.createdAt ? new Date(order.createdAt) : new Date(),
+        style: receiptStyle,
+        branchName: currentBranch?.name,
+        taxInclusive: shopSettings?.tax?.inclusive === true,
+        items: receiptOrderItems(order.items, cartItems),
         subtotal: order.subtotal ?? subtotal,
         tax: order.tax ?? tax,
         taxRate: shopSettings?.tax?.enabled ? shopSettings.tax.rate : 0,
         total: order.total ?? total,
+        discount: order.loyaltyDiscount,
         customerName: selectedCustomer?.name || customerName || undefined,
         cashierName,
         paymentMethod: selectedPaymentMethod || 'cash',
-        notes: recordingAirtel
-          ? [orderNotes, `Airtel receipt: ${order.payments?.[0]?.reference || ''}`].filter(Boolean).join(' • ')
-          : orderNotes || undefined,
+        paymentReference: recordingAirtel ? order.payments?.[0]?.reference : undefined,
         amountTendered: selectedPaymentMethod === 'cash' ? amountTendered : undefined,
-        change: selectedPaymentMethod === 'cash' ? Math.max(0, amountTendered - total) : undefined,
+        change: selectedPaymentMethod === 'cash' ? Math.max(0, amountTendered - (order.total ?? payable)) : undefined,
         // Shop details from settings or defaults
         shopName: receiptSettings.shopName || shop?.name,
         shopAddress: receiptSettings.shopAddress,
@@ -1809,21 +1853,21 @@ function POSContent() {
         shopEmail: receiptSettings.shopEmail,
         shopTaxPin: receiptSettings.shopTaxPin,
         footerMessage: receiptSettings.footerMessage || 'Thank you for your purchase!',
-        currency: shop?.currency,
+        currency: order.currency || shop?.currency,
         // Loyalty points info
         loyaltyPointsEarned: loyaltyEarned > 0 ? loyaltyEarned : undefined,
         loyaltyPointsRedeemed: loyaltyPointsToRedeem > 0 ? loyaltyPointsToRedeem : undefined,
         loyaltyDiscount: loyaltyPointsToRedeem > 0 ? loyaltyPointsToRedeem : undefined,
         loyaltyPointsBalance: loyaltyBalance,
       };
-      setLastReceipt(receipt);
+      setLastReceipt({ shopId, receipt });
       
       // Add to receipts history
       const storedReceipt: StoredReceipt = {
         ...receipt,
         id: `receipt-${order.orderNumber || Date.now()}`,
       };
-      setReceiptsHistory((prev) => [storedReceipt, ...prev]);
+      rememberReceipt(storedReceipt);
       
       // Show receipt preview instead of auto-printing
       setShowReceiptPreview(true);
@@ -2530,27 +2574,13 @@ function POSContent() {
         onScan={handleBarcodeScanned}
       />
 
-      {/* Receipt Preview Modal */}
-      <ReceiptPreviewModal
+      <ReceiptModal
         isOpen={showReceiptPreview}
-        receipt={lastReceipt}
-        formatCurrency={formatCurrency}
-        onPrint={() => {
-          setIsReceiptOpen(true);
-          setShowReceiptPreview(false);
-          resetCheckout();
-        }}
         onClose={() => {
           setShowReceiptPreview(false);
           resetCheckout();
         }}
-      />
-
-      {/* Receipt Modal */}
-      <ReceiptModal
-        isOpen={isReceiptOpen}
-        onClose={() => setIsReceiptOpen(false)}
-        receipt={lastReceipt}
+        receipt={lastReceipt && lastReceipt.shopId === shopId ? lastReceipt.receipt : null}
       />
 
       {/* Receipts History Modal */}
