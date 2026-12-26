@@ -45,6 +45,43 @@ interface CSVImportModalProps {
   categories?: Category[]; // Pre-loaded categories (optional)
 }
 
+function ImportProgress({ reading, count }: { reading: boolean; count: number }) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const start = performance.now();
+    const timer = window.setInterval(() => setSeconds(Math.floor((performance.now() - start) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const label = reading ? "Checking CSV rows" : `Importing ${count.toLocaleString()} ${count === 1 ? "product" : "products"}`;
+  return (
+    <div className="space-y-3" role="status" aria-atomic="true">
+      <div className="flex items-center justify-between gap-3">
+        <span className="flex items-center gap-2 text-sm font-semibold">
+          <FileSpreadsheet aria-hidden="true" className="h-5 w-5 text-primary" />{label}
+        </span>
+        <span aria-hidden="true" className="text-sm tabular-nums text-muted-foreground">
+          {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+        </span>
+      </div>
+      <div role="progressbar" aria-label={label} className="h-2 overflow-hidden rounded-full bg-primary/10">
+        <div className="sd-import-sweep h-full w-2/5 rounded-full bg-primary" />
+      </div>
+      <style>{`
+        @keyframes sd-import-slide { from { transform: translateX(0) } to { transform: translateX(150%) } }
+        @media (prefers-reduced-motion: no-preference) {
+          .sd-import-sweep { animation: sd-import-slide 1.3s ease-in-out infinite alternate }
+        }
+        @media (prefers-reduced-motion: reduce) { .sd-import-sweep { width: 100%; opacity: .55 } }
+      `}</style>
+      <p className="text-sm text-muted-foreground">
+        {reading ? "Checking the file before preview." : seconds >= 15
+          ? "Still waiting for confirmation. Keep this window open and avoid submitting the file again."
+          : "Keep this window open while SmartDuka confirms the import."}
+      </p>
+    </div>
+  );
+}
+
 export function CSVImportModal({ isOpen, onClose, onImport, token, currency, categories: preloadedCategories }: CSVImportModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -56,7 +93,7 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
   const [submitError, setSubmitError] = useState("");
   const [reviewed, setReviewed] = useState(false);
   const busy = useRef(false);
-  const [loadingStatus, setLoadingStatus] = useState<string>("");
+
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [categories, setCategories] = useState<Category[]>(preloadedCategories || []);
   const [loadingCategories, setLoadingCategories] = useState(false);
@@ -117,7 +154,7 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
     busy.current = true;
     setSubmitError("");
     try {
-      setIsLoading(true); setLoadingStatus("Saving products…");
+      setIsLoading(true);
       const importRes = await onImport(parseResult.data, options);
       if (!importRes || !['imported', 'updated', 'skipped'].every(key => Number.isSafeInteger(importRes[key as 'imported' | 'updated' | 'skipped']) && importRes[key as 'imported' | 'updated' | 'skipped'] >= 0)) {
         throw new Error('Import result could not be confirmed. Check the catalogue before retrying the same file.');
@@ -128,7 +165,7 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
       if (fileInputRef.current) fileInputRef.current.value = "";
     } catch (err: any) {
       setSubmitError(err?.message || "Import could not be confirmed. Check your catalogue before retrying.");
-    } finally { busy.current = false; setIsLoading(false); setLoadingStatus(""); }
+    } finally { busy.current = false; setIsLoading(false); }
   };
 
   const close = () => {
@@ -146,14 +183,15 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
 
   return (
     <Dialog open={isOpen} onOpenChange={open => { if (!open) close(); }}>
-      <DialogContent style={{ width: "min(96vw, 1080px)", maxWidth: "none", maxHeight: "92dvh", display: "flex" }}
+      <DialogContent style={{ width: importResult ? "min(96vw, 640px)" : "min(96vw, 1080px)", maxWidth: "none", maxHeight: "92dvh", display: "flex" }}
         className="flex-col gap-0 overflow-hidden rounded-2xl p-0">
         <DialogHeader className="shrink-0 border-b px-5 py-4 text-left sm:px-7">
-          <DialogTitle>Import products</DialogTitle>
-          <p className="text-sm text-muted-foreground">Check prices in {currency || "your shop currency"} and opening stock before importing.</p>
+          <DialogTitle>{importResult ? "Import results" : "Import products"}</DialogTitle>
+          {!importResult && <p className="text-sm text-muted-foreground">Check prices in {currency || "your shop currency"} and opening stock before importing.</p>}
         </DialogHeader>
         <div className="grid min-h-0 grid-cols-1 gap-5 overflow-y-auto p-5 sm:p-7 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <section className="min-w-0 space-y-4">
+          <section className="min-w-0 space-y-4 last:lg:col-span-2">
+            {!importResult && <>
             <h3 className="text-sm font-semibold">Product file</h3>
           {/* File Upload */}
           <div>
@@ -176,6 +214,7 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
             </Button>
           </div>
 
+            </>}
           {/* Parse Preview */}
           {parseResult && !importResult && (
             <div className="rounded-md border border-blue-500/40 bg-blue-500/10 p-3">
@@ -250,11 +289,11 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
 
           {/* Success */}
           {importResult && (
-            <div className="rounded-md border border-green-500/40 bg-green-500/10 p-3 space-y-2">
+            <div role="status" className="rounded-md border border-green-500/40 bg-green-500/10 p-3 space-y-2">
               <div className="flex gap-2">
                 <CheckCircle className="h-4 w-4 text-green-600 dark:text-green-400 flex-shrink-0 mt-0.5" />
-                <div className="text-xs text-green-600 dark:text-green-400">
-                  <p className="font-medium">Import results</p>
+                <div className="text-sm text-green-800 dark:text-green-300">
+                  <p className="font-semibold">{errors.length ? "Finished with issues to review" : "Import complete"}</p>
                   <ul className="mt-1 space-y-0.5">
                     <li>• {importResult.imported} products imported</li>
                     {importResult.updated > 0 && <li>• {importResult.updated} products updated</li>}
@@ -269,7 +308,7 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
           )}
 
           </section>
-          <aside className="min-w-0 space-y-4">
+          {!importResult && <aside className="min-w-0 space-y-4">
           {/* Import Options */}
           {parseResult?.data && !importResult && (
             <div className="rounded-xl border p-4 space-y-3">
@@ -327,7 +366,7 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
                     checked={options.autoSuggestCategories}
                     onChange={(e) => { setReviewed(false); setOptions({ ...options, autoSuggestCategories: e.target.checked }); }}
                     className="rounded border-slate-300"
-                    disabled={!!options.targetCategoryId}
+                    disabled={!!options.targetCategoryId || isLoading}
                   />
                   <Sparkles className="h-3 w-3 text-purple-500" />
                   <span>Auto-suggest categories by product name</span>
@@ -361,9 +400,12 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
             Download starter template
           </Button>
             </div>}
-          </aside>
+          </aside>}
         </div>
         <div className="max-h-[45dvh] shrink-0 overflow-y-auto space-y-3 border-t bg-background px-5 py-4 sm:px-7">
+          {isLoading || parsing ? (
+            <ImportProgress reading={parsing} count={parseResult?.data?.length ?? 0} />
+          ) : <>
           {submitError && <p role="alert" className="text-sm text-destructive">{submitError}</p>}
           {!!parseResult?.data?.length && !importResult && <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} disabled={isLoading} className="mt-1" />
@@ -378,18 +420,19 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
               className="min-h-11 px-3 sm:px-6"
               disabled={isLoading}
             >
-              <X className="h-4 w-4 mr-2" />
+              {importResult ? <CheckCircle className="h-4 w-4 mr-2" /> : <X className="h-4 w-4 mr-2" />}
               {importResult ? "Done" : "Cancel"}
             </Button>
-            <Button
+            {!!parseResult?.data?.length && !importResult && <Button
               size="sm"
               onClick={handleImport}
               disabled={!parseResult?.data?.length || !reviewed || isLoading || parsing || !!importResult}
               className="min-h-11 px-3 sm:px-6"
             >
-              {isLoading ? (loadingStatus || "Importing...") : `Import ${parseResult?.validRows || 0} Products`}
-            </Button>
+              Import {parseResult.data.length} {parseResult.data.length === 1 ? "Product" : "Products"}
+            </Button>}
           </div>
+          </>}
         </div>
       </DialogContent>
     </Dialog>
