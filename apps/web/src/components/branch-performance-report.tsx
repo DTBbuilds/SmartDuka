@@ -1,5 +1,6 @@
 'use client';
 
+import { OperationProgress } from "@/components/operation-progress";
 import { config } from '@/lib/config';
 import { useEffect, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, Button, Badge } from '@smartduka/ui';
@@ -14,7 +15,6 @@ import {
   Share2,
   BarChart3,
   Calendar,
-  Loader2,
   ArrowUpRight,
   ArrowDownRight,
 } from 'lucide-react';
@@ -276,7 +276,7 @@ export function BranchPerformanceReport() {
       {/* Loading State */}
       {loading && (
         <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+          <OperationProgress label="Preparing branch performance report" />
         </div>
       )}
 
