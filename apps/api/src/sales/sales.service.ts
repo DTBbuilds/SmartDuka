@@ -162,7 +162,7 @@ export class SalesService {
     );
     if (!stockValidation.isValid) {
       throw new BadRequestException(
-        `Insufficient stock: ${stockValidation.errors.join('; ')}`,
+        { code: 'POS_STOCK_CHANGED', message: `Insufficient stock: ${stockValidation.errors.join('; ')}` },
       );
     }
 
@@ -172,11 +172,11 @@ export class SalesService {
     try {
       shopSettings = await this.shopSettingsService.getByShopId(shopId);
     } catch {
-      throw new ServiceUnavailableException('Shop tax settings unavailable. Retry checkout.');
+      throw new ServiceUnavailableException({ code: 'POS_TAX_UNAVAILABLE', message: 'Shop tax settings unavailable. Retry checkout.' });
     }
     const policy = shopSettings?.tax;
     if (typeof policy?.enabled !== 'boolean' || !Number.isFinite(policy.rate) || policy.rate < 0 || policy.rate > 1) {
-      throw new ServiceUnavailableException('Shop tax settings require review before checkout.');
+      throw new ServiceUnavailableException({ code: 'POS_TAX_REVIEW', message: 'Shop tax settings require review before checkout.' });
     }
     const taxEnabled = policy.enabled;
     const baseTaxRate = taxEnabled ? policy.rate : 0;
@@ -357,7 +357,7 @@ export class SalesService {
       Math.abs(round2(dto.expectedTotal) - finalTotal) > TENDER_TOLERANCE
     ) {
       throw new ConflictException(
-        `Checkout quote mismatch: the confirmed total was ${round2(dto.expectedTotal).toFixed(2)} but the current authoritative total is ${finalTotal.toFixed(2)}. The cart or pricing changed — restart the checkout.`,
+        { code: 'POS_QUOTE_CHANGED', message: `Checkout quote mismatch: the confirmed total was ${round2(dto.expectedTotal).toFixed(2)} but the current authoritative total is ${finalTotal.toFixed(2)}. The cart or pricing changed — restart the checkout.` },
       );
     }
 

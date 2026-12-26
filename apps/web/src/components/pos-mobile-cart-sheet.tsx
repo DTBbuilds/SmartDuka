@@ -34,7 +34,9 @@ interface POSMobileCartSheetProps {
   onCustomerNameChange: (name: string) => void;
   onRemoveItem: (productId: string) => void;
   onUpdateQuantity: (productId: string, quantity: number) => void;
-  onCheckout: () => void;
+  onCheckout: () => boolean;
+  checkoutStatus?: React.ReactNode;
+  checkoutBlocked?: boolean;
   onClearCart: () => void;
   /** Map of productId -> available stock for validation */
   productStocks?: Record<string, number>;
@@ -59,6 +61,8 @@ export function POSMobileCartSheet({
   onRemoveItem,
   onUpdateQuantity,
   onCheckout,
+  checkoutStatus,
+  checkoutBlocked,
   onClearCart,
   productStocks = {},
   selectedCustomer,
@@ -310,22 +314,22 @@ export function POSMobileCartSheet({
               )}
               <div className="flex justify-between font-bold text-lg pt-2 border-t">
                 <span>Total</span>
-                <span className="text-primary">{formatCurrency(total - loyaltyPointsToRedeem)}</span>
+                <span className="text-primary">{checkoutBlocked ? "Pending" : formatCurrency(total - loyaltyPointsToRedeem)}</span>
               </div>
             </div>
 
+            {checkoutStatus}
             {/* Checkout Button */}
             <Button
               onClick={() => {
-                onCheckout();
-                onClose();
+                if (onCheckout()) onClose();
               }}
-              disabled={isCheckingOut || cartItems.length === 0}
+              disabled={isCheckingOut || checkoutBlocked || cartItems.length === 0}
               className="w-full h-14 text-lg font-semibold gap-2"
               size="lg"
             >
               <ShoppingCart className="h-5 w-5" />
-              {isCheckingOut ? 'Processing...' : `Pay ${formatCurrency(total - loyaltyPointsToRedeem)}`}
+              {isCheckingOut ? 'Processing...' : checkoutBlocked ? 'Checkout paused' : `Pay ${checkoutBlocked ? "Pending" : formatCurrency(total - loyaltyPointsToRedeem)}`}
             </Button>
           </div>
         )}

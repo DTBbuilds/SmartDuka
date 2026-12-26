@@ -86,6 +86,8 @@ import { KeyboardShortcutsHelp } from "@/components/keyboard-shortcuts-help";
 import { useBarcodeScanner } from "@/hooks/use-barcode-scanner";
 import { smartCache } from "@/lib/smart-cache-manager";
 import { usePOSProducts } from "@/hooks/use-smart-cache";
+import { POSCheckoutStatus } from "@/components/pos-checkout-status";
+import { canQueueCashCheckout, checkoutIssue, PosCheckoutError, PosSettingsError, readPosSettings, settingsIssues, type SettingsFailure } from "@/lib/pos-checkout-errors";
 import { validateCheckoutSession, probeSupportsQuoteIntegrity, type CheckoutQuote } from "@/lib/checkout-session";
 import { CustomerSelect } from "@/components/pos/customer-select";
 import { CustomerWithLoyalty } from "@/hooks/use-customers";
@@ -178,10 +180,10 @@ function POSContent() {
   const [currentShift, setCurrentShift] = useState<any>(null);
   const [isCheckoutMode, setIsCheckoutMode] = useState(false);
   const [showReceiptPreview, setShowReceiptPreview] = useState(false);
-  const [shopSettings, setShopSettings] = useState<any>(null);
   // QUALITY-CORE1: checkout is blocked until tax settings have resolved —
   // an unresolved/null settings state must never present a pre-tax total.
-  const [settingsReady, setSettingsReady] = useState(false);
+  const [settingsRequest, setSettingsRequest] = useState(0);
+  const [settings, setSettings] = useState<{ shopId: string; token: string; request: number; data?: any; failure?: SettingsFailure } | null>(null);
   // POS-CURRENCY-CHECKOUT-P0: the canonical checkout quote, captured when the
   // cashier starts checkout and validated at every subsequent step. Cart,
   // payment modal, confirmation and submission must all agree with it.
@@ -471,6 +473,12 @@ function POSContent() {
 
   // Get shopId from user context for multi-tenant isolation (moved up for receipts persistence)
   const shopId = user?.shopId || (shop as any)?._id || shop?.id || '';
+  const activeSettings = settings && settings.shopId === shopId && settings.token === token && settings.request === settingsRequest ? settings : null;
+  const shopSettings = activeSettings?.data ?? null;
+  const settingsReady = !!shopSettings && !!token;
+  const settingsFailure = !token ? 'session' : !shopId ? 'access' : activeSettings?.failure;
+  const retrySettings = () => setSettingsRequest((current) => current + 1);
+
 
   // Initialize smart cache for offline support and fast product lookups
   useEffect(() => {
@@ -752,82 +760,62 @@ function POSContent() {
     return () => controller.abort();
   }, [q, tab, currentBranch?._id]);
 
-  // Fetch shop settings and business type config on mount
+  // Tax is required. Business profile, Airtel readiness and capability probing
+  // are separate and must never invalidate a good tax response.
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     setAirtelSetup(null);
-    setSettingsReady(false);
-    setShopSettings(null);
-    const fetchShopSettings = async () => {
+    setBusinessTypeConfig(null);
+    setOrderType('standard');
+    setApiSupportsQuoteIntegrity(false);
+    const load = async () => {
+      if (!shopId || !token) return;
+      const base = config.apiUrl;
+      const scope = { shopId, token, request: settingsRequest };
+      const headers = { Authorization: `Bearer ${token}` };
+      const fetchSetting = (path: string) => fetch(`${base}${path}`, {
+        headers, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]), cache: 'no-store',
+      });
+      const path = `/shop-settings/${encodeURIComponent(shopId)}`;
+      let data;
       try {
-        if (!shop?.id || !token) return;
-        const base = config.apiUrl;
-        const [settingsRes, btConfigRes] = await Promise.all([
-          fetch(`${base}/shop-settings/${shop.id}`, {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-          fetch(`${base}/shop-settings/${shop.id}/business-type-config`, {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-        ]);
-        if (settingsRes.ok) {
-          const settingsText = await settingsRes.text();
-          const data = settingsText ? JSON.parse(settingsText) : {};
-          if (cancelled) return;
-          if (typeof data?.tax?.enabled !== 'boolean' || !Number.isFinite(data.tax.rate) || data.tax.rate < 0 || data.tax.rate > 1) throw new Error('Invalid shop tax policy');
-          setShopSettings(data);
-          setSettingsReady(true);
-          if (/^[0-9]{5,12}$/.test(data.airtelMoneyTill || '')) {
-            void fetch(`${base}/sales/manual-airtel-availability`, {
-              headers: { Authorization: `Bearer ${token}` },
-            }).then(async (response) => {
-              const body = response.ok ? await response.json() : null;
-              if (!cancelled && body?.available === true) {
-                setAirtelSetup({ shopId: shop.id, till: data.airtelMoneyTill });
-              }
-            }).catch(() => {});
+        data = await readPosSettings(await fetchSetting(path));
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setSettings({ ...scope, failure: error instanceof PosSettingsError ? error.reason : 'unavailable' });
+        }
+        return;
+      }
+      if (controller.signal.aborted) return;
+
+      // Do not open checkout while a new server's quote capability is still
+      // being determined. Older APIs remain compatible when it is absent.
+      try {
+        const cap = await fetchSetting('/sales/checkout-capabilities');
+        if (!controller.signal.aborted) setApiSupportsQuoteIntegrity(probeSupportsQuoteIntegrity(cap.status));
+      } catch { /* old/offline API: omit the unsupported field */ }
+      if (controller.signal.aborted) return;
+      setSettings({ ...scope, data });
+
+      void fetchSetting(`${path}/business-type-config`).then(async (res) => {
+        const bt = res.ok ? await res.json() : null;
+        if (controller.signal.aborted || !bt) return;
+        setBusinessTypeConfig(bt);
+        if (bt.posConfig?.defaultOrderType) setOrderType(bt.posConfig.defaultOrderType);
+      }).catch(() => { /* optional profile */ });
+
+      if (shop?.id === shopId && /^[0-9]{5,12}$/.test(data.airtelMoneyTill || '')) {
+        void fetchSetting('/sales/manual-airtel-availability').then(async (res) => {
+          const body = res.ok ? await res.json() : null;
+          if (!controller.signal.aborted && body?.available === true) {
+            setAirtelSetup({ shopId, till: data.airtelMoneyTill });
           }
-        } else {
-          throw new Error('Shop settings request failed: ' + settingsRes.status);
-        }
-        if (btConfigRes.ok) {
-          const btText = await btConfigRes.text();
-          const btData = btText ? JSON.parse(btText) : null;
-          if (btData) {
-            setBusinessTypeConfig(btData);
-            // Set default order type from POS config
-            if (btData.posConfig?.defaultOrderType) {
-              setOrderType(btData.posConfig.defaultOrderType);
-            }
-          }
-        }
-        // POS-CURRENCY-CHECKOUT-DEPLOY1 — API CAPABILITY PROBE. Render and
-        // Vercel both auto-deploy on a main push, so a combined push does not
-        // guarantee API-first ordering. The quote-integrity field
-        // (expectedTotal) is rejected by the OLD API's forbidNonWhitelisted
-        // pipe, so it is only sent when the API affirmatively advertises the
-        // capability via GET /sales/checkout-capabilities — an endpoint that
-        // exists ONLY in releases accepting the field. (The earlier probe
-        // used /shops/currency-policy, which already exists in the deployed
-        // previous release — a false positive that would have broken every
-        // checkout in a web-first deploy.) Only a 200 enables the field.
-        try {
-          const capRes = await fetch(`${base}/sales/checkout-capabilities`, {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          setApiSupportsQuoteIntegrity(probeSupportsQuoteIntegrity(capRes.status));
-        } catch {
-          setApiSupportsQuoteIntegrity(false);
-        }
-      } catch (err) {
-        console.error('Failed to fetch shop settings:', err);
-        if (!cancelled) { setShopSettings(null); setSettingsReady(false); }
+        }).catch(() => { /* optional payment method stays unavailable */ });
       }
     };
-
-    fetchShopSettings();
-    return () => { cancelled = true; };
-  }, [shop?.id, token]);
+    void load();
+    return () => controller.abort();
+  }, [shopId, shop?.id, token, settingsRequest]);
 
   // Fetch M-Pesa config status on mount
   useEffect(() => {
@@ -937,6 +925,8 @@ function POSContent() {
     shopSettings?.tax?.enabled && shopSettings?.tax?.inclusive === true
       ? round2(subtotalAfterDiscount)
       : round2(subtotalAfterDiscount + tax);
+
+  const payable = round2(Math.max(0, total - loyaltyPointsToRedeem));
 
   // Create a map of productId -> quantity in cart for real-time stock display
   const cartQuantities = useMemo(() => {
@@ -1139,42 +1129,36 @@ function POSContent() {
   });
 
   // New checkout flow: clicking checkout opens payment method selection
-  const handleCheckout = async () => {
+  const handleCheckout = (): boolean => {
     if (airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shop?.id) {
       setSelectedPaymentMethod('airtel_money');
       setShowPaymentConfirmation(true);
-      return;
+      return true;
     }
     if (cartItems.length === 0) {
       toast({ type: 'info', title: 'Cart is empty', message: 'Add items before checkout' });
-      return;
+      return false;
     }
-    if (total <= 0) {
-      toast({ type: 'error', title: 'Invalid total', message: 'The payable amount must be greater than zero.' });
-      return;
-    }
-
-    // QUALITY-CORE1: never check out against an unresolved tax configuration —
-    // the quoted total must reflect the same tax rules the server will apply.
     if (!settingsReady) {
-      toast({
-        type: 'info',
-        title: 'Shop settings not ready',
-        message: 'Reload this workspace or retry once shop tax settings are available.',
-      });
-      return;
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) setShowMobileCart(true);
+      return false;
     }
-
+    if (!Number.isFinite(payable) || payable <= 0) {
+      setCheckoutError('The sale total must be greater than zero. Review the items and discounts.');
+      return false;
+    }
+    setCheckoutError(null);
     // POS-CURRENCY-CHECKOUT-P0: freeze the canonical quote for this checkout
     // session. Every later step validates against it.
     setCheckoutQuote({
       itemCount: cartItems.reduce((sum, item) => sum + item.quantity, 0),
-      total,
+      total: payable,
       currency: shop?.currency,
     });
 
     // Show payment method modal - user selects payment method after clicking checkout
     setShowPaymentMethodModal(true);
+    return true;
   };
 
   // P0-10D — ORDER-FIRST CARD FLOW: create the canonical pending order
@@ -1188,7 +1172,8 @@ function POSContent() {
     amountMinor: number;
     currency: string;
   }> => {
-    const payableTotal = total - loyaltyPointsToRedeem;
+    if (!settingsReady || !checkoutQuote || checkoutQuote.total !== payable) throw new PosCheckoutError(409, { code: 'POS_QUOTE_CHANGED' });
+    const payableTotal = checkoutQuote.total;
     const payload: any = {
       items: cartItems.map((item) => ({
         productId: item.productId,
@@ -1197,6 +1182,7 @@ function POSContent() {
         unitPrice: item.unitPrice,
       })),
       taxRate: shopSettings?.tax?.enabled ? shopSettings.tax.rate : 0,
+      ...(apiSupportsQuoteIntegrity ? { expectedTotal: payableTotal } : {}),
       payments: [
         {
           method: 'stripe',
@@ -1238,11 +1224,10 @@ function POSContent() {
     }
 
     if (!res.ok) {
-      throw new Error(order?.message ?? `Failed to create order (${res.status})`);
+      throw new PosCheckoutError(res.status, order);
     }
 
     const orderId = order._id || order.id;
-    setPendingOrderId(orderId);
     // QUALITY-CORE1 R1: the PaymentIntent amount must be the SERVER-DERIVED
     // stripe allocation from the checkout response — the client quote can
     // diverge (tax settings, loyalty, price changes) and the server rejects
@@ -1250,10 +1235,11 @@ function POSContent() {
     const serverAllocation = (order.payments ?? []).find(
       (p: any) => p.method === 'stripe',
     );
-    const chargedAmount =
-      typeof serverAllocation?.amount === 'number'
-        ? serverAllocation.amount
-        : payableTotal;
+    const chargedAmount = serverAllocation?.amount;
+    if (!orderId || typeof chargedAmount !== 'number' || !Number.isFinite(chargedAmount) || chargedAmount <= 0) {
+      throw new PosCheckoutError(409);
+    }
+    setPendingOrderId(orderId);
     return {
       orderId,
       orderNumber: order.orderNumber,
@@ -1264,8 +1250,12 @@ function POSContent() {
 
   // Called when user selects a payment method from the modal
   const handlePaymentMethodConfirm = async (paymentMethod: string, cashAmountTendered?: number, referenceOrPhone?: string) => {
-    setSelectedPaymentMethod(paymentMethod);
     setShowPaymentMethodModal(false);
+    if (!settingsReady || !checkoutQuote || checkoutQuote.total !== payable) {
+      toast({ type: 'error', ...checkoutIssue(new PosCheckoutError(409, { code: 'POS_QUOTE_CHANGED' })) });
+      return;
+    }
+    setSelectedPaymentMethod(paymentMethod);
     
     if (paymentMethod === 'airtel_money') {
       if (!airtelSetup || airtelSetup.shopId !== shop?.id || !referenceOrPhone || pendingOrderId) {
@@ -1306,10 +1296,11 @@ function POSContent() {
             unitPrice: item.unitPrice,
           })),
           taxRate: shopSettings?.tax?.enabled ? shopSettings.tax.rate : 0,
+          ...(apiSupportsQuoteIntegrity ? { expectedTotal: checkoutQuote.total } : {}),
           payments: [
             {
               method: 'mpesa',
-              amount: total - loyaltyPointsToRedeem, // Apply loyalty discount
+              amount: checkoutQuote.total,
               status: 'pending',
               customerPhone: phoneNumber,
             },
@@ -1348,7 +1339,7 @@ function POSContent() {
         }
         
         if (!res.ok) {
-          throw new Error(order?.message ?? `Failed to create order (${res.status})`);
+          throw new PosCheckoutError(res.status, order);
         }
         setPendingOrderId(order._id || order.id);
         // QUALITY-CORE1 R1: charge the server-derived allocation, not the
@@ -1369,8 +1360,9 @@ function POSContent() {
       } catch (err: any) {
         setIsCheckingOut(false);
         setFeedbackType('error');
-        setFeedbackMessage(err?.message || 'Failed to create order');
-        toast({ type: 'error', title: 'Order failed', message: err?.message });
+        const issue = checkoutIssue(err);
+        setFeedbackMessage(issue.message);
+        toast({ type: 'error', ...issue });
       }
     } else if (paymentMethod === 'card' || paymentMethod === 'stripe') {
       // P0-10D: the canonical pending order AND the Stripe PaymentIntent
@@ -1551,9 +1543,12 @@ function POSContent() {
   const handleConfirmPayment = async () => {
     const recordingAirtel = selectedPaymentMethod === 'airtel_money';
     if (isCheckingOut || (!recordingAirtel && airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shop?.id)) return;
+    let replayPayload: Parameters<typeof addPendingOrder>[1]['payload'] | undefined;
     try {
-      if (!token) {
-        throw new Error('Authentication token not available. Please log in again.');
+      if (!token || !settingsReady) {
+        setShowPaymentConfirmation(false);
+        setCheckoutQuote(null);
+        return;
       }
 
       // POS-CURRENCY-CHECKOUT-P0 — SUBMISSION GUARDS. Nothing is submitted,
@@ -1561,7 +1556,7 @@ function POSContent() {
       // consistent.
       const verdict = validateCheckoutSession({
         cartItemsCount: cartItems.length,
-        cartTotal: total,
+        cartTotal: payable,
         quote: checkoutQuote,
       });
       if (!verdict.ok) {
@@ -1600,7 +1595,7 @@ function POSContent() {
       // Add cash-specific details
       if (selectedPaymentMethod === 'cash') {
         paymentDetails.amountTendered = amountTendered;
-        paymentDetails.change = Math.max(0, amountTendered - total);
+        paymentDetails.change = Math.max(0, round2(amountTendered - payable));
       }
       
       // Add customer phone if available
@@ -1609,7 +1604,7 @@ function POSContent() {
       }
 
       // Apply loyalty discount to payment amount
-      const finalTotal = total - loyaltyPointsToRedeem;
+      const finalTotal = payable;
       paymentDetails.amount = finalTotal;
       
       const payload: any = {
@@ -1625,7 +1620,7 @@ function POSContent() {
         // total diverges (stale cart / pricing change) — unbypassable. Sent
         // only when the API advertises the quote-integrity surface (the old
         // API's forbidNonWhitelisted pipe would reject the unknown field).
-        ...(apiSupportsQuoteIntegrity || recordingAirtel ? { expectedTotal: total } : {}),
+        ...(apiSupportsQuoteIntegrity || recordingAirtel ? { expectedTotal: finalTotal } : {}),
         payments: [paymentDetails],
         status: "completed" as const,
         isOffline: false,
@@ -1642,6 +1637,7 @@ function POSContent() {
         ...(orderType !== 'standard' && { orderType }),
         ...(tableNumber && { tableNumber }),
       };
+      if (selectedPaymentMethod === 'cash') replayPayload = { ...payload, status: 'pending', isOffline: true };
       const res = await fetch(`${config.apiUrl}/sales/checkout`, {
         method: "POST",
         headers: {
@@ -1649,7 +1645,7 @@ function POSContent() {
           "Authorization": `Bearer ${token}`,
         },
         body: JSON.stringify(payload),
-      });
+      }).catch(() => { throw new PosCheckoutError(0); });
 
       const responseText = await res.text();
       let order;
@@ -1659,46 +1655,8 @@ function POSContent() {
         order = {};
       }
 
-      if (!res.ok) {
-        if (recordingAirtel) {
-          const problem = new Error(order?.message || 'Airtel sale not confirmed.');
-          throw Object.assign(problem, { status: res.status });
-        }
-        if (res.status >= 500 && typeof window !== "undefined" && shopId) {
-          // Save offline with shopId for multi-tenant isolation.
-          // POS-CURRENCY-CHECKOUT-P0: close the confirmation modal BEFORE
-          // touching the cart — clearing the cart while the modal is open
-          // rendered a 0-item / zero-total confirmation (the reported
-          // desync).
-          setShowPaymentConfirmation(false);
-          setSelectedPaymentMethod(null);
-          await addPendingOrder(shopId, {
-            createdAt: Date.now(),
-            payload: { ...payload, status: "pending", isOffline: true },
-          });
-          setCheckoutMessage("Checkout saved offline. It will sync automatically later.");
-          setCartItems([]);
-          setOrderNotes("");
-          setCustomerName("");
-          setSelectedCustomer(null);
-          setLoyaltyPointsToRedeem(0);
-          setCheckoutQuote(null);
-          refreshPendingCount();
-          return;
-        }
-        // 4xx (validation/quote-mismatch/stock): definitive rejection —
-        // surface it, KEEP the cart so the cashier can correct it, and close
-        // the confirmation modal. Never queue a definitively rejected sale
-        // offline.
-        setShowPaymentConfirmation(false);
-        setSelectedPaymentMethod(null);
-        setCheckoutQuote(null);
-        const rejection: any = new Error(
-          order?.message ?? `Checkout failed (${res.status})`,
-        );
-        rejection.status = res.status;
-        throw rejection;
-      }
+      if (!res.ok) throw new PosCheckoutError(res.status, order);
+      if (!order?._id && !order?.id && !order?.orderNumber) throw new Error('Sale not confirmed');
       if (recordingAirtel) {
         if (order.paymentStatus !== 'paid' || !order.orderNumber) {
           throw new Error('SmartDuka did not confirm the saved sale.');
@@ -1814,12 +1772,10 @@ function POSContent() {
       }, 800);
     } catch (err: any) {
       if (recordingAirtel) {
-        const definitive = err?.status >= 400 && err?.status < 500 && err?.status !== 408;
+        const definitive = err instanceof PosCheckoutError && err.status >= 400 && err.status < 500 && ![408, 429].includes(err.status);
         if (definitive && airtelAttempt.current) airtelAttempt.current.submitted = false;
         setAirtelUnresolved(!definitive && !!airtelAttempt.current?.submitted);
-        const message = definitive
-          ? err.message + ' Check Orders and the shop receipt before taking any other payment.'
-          : 'Sale not confirmed. Retry recording this same receipt when online. Do not take payment again.';
+        const message = 'Sale not confirmed. Check Orders and the shop receipt before recording it again. Do not take payment again.';
         setCheckoutError(message);
         setCheckoutStep(1);
         setFeedbackType('error');
@@ -1827,68 +1783,35 @@ function POSContent() {
         toast({ type: 'error', title: 'Airtel receipt not confirmed', message });
         return;
       }
-      // POS-CURRENCY-CHECKOUT-P0 — OFFLINE CLASSIFICATION. Only transport
-      // failures (network drop, timeout, 5xx) may be queued offline. A
-      // definitive 4xx rejection (validation, quote mismatch, insufficient
-      // stock) must surface loudly and KEEP the cart — queueing it would
-      // strand an unsellable payload and clearing the cart would desync the
-      // still-open confirmation modal (the reported 0-item / zero-total case).
-      const isDefinitiveRejection =
-        err?.status >= 400 && err?.status < 500;
-      if (!isDefinitiveRejection && typeof window !== "undefined" && shopId) {
-        // Close the confirmation modal BEFORE touching the cart so the UI
-        // never renders a 0-item confirmation.
-        setShowPaymentConfirmation(false);
-        setSelectedPaymentMethod(null);
-        // Save offline with shopId for multi-tenant isolation.
-        // The payload carries the SAME idempotency key so the offline replay
-        // cannot create a second sale for this logical checkout.
-        await addPendingOrder(shopId, {
-          createdAt: Date.now(),
-          payload: {
-            items: cartItems.map((item) => ({
-              productId: item.productId,
-              name: item.name,
-              quantity: item.quantity,
-              unitPrice: item.unitPrice,
-            })),
-            // QUALITY-CORE1: dto.taxRate is never trusted by the server (it
-            // derives tax from shop settings) — sending a fabricated rate
-            // here only misled offline replay debugging.
-            payments: [
-              {
-                method: "cash",
-                amount: total,
-              },
-            ],
-            status: "pending",
-            isOffline: true,
-            notes: orderNotes || undefined,
-            customerName: customerName || undefined,
-            cashierId,
-            cashierName,
-            idempotencyKey: getCheckoutIdempotencyKey(),
-          },
-        });
-        setCheckoutMessage("Checkout saved offline. It will sync automatically later.");
-        setFeedbackType('success');
-        setFeedbackMessage('Saved offline - will sync later');
-        setCartItems([]);
-        setOrderNotes("");
-        setCustomerName("");
-        setCheckoutQuote(null);
-        setTimeout(() => {
-          setCheckoutStep(0);
-          setFeedbackType(null);
-        }, 2000);
-        refreshPendingCount();
-      } else {
-        const errorMsg = err?.message ?? "Checkout failed";
-        setCheckoutError(errorMsg);
-        setFeedbackType('error');
-        setFeedbackMessage(errorMsg);
-        setCheckoutQuote(null);
+      setShowPaymentConfirmation(false);
+      setSelectedPaymentMethod(null);
+      setCheckoutQuote(null);
+      if (token && err instanceof PosCheckoutError && err.taxFailure) {
+        setSettings({ shopId, token, request: settingsRequest, failure: err.taxFailure });
       }
+      if (replayPayload && shopId && canQueueCashCheckout(selectedPaymentMethod, err)) {
+        try {
+          await addPendingOrder(shopId, { createdAt: Date.now(), payload: replayPayload });
+          setCheckoutMessage('Cash sale saved on this device. It will sync when the connection returns.');
+          setFeedbackType('success');
+          setFeedbackMessage('Cash sale saved for sync');
+          setCartItems([]);
+          setOrderNotes('');
+          setCustomerName('');
+          setSelectedCustomer(null);
+          setLoyaltyPointsToRedeem(0);
+          clearCheckoutIdempotencyKey();
+          refreshPendingCount();
+          return;
+        } catch {
+          // Local storage failed too. Keep the cart and idempotency key.
+        }
+      }
+      const issue = checkoutIssue(err);
+      setCheckoutError(issue.message);
+      setFeedbackType('error');
+      setFeedbackMessage(issue.message);
+      toast({ type: 'error', ...issue });
     } finally {
       setIsCheckingOut(false);
     }
@@ -2103,6 +2026,13 @@ function POSContent() {
     onOpenScanner: () => setIsScannerOpen(true),
     enabled: !isCheckoutMode,
   });
+
+  const checkoutStatus = !settingsReady ? <POSCheckoutStatus
+    loading={!settingsFailure}
+    issue={settingsFailure ? settingsIssues[settingsFailure] : undefined}
+    retry={settingsFailure && settingsFailure !== 'session' ? retrySettings : undefined}
+    signIn={settingsFailure === 'session' ? logout : undefined}
+  /> : null;
 
   return (
     <main className="bg-background flex flex-col min-h-screen">
@@ -2352,6 +2282,8 @@ function POSContent() {
               isCheckingOut={isCheckingOut}
               checkoutMessage={checkoutMessage}
               checkoutError={checkoutError}
+              checkoutStatus={checkoutStatus}
+              checkoutBlocked={!settingsReady}
               formatCurrency={formatCurrency}
               shopSettings={shopSettings}
               selectedCustomer={selectedCustomer}
@@ -2548,7 +2480,7 @@ function POSContent() {
       {/* Payment Method Selection Modal - Shows after clicking Checkout */}
       <PaymentMethodModal
         isOpen={showPaymentMethodModal}
-        total={total}
+        total={checkoutQuote?.total ?? payable}
         itemCount={cartItems.reduce((sum, item) => sum + item.quantity, 0)}
         customerName={customerName || undefined}
         mpesaConfigStatus={mpesaConfigStatus}
@@ -2599,6 +2531,8 @@ function POSContent() {
         onRemoveItem={handleRemoveItem}
         onUpdateQuantity={handleUpdateQuantity}
         onCheckout={handleCheckout}
+        checkoutStatus={checkoutStatus}
+        checkoutBlocked={!settingsReady}
         selectedCustomer={selectedCustomer}
         loyaltyPointsToRedeem={loyaltyPointsToRedeem}
         onSelectCustomer={setSelectedCustomer}
@@ -2615,6 +2549,7 @@ function POSContent() {
       <POSCheckoutBar
         cartItemsCount={cartItems.length}
         cartTotal={total}
+        checkoutBlocked={!settingsReady}
         isCheckingOut={isCheckingOut}
         receiptsCount={receiptsHistory.length}
         onHoldSale={handleHoldSale}
