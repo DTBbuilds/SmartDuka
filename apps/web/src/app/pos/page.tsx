@@ -1545,7 +1545,8 @@ function POSContent() {
     if (isCheckingOut || (!recordingAirtel && airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shop?.id)) return;
     let replayPayload: Parameters<typeof addPendingOrder>[1]['payload'] | undefined;
     try {
-      if (!token || !settingsReady) {
+      if (!token || !settingsReady || !checkoutQuote) {
+        setIsCheckoutMode(false);
         setShowPaymentConfirmation(false);
         setCheckoutQuote(null);
         return;
@@ -1783,6 +1784,7 @@ function POSContent() {
         toast({ type: 'error', title: 'Airtel receipt not confirmed', message });
         return;
       }
+      setIsCheckoutMode(false);
       setShowPaymentConfirmation(false);
       setSelectedPaymentMethod(null);
       setCheckoutQuote(null);

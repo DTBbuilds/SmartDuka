@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { chromium } = require('playwright-core');
 const origin = 'http://127.0.0.1:3000';
 const shopId = '507f1f77bcf86cd799439011';
-const user = { sub: '507f1f77bcf86cd799439012', role: 'admin', shopId, exp: Math.floor(Date.now() / 1000) + 7200 };
+const user = { sub: '507f1f77bcf86cd799439012', role: 'admin', email: 'cashier@example.test', name: 'Fixture cashier', shopId, exp: Math.floor(Date.now() / 1000) + 7200 };
 const shop = { id: shopId, status: 'active', name: 'Checkout fixture', currency: 'AUD' };
 const token = 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify(user)).toString('base64url') + '.fixture';
 
@@ -19,7 +19,9 @@ async function setup(browser, width, failFirst) {
     // to read settings. No real cross-tenant calls are made.
     localStorage.setItem('smartduka:shop', JSON.stringify(shop));
   }, { origin, token, user, shop: { ...shop, id: 'old-display-shop' } });
-  let settingsReads = 0, optionalReads = 0, paymentWrites = 0;
+  let settingsReads = 0, optionalReads = 0;
+  const paymentWrites = [];
+  let rejectSettings = failFirst;
   await context.route('**/*', async (route) => {
     const req = route.request(), url = new URL(req.url());
     if (url.origin === origin) return route.continue();
@@ -39,39 +41,55 @@ async function setup(browser, width, failFirst) {
     if (p.includes('/shop-settings/')) {
       assert.equal(p, '/api/v1/shop-settings/' + shopId);
       settingsReads++;
-      if (settingsReads === 1 && failFirst) return send({ message: 'private internal diagnostic' }, 503);
+      if (rejectSettings) return send({ message: 'private internal diagnostic' }, 503);
       return send({ tax: { enabled: true, rate: 0.1, inclusive: false, name: 'GST' } });
     }
     if (p.endsWith('/sales/checkout-capabilities')) return send({ quoteIntegrity: true });
-    if (p.endsWith('/sales/checkout')) { paymentWrites++; return send({}, 500); }
+    if (p.endsWith('/sales/checkout')) {
+      paymentWrites.push(req.postDataJSON());
+      return send({ code: 'POS_TAX_REVIEW', message: 'private internal diagnostic' }, 503);
+    }
     if (p.endsWith('/inventory/products')) return send([{ _id: 'fixture-1', name: 'Fixture adapter', price: 58, stock: 9 }]);
     if (p.includes('/inventory/categories') || p.includes('/branches')) return send([]);
     if (/\/(ping|health|status)$/.test(p)) return send({ success: true, status: 'ok' });
     return send(null);
   });
-  return { context, counts: () => ({ settingsReads, optionalReads, paymentWrites }) };
+  return { context, allowSettings: () => { rejectSettings = false; }, counts: () => ({ settingsReads, optionalReads, paymentWrites }) };
 }
 
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] });
   try {
     for (const width of [1440, 390]) {
-      const { context, counts } = await setup(browser, width, width === 1440);
+      const { context, counts, allowSettings } = await setup(browser, width, true);
       const page = await context.newPage();
       await page.goto(origin + '/pos', { waitUntil: 'domcontentloaded' });
-      await page.getByText('Fixture adapter', { exact: true }).waitFor({ timeout: 60000 });
-      await page.getByRole('button', { name: /^(Add|Add Fixture adapter)$/i }).first().click();
+      await page.getByText('Fixture adapter', { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 60000 });
+      if (width < 1024) await page.getByRole('button', { name: /Fixture adapter/i }).click();
+      else await page.getByRole('button', { name: 'Add', exact: true }).first().click();
       if (width < 1024) await page.getByRole('button', { name: /Review cart/i }).click();
-      if (width === 1440) {
-        await page.getByText('Couldn’t load shop settings', { exact: true }).waitFor();
-        assert.equal(await page.getByRole('button', { name: 'Complete checkout' }).isDisabled(), true);
+      {
+        await page.getByText('Couldn’t load shop settings', { exact: true }).filter({ visible: true }).waitFor();
+        assert.equal(await page.getByRole('button', { name: width < 1024 ? 'Checkout paused' : 'Complete checkout' }).isDisabled(), true);
         assert.equal(await page.getByText('private internal diagnostic').count(), 0);
+        allowSettings();
         await page.getByRole('button', { name: 'Retry settings' }).click();
       }
       await page.getByRole('button', { name: width < 1024 ? /Pay .*63\.80/ : 'Complete checkout' }).click();
       await page.getByText('Cash', { exact: true }).first().waitFor();
       assert.ok(counts().optionalReads >= 1);
-      assert.equal(counts().paymentWrites, 0);
+      assert.equal(counts().paymentWrites.length, 0);
+      if (width === 1440) {
+        await page.getByText('Cash', { exact: true }).first().click();
+        await page.getByPlaceholder('Enter amount').fill('64');
+        await page.getByRole('button', { name: /^Confirm Payment/ }).click();
+        await page.getByRole('button', { name: /^Confirm \(/ }).click();
+        await page.getByRole('alert').filter({ hasText: 'Shop tax settings need review' }).waitFor();
+        assert.equal(counts().paymentWrites.length, 1);
+        assert.equal(counts().paymentWrites[0].expectedTotal, 63.8);
+        await page.getByRole('button', { name: 'Remove Fixture adapter' }).waitFor();
+        await page.getByText('All orders synced', { exact: true }).waitFor();
+      }
       console.log('PASS POS checkout settings recovery and optional-profile isolation:', width);
       await context.close();
     }
