@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types, FilterQuery } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { 
   SystemAuditLog, 
   SystemAuditLogDocument, 
@@ -126,7 +126,7 @@ export class SystemAuditService {
     page: number;
     limit: number;
   }> {
-    const query: FilterQuery<SystemAuditLog> = {};
+    const query: { category?: AuditActionCategory; actionType?: AuditActionType; action?: { $regex: string; $options: string }; actorId?: Types.ObjectId; actorEmail?: { $regex: string; $options: string }; shopId?: Types.ObjectId; targetType?: string; targetId?: Types.ObjectId; status?: SystemAuditLog['status']; createdAt?: { $gte?: Date; $lte?: Date } } = {};
 
     if (options.category) query.category = options.category;
     if (options.actionType) query.actionType = options.actionType;
