@@ -94,15 +94,14 @@ export class Shop {
 export const ShopSchema = SchemaFactory.createForClass(Shop);
 
 // Pre-save hook to ensure kraPin is never an empty string
-ShopSchema.pre('save', function(next) {
+ShopSchema.pre('save', function() {
   if (this.kraPin === '' || this.kraPin === null) {
     this.kraPin = undefined;
   }
-  next();
 });
 
 // Pre-update hooks to ensure kraPin is never an empty string
-ShopSchema.pre('findOneAndUpdate', function(next) {
+ShopSchema.pre('findOneAndUpdate', function() {
   const update = this.getUpdate() as any;
   if (update && update.kraPin === '') {
     update.kraPin = undefined;
@@ -111,7 +110,6 @@ ShopSchema.pre('findOneAndUpdate', function(next) {
     update.$unset.kraPin = 1;
     delete update.kraPin;
   }
-  next();
 });
 
 // Create indexes for better query performance

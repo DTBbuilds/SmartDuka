@@ -279,7 +279,8 @@ export class CustomersService {
       .find({
         shopId: requireShopObjectId(shopId),
         customerId: new Types.ObjectId(customerId),
-        status: { $in: ['completed', 'paid'] },
+        // Historical paid rows remain readable without adding a new writable status.
+        $expr: { $in: ['$status', ['completed', 'paid']] },
       })
       .sort({ createdAt: -1 })
       .limit(10)

@@ -16,7 +16,7 @@ export class SystemConfigService {
 
   constructor(
     @InjectModel(SystemConfig.name)
-    private readonly configModel: Model<SystemConfigDocument>,
+    private readonly configModel: Model<SystemConfig>,
     private readonly encryptionService: MpesaEncryptionService,
   ) {}
 

@@ -30,7 +30,7 @@ export class OwnerActionsService {
     const timezone = shopTimezone(shop as {timezone?:string;country?:string});
     const now = new Date();
     const {start,end} = shopDayForInstant(now,timezone);
-    const orderScope = {shopId:tenant,...(branchId ? {branchId:new Types.ObjectId(branchId)}:{}),deletedAt:null,transactionType:'sale'};
+    const orderScope = {shopId:tenant,...(branchId ? {branchId:new Types.ObjectId(branchId)}:{}),deletedAt:null,transactionType:'sale' as const};
     // Independent reads: one unavailable source must not turn into zero.
     const count = async (name: string, read:()=>Promise<number>): Promise<number|null> => {
       try {

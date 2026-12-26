@@ -87,8 +87,8 @@ export class PaymentAttempt {
   invoiceNumber?: string;
 
   // M-Pesa specific fields
-  @Prop({ required: false })
-  phoneNumber?: string;
+  @Prop({ required: false, type: String })
+  phoneNumber?: string | null;
 
   @Prop({ required: false })
   checkoutRequestId?: string;

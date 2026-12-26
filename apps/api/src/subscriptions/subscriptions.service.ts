@@ -44,6 +44,9 @@ const TRIAL_PERIOD_DAYS = 14;
 // Default VAT rate (used when VAT is enabled but no config exists)
 const DEFAULT_VAT_RATE = 0.16;
 
+// Count the same historical roles without making them assignable to new users.
+const SUBSCRIPTION_USAGE_STAFF_ROLES = ['employee', 'cashier', 'manager'] as const;
+
 @Injectable()
 export class SubscriptionsService {
   private readonly logger = new Logger(SubscriptionsService.name);
@@ -2495,7 +2498,7 @@ export class SubscriptionsService {
         // Count employees (users with role 'employee' or 'cashier' for this shop)
         this.userModel.countDocuments({ 
           shopId: new Types.ObjectId(shopId),
-          role: { $in: ['employee', 'cashier', 'manager'] },
+          $expr: { $in: ['$role', SUBSCRIPTION_USAGE_STAFF_ROLES] },
         }),
         // Count shops/branches (for now, just 1 per subscription - could expand to branches)
         1, // Each subscription is for one shop, branches would be counted separately
@@ -2528,7 +2531,7 @@ export class SubscriptionsService {
       this.productModel.countDocuments({ shopId: new Types.ObjectId(shopId) }),
       this.userModel.countDocuments({ 
         shopId: new Types.ObjectId(shopId),
-        role: { $in: ['employee', 'cashier', 'manager'] },
+        $expr: { $in: ['$role', SUBSCRIPTION_USAGE_STAFF_ROLES] },
       }),
     ]);
 
