@@ -217,7 +217,7 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
             </div>
             {mpesaConfig && mpesaConfig.isConfigured && (
               <Badge className={`text-sm px-3 py-1 ${mpesaConfig.isVerified ? 'bg-white text-green-700' : 'bg-yellow-400 text-yellow-900'}`}>
-                {mpesaConfig.isVerified ? 'Verified & Active' : 'Pending Verification'}
+                {mpesaConfig.isVerified ? 'Credentials verified' : 'Pending Verification'}
               </Badge>
             )}
           </div>
@@ -262,7 +262,7 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
               <div className="min-w-0">
                 <h3 className="font-semibold text-amber-800 dark:text-amber-300 text-sm">Setup Required</h3>
                 <p className="text-xs sm:text-sm text-amber-700/80 dark:text-amber-300/70 mt-1">
-                  Configure your Paybill or Till number below to start accepting M-Pesa payments directly to your account.
+                  Add the Paybill or Till your shop controls and verify your Daraja credentials. Setup does not turn on live checkout if STK is paused or your shop is not eligible.
                 </p>
               </div>
             </div>
@@ -442,7 +442,7 @@ export function MpesaSettings({ token, onMessage }: MpesaSettingsProps) {
               <div>
                 <span className="font-medium text-sm group-hover:text-green-600 transition-colors">Enable M-Pesa Payments</span>
                 <p className="text-xs text-muted-foreground">
-                  When enabled, customers can pay via M-Pesa using your credentials
+                  This requests M-Pesa for your shop. Checkout also requires verified credentials and live STK availability.
                 </p>
               </div>
             </label>

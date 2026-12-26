@@ -14,6 +14,15 @@ describe('workspace guide', () => {
     expect(recommendedGuideStep({ approved: true, product: true, paidSale: true, reconciliation: false })).toBe(2);
     expect(recommendedGuideStep({ approved: true, product: true, paidSale: true, reconciliation: true })).toBe(3);
   });
+  it('recommends payment setup after the first product for mobile-money shops only', () => {
+    const empty = { approved: true, product: false, paidSale: false, reconciliation: false };
+    const stocked = { ...empty, product: true };
+    expect(recommendedGuideStep(empty, true)).toBe(0);
+    expect(recommendedGuideStep(stocked, true)).toBe(1);
+    expect(recommendedGuideStep({ ...stocked, paidSale: true }, true)).toBe(3);
+    expect(recommendedGuideStep({ ...stocked, paidSale: true, reconciliation: true }, true)).toBe(4);
+    expect(recommendedGuideStep({ ...stocked, paidSale: true }, false)).toBe(2);
+  });
   it('provides a blank currency-neutral template with no invented stock or sample products', () => {
     expect(BASIC_PRODUCT_CSV.trim().split('\n')).toEqual(['name,price,stock,cost,sku,barcode,category']);
   });
