@@ -81,6 +81,7 @@ import { POSProductsListView } from "@/components/pos-products-list-view";
 import { POSMobileCartSheet } from "@/components/pos-mobile-cart-sheet";
 import { ReceiptsHistoryModal, type StoredReceipt } from "@/components/receipts-history-modal";
 import { PaymentMethodModal } from "@/components/payment-method-modal";
+import { mpesaCheckoutBlock, type AirtelCheckoutStatus, type MpesaCheckoutStatus } from "@/lib/pos-payment-options";
 import { MpesaPaymentFlowEnhanced } from "@/components/mpesa-payment-flow-enhanced";
 import { KeyboardShortcutsHelp } from "@/components/keyboard-shortcuts-help";
 import { useBarcodeScanner } from "@/hooks/use-barcode-scanner";
@@ -204,6 +205,7 @@ function POSContent() {
   // deploy degrades gracefully against the old API.
   const [apiSupportsQuoteIntegrity, setApiSupportsQuoteIntegrity] = useState(false);
   const [airtelSetup, setAirtelSetup] = useState<{ shopId: string; till: string } | null>(null);
+  const [airtelProbe, setAirtelProbe] = useState<{ shopId: string; token: string; request: number; available: boolean } | null>(null);
   const airtelAttempt = useRef<{ reference: string; till: string; submitted: boolean; shopId: string } | null>(null);
   const [airtelUnresolved, setAirtelUnresolved] = useState(false);
   const [businessTypeConfig, setBusinessTypeConfig] = useState<any>(null);
@@ -219,13 +221,10 @@ function POSContent() {
   // from the checkout response — never the client-quoted total.
   const [mpesaAmount, setMpesaAmount] = useState<number | null>(null);
   const [pendingOrderId, setPendingOrderId] = useState<string | null>(null);
-  const [mpesaConfigStatus, setMpesaConfigStatus] = useState<{
-    isConfigured: boolean;
-    isVerified: boolean;
-    isEnabled: boolean;
-    shortCode?: string;
+  const [paymentStatus, setPaymentStatus] = useState<{
+    shopId: string; token: string; request: number;
+    mpesa: MpesaCheckoutStatus | null; stripe: boolean | undefined;
   } | null>(null);
-  const [stripeConnectReady, setStripeConnectReady] = useState<boolean | undefined>(undefined);
   const [showMobileCart, setShowMobileCart] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   
@@ -492,6 +491,15 @@ function POSContent() {
   const activeSettings = settings && settings.shopId === shopId && settings.token === token && settings.request === settingsRequest ? settings : null;
   const shopSettings = activeSettings?.data ?? null;
   const settingsReady = !!shopSettings && !!token;
+  const currentPaymentStatus = paymentStatus && paymentStatus.shopId === shopId && paymentStatus.token === token &&
+    paymentStatus.request === settingsRequest ? paymentStatus : null;
+  const mpesaConfigStatus = currentPaymentStatus?.mpesa;
+  const stripeConnectReady = currentPaymentStatus?.stripe;
+  const airtelTillConfigured = typeof shopSettings?.airtelMoneyTill === 'string' && /^[0-9]{5,12}$/.test(shopSettings.airtelMoneyTill);
+  const currentAirtelProbe = airtelProbe && airtelProbe.shopId === shopId && airtelProbe.token === token &&
+    airtelProbe.request === settingsRequest ? airtelProbe : null;
+  const airtelStatus: AirtelCheckoutStatus = !shopSettings ? 'checking' : !airtelTillConfigured ? 'setup' :
+    !currentAirtelProbe ? 'checking' : currentAirtelProbe.available ? 'ready' : 'unavailable';
   const settingsFailure = !token ? 'session' : !shopId ? 'access' : activeSettings?.failure;
   const retrySettings = () => setSettingsRequest((current) => current + 1);
 
@@ -812,6 +820,7 @@ function POSContent() {
   useEffect(() => {
     const controller = new AbortController();
     setAirtelSetup(null);
+    setAirtelProbe(null);
     setBusinessTypeConfig(null);
     setOrderType('standard');
     setApiSupportsQuoteIntegrity(false);
@@ -854,59 +863,59 @@ function POSContent() {
       if (shop?.id === shopId && /^[0-9]{5,12}$/.test(data.airtelMoneyTill || '')) {
         void fetchSetting('/sales/manual-airtel-availability').then(async (res) => {
           const body = res.ok ? await res.json() : null;
-          if (!controller.signal.aborted && body?.available === true) {
-            setAirtelSetup({ shopId, till: data.airtelMoneyTill });
-          }
-        }).catch(() => { /* optional payment method stays unavailable */ });
+          if (controller.signal.aborted) return;
+          const available = body?.available === true;
+          setAirtelProbe({ ...scope, available });
+          if (available) setAirtelSetup({ shopId, till: data.airtelMoneyTill });
+        }).catch(() => {
+          if (!controller.signal.aborted) setAirtelProbe({ ...scope, available: false });
+        });
       }
     };
     void load();
     return () => controller.abort();
   }, [shopId, shop?.id, token, settingsRequest]);
 
-  // Fetch M-Pesa config status on mount
   useEffect(() => {
-    const fetchMpesaConfigStatus = async () => {
-      try {
-        if (!token) return;
-        const res = await fetch(`${config.apiUrl}/payments/mpesa/config/status`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        });
-        if (res.ok) {
-          const statusText = await res.text();
-          const data = statusText ? JSON.parse(statusText) : null;
-          setMpesaConfigStatus(data);
-        }
-      } catch (err) {
-        console.error('Failed to fetch M-Pesa config status:', err);
-        // Assume not configured if fetch fails
-        setMpesaConfigStatus({ isConfigured: false, isVerified: false, isEnabled: false });
-      }
+    if (!shopId || !token) return;
+    const controller = new AbortController();
+    const scope = { shopId, token, request: settingsRequest };
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
+    const read = async (path: string, authenticated = true) => {
+      const response = await fetch(config.apiUrl + path, {
+        headers: authenticated ? { Authorization: 'Bearer ' + token } : undefined,
+        signal, cache: 'no-store',
+      });
+      return response.ok ? response.json() : null;
     };
-
-    fetchMpesaConfigStatus();
-  }, [token]);
-
-  // Fetch Stripe Connect status on mount
-  useEffect(() => {
-    const fetchStripeConnectStatus = async () => {
-      try {
-        if (!token) return;
-        const res = await fetch(`${config.apiUrl}/stripe/connect/status`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (res.ok) {
-          const data = await res.json();
-          setStripeConnectReady(data.isCardReady === true);
-        }
-      } catch {
-        setStripeConnectReady(false);
-      }
+    const patch = (update: { mpesa: MpesaCheckoutStatus | null } | { stripe: boolean | undefined }) => {
+      if (controller.signal.aborted) return;
+      setPaymentStatus((previous) => ({
+        ...scope,
+        mpesa: null,
+        stripe: undefined,
+        ...(previous && previous.shopId === shopId && previous.token === token && previous.request === settingsRequest ? previous : {}),
+        ...update,
+      }));
     };
-    fetchStripeConnectStatus();
-  }, [token]);
+    if (shop?.currency === 'KES') {
+      void read('/payments/mpesa/config/status').then(async (data) => {
+        if (typeof data?.isConfigured !== 'boolean' || typeof data?.isEnabled !== 'boolean' || typeof data?.isVerified !== 'boolean') return;
+        // Older API versions have no shop-scoped field. Only use the global
+        // flag where it decisively applies to this shop (not a limited rollout).
+        if (data.isConfigured && data.isEnabled && data.isVerified && typeof data.initiationAllowed !== 'boolean') {
+          const pause = await read('/payments/mpesa/pause-status', false).catch(() => null);
+          data.initiationAllowed = pause?.mode === 'canary' ? undefined :
+            typeof pause?.paused === 'boolean' ? !pause.paused : undefined;
+        }
+        patch({ mpesa: data });
+      }).catch(() => { /* unconfirmed; do not open the payment form */ });
+    }
+    void read('/stripe/connect/status').then((data) => {
+      if (typeof data?.isCardReady === 'boolean') patch({ stripe: data.isCardReady });
+    }).catch(() => { /* availability remains unknown instead of assuming setup is missing */ });
+    return () => controller.abort();
+  }, [shopId, shop?.currency, token, settingsRequest]);
 
   const subtotal = cartItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
   const totalDiscount = cartItems.reduce((sum, item) => sum + (item.discount ?? 0) * (item.quantity ?? 1), 0);
@@ -1364,10 +1373,15 @@ function POSContent() {
       toast({ type: 'error', ...checkoutIssue(new PosCheckoutError(409, { code: 'POS_QUOTE_CHANGED' })) });
       return;
     }
+    if (paymentMethod === 'mpesa' && (shop?.currency !== 'KES' || mpesaCheckoutBlock(mpesaConfigStatus))) {
+      setSelectedPaymentMethod(null);
+      setCheckoutError('M-Pesa availability could not be confirmed. Refresh payment options before starting a payment.');
+      return;
+    }
     setSelectedPaymentMethod(paymentMethod);
-    
+
     if (paymentMethod === 'airtel_money') {
-      if (!airtelSetup || airtelSetup.shopId !== shop?.id || !referenceOrPhone || pendingOrderId) {
+      if (shop?.currency !== 'KES' || airtelStatus !== 'ready' || !airtelSetup || airtelSetup.shopId !== shop?.id || !referenceOrPhone || pendingOrderId || loyaltyPointsToRedeem || navigator.onLine === false) {
         setSelectedPaymentMethod(null);
         toast({ type: 'error', title: 'Airtel sale cannot be recorded', message: 'Check the existing payment before taking another.' });
         return;
@@ -2601,6 +2615,11 @@ function POSContent() {
         stripeConnectReady={stripeConnectReady}
         airtelTill={airtelSetup && airtelSetup.shopId === shop?.id && !pendingOrderId && !loyaltyPointsToRedeem &&
           (typeof navigator === 'undefined' || navigator.onLine) ? airtelSetup.till : undefined}
+        airtelStatus={airtelStatus}
+        airtelRestriction={pendingOrderId ? 'Check the pending payment before accepting another payment for this sale.' :
+          loyaltyPointsToRedeem ? 'This Airtel checkout cannot be combined with loyalty redemption.' :
+          typeof navigator !== 'undefined' && navigator.onLine === false ? 'Reconnect before accepting Airtel Money.' : undefined}
+        onRefreshMethods={retrySettings}
         shopCurrency={shop?.currency}
         onConfirm={handlePaymentMethodConfirm}
         onCancel={() => setShowPaymentMethodModal(false)}

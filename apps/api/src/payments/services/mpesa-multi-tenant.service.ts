@@ -145,6 +145,7 @@ export class MpesaMultiTenantService {
     isConfigured: boolean;
     isVerified: boolean;
     isEnabled: boolean;
+    initiationAllowed?: boolean;
     shortCode?: string;
     accountPrefix?: string;
     type?: 'paybill' | 'till';
@@ -220,6 +221,7 @@ export class MpesaMultiTenantService {
       isConfigured: hasCredentials,
       isVerified,
       isEnabled,
+      initiationAllowed: !mpesaInitiationBlockedForShop(this.configService, shopId),
       shortCode: mpesaConfig?.shortCode,
       accountPrefix: mpesaConfig?.accountPrefix,
       type: mpesaConfig?.type,
