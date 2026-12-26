@@ -69,6 +69,20 @@ interface CreateCustomerDto {
   enrollInLoyalty?: boolean;
 }
 
+export function customerPayload({ name, phone, email, address, notes }: CreateCustomerDto) {
+  return { name: name.trim(), phone: phone.trim(), email, address, notes };
+}
+
+function customerError(status: number | undefined, saving: boolean) {
+  if (status === 401) return 'Your session expired. Sign in again.';
+  if (status === 403) return 'You do not have access to customers. Ask a shop admin for help.';
+  if (status === 409) return 'This number is already registered. Search by phone to select the customer.';
+  if (status === 429) return 'Too many attempts. Wait a moment and try again.';
+  if (saving && (status === 400 || status === 422)) return 'Check the name and phone number, then try again.';
+  return saving ? 'Registration could not be confirmed. Search by phone before trying again.'
+    : 'Customer search failed. Check your connection and try again.';
+}
+
 interface UseCustomersReturn {
   customers: Customer[];
   loading: boolean;
@@ -76,8 +90,8 @@ interface UseCustomersReturn {
   searchCustomers: (query: string) => Promise<Customer[]>;
   getCustomer: (id: string) => Promise<CustomerWithLoyalty | null>;
   createCustomer: (data: CreateCustomerDto) => Promise<Customer | null>;
-  quickRegister: (name: string, phone: string) => Promise<Customer | null>;
-  getCustomerLoyalty: (customerId: string) => Promise<LoyaltyAccount | null>;
+  quickRegister: (name: string, phone: string) => Promise<Customer>;
+  getCustomerLoyalty: (customerId: string, enroll?: boolean) => Promise<LoyaltyAccount | null>;
   getPointsPreview: (customerId: string, amount: number) => Promise<PointsPreview | null>;
   getRecentCustomers: () => Promise<Customer[]>;
   refetch: () => void;
@@ -87,8 +101,8 @@ interface UseCustomersReturn {
 const customerCache = new Map<string, { data: Customer[]; timestamp: number }>();
 const CACHE_TTL = 30000; // 30 seconds
 
-export function useCustomers(): UseCustomersReturn {
-  const { token } = useAuth();
+export function useCustomers(preload = true): UseCustomersReturn {
+  const { token, user } = useAuth();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,7 +111,7 @@ export function useCustomers(): UseCustomersReturn {
   const fetchCustomers = useCallback(async (forceRefresh = false) => {
     if (!token) return;
 
-    const cacheKey = 'customers:list';
+    const cacheKey = `customers:list:${user?.shopId}:${user?.sub}`;
     const cached = customerCache.get(cacheKey);
     
     if (!forceRefresh && cached && Date.now() - cached.timestamp < CACHE_TTL) {
@@ -127,31 +141,31 @@ export function useCustomers(): UseCustomersReturn {
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, user?.shopId, user?.sub]);
 
   useEffect(() => {
-    if (!fetchedRef.current && token) {
+    if (preload && !fetchedRef.current && token) {
       fetchedRef.current = true;
       fetchCustomers();
     }
-  }, [fetchCustomers, token]);
+  }, [fetchCustomers, token, preload]);
 
   const searchCustomers = useCallback(async (query: string): Promise<Customer[]> => {
-    if (!token || !query.trim()) return [];
-
-    try {
-      const res = await fetch(
-        `${config.apiUrl}/customers/search?q=${encodeURIComponent(query)}`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-
-      if (!res.ok) return [];
-
-      const data = await res.json();
-      return data.data || data || [];
-    } catch {
-      return [];
+    if (!query.trim()) return [];
+    if (!token) throw new Error('Sign in again to search customers.');
+    const raw = query.trim();
+    const literal = /^[+\d() .-]+$/.test(raw) && /\d/.test(raw) ? raw.replace(/\D/g, '') : raw;
+    const term = literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const response = await fetch(`${config.apiUrl}/customers/search?q=${encodeURIComponent(term)}`, {
+      headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(8000),
+    }).catch(() => null);
+    if (!response?.ok) throw new Error(customerError(response?.status, false));
+    const body = await response.json().catch(() => null);
+    const rows = body?.data ?? body;
+    if (!Array.isArray(rows) || rows.some(row => !row?._id || typeof row.phone !== 'string')) {
+      throw new Error('Could not read customer results. Try again.');
     }
+    return rows;
   }, [token]);
 
   const getCustomer = useCallback(async (id: string): Promise<CustomerWithLoyalty | null> => {
@@ -200,7 +214,7 @@ export function useCustomers(): UseCustomersReturn {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(data),
+        body: JSON.stringify(customerPayload(data)),
       });
 
       if (!res.ok) {
@@ -234,17 +248,27 @@ export function useCustomers(): UseCustomersReturn {
     }
   }, [token, fetchCustomers]);
 
-  const quickRegister = useCallback(async (name: string, phone: string): Promise<Customer | null> => {
-    return createCustomer({ name, phone, enrollInLoyalty: true });
-  }, [createCustomer]);
+  const quickRegister = useCallback(async (name: string, phone: string): Promise<Customer> => {
+    if (!token) throw new Error('Sign in again to register a customer.');
+    const response = await fetch(`${config.apiUrl}/customers`, {
+      method: 'POST', signal: AbortSignal.timeout(12000),
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(customerPayload({ name, phone })),
+    }).catch(() => null);
+    if (!response?.ok) throw new Error(customerError(response?.status, true));
+    customerCache.clear();
+    const saved = await response.json().catch(() => null);
+    if (!saved?._id || !saved.name || !saved.phone) throw new Error(customerError(undefined, true));
+    return saved;
+  }, [token]);
 
-  const getCustomerLoyalty = useCallback(async (customerId: string): Promise<LoyaltyAccount | null> => {
+  const getCustomerLoyalty = useCallback(async (customerId: string, enroll = false): Promise<LoyaltyAccount | null> => {
     if (!token || !customerId) return null;
 
     try {
       const res = await fetch(
-        `${config.apiUrl}/loyalty/account/${customerId}`,
-        { headers: { Authorization: `Bearer ${token}` } }
+        `${config.apiUrl}/loyalty/${enroll ? "auto-enroll" : "account"}/${encodeURIComponent(customerId)}`,
+        { method: enroll ? "POST" : "GET", signal: AbortSignal.timeout(4500), headers: { Authorization: `Bearer ${token}` } }
       );
 
       if (!res.ok) return null;
@@ -311,45 +335,35 @@ export function useCustomers(): UseCustomersReturn {
 /**
  * Hook to search customers with debouncing
  */
-export function useCustomerSearch(debounceMs = 300) {
-  const { searchCustomers } = useCustomers();
+export function useCustomerSearch(debounceMs = 250) {
+  const { searchCustomers } = useCustomers(false);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Customer[]>([]);
   const [searching, setSearching] = useState(false);
-  const debounceRef = useRef<NodeJS.Timeout | null>(null);
-
-  const search = useCallback((searchQuery: string) => {
-    setQuery(searchQuery);
-    
-    if (debounceRef.current) {
-      clearTimeout(debounceRef.current);
-    }
-
-    if (!searchQuery.trim()) {
-      setResults([]);
-      setSearching(false);
-      return;
-    }
-
-    setSearching(true);
-    debounceRef.current = setTimeout(async () => {
-      const results = await searchCustomers(searchQuery);
-      setResults(results);
-      setSearching(false);
-    }, debounceMs);
-  }, [searchCustomers, debounceMs]);
-
-  const clear = useCallback(() => {
-    setQuery('');
+  const [searchError, setSearchError] = useState('');
+  const [revision, retry] = useState(0);
+  const search = useCallback((value: string) => {
+    setQuery(value);
     setResults([]);
-    setSearching(false);
+    setSearchError('');
+    setSearching(Boolean(value.trim()));
+    retry(n => n + 1);
   }, []);
-
-  return {
-    query,
-    results,
-    searching,
-    search,
-    clear,
-  };
+  const clear = useCallback(() => search(''), [search]);
+  useEffect(() => {
+    if (!query.trim()) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const rows = await searchCustomers(query);
+        if (active) setResults(rows);
+      } catch (error) {
+        if (active) setSearchError(error instanceof Error ? error.message : 'Search failed. Try again.');
+      } finally {
+        if (active) setSearching(false);
+      }
+    }, debounceMs);
+    return () => { active = false; clearTimeout(timer); };
+  }, [query, revision, searchCustomers, debounceMs]);
+  return { query, results, searching, searchError, search, clear };
 }
