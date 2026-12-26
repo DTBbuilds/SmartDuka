@@ -32,6 +32,7 @@ async function run(browser, fixture) {
       writes.push(p); return send({message:'unexpected fixture write'},403);
     }
     if(p.endsWith('/auth/me')) return send({user,shop});
+    if(p.endsWith('/shifts/current')) return send({_id:'fixture-shift',startTime:new Date().toISOString()});
     if(p.endsWith('/inventory/products')) return send([product]);
     if(p.endsWith('/inventory/categories') || p.includes('/branches')) return send([]);
     if(p.endsWith('/shop-settings/'+shopId)) return send({tax:{enabled:false,rate:0},airtelMoneyTill:configured?'123456':''});

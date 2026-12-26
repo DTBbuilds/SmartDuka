@@ -3,7 +3,7 @@ const { chromium } = require('playwright-core');
 const origin = 'http://127.0.0.1:3000';
 const api = 'http://127.0.0.1:5000';
 const shop = { id: '507f1f77bcf86cd799439011', name: 'Fixture Store', status: 'active', currency: 'AUD' };
-const actor = { sub: '507f1f77bcf86cd799439012', name: 'Test Owner', role: 'admin', shopId: shop.id, exp: Math.floor(Date.now()/1000)+3600 };
+const actor = { sub: '507f1f77bcf86cd799439012', name: 'Test Owner', email:'fixture@example.test', role: 'admin', shopId: shop.id, exp: Math.floor(Date.now()/1000)+3600 };
 const token = 'fixture.' + Buffer.from(JSON.stringify(actor)).toString('base64') + '.fixture';
 (async () => {
  const browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH,args:["--no-sandbox","--disable-dev-shm-usage"],headless:true});
@@ -22,7 +22,7 @@ const token = 'fixture.' + Buffer.from(JSON.stringify(actor)).toString('base64')
     const req=route.request(), u=new URL(req.url());
     if(u.origin===origin) return route.continue();
     if(u.origin!==api) return route.abort();
-    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*'};
+    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'Authorization, Content-Type, X-CSRF-Token','access-control-allow-methods':'GET, OPTIONS'};
     const send=(json,status=200)=>route.fulfill({json,status,headers});
     if(req.method()==='OPTIONS') return route.fulfill({status:204,headers});
     if(req.method()!=='GET') return route.abort();
