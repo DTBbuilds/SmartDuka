@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, BadRequestException, GoneException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InitiateStkDto } from './dto/initiate-stk.dto';
 import { DarajaService } from './daraja.service';
@@ -35,7 +35,8 @@ export class PaymentsService {
   private readonly logger = new Logger(PaymentsService.name);
 
   constructor(
-    private darajaService: DarajaService,
+    // Retained constructor dependency for existing integration callers.
+    _darajaService: DarajaService,
     private readonly orderPaymentAuthority: OrderPaymentAuthorityService,
     private readonly configService: ConfigService,
     private readonly merchantMpesa: MpesaMultiTenantService,
@@ -55,6 +56,11 @@ export class PaymentsService {
     // the allowlist. Merchant identity = server-side shopId only.
     if (mpesaInitiationBlockedForShop(this.configService, shopId)) {
       throw new BadRequestException(MPESA_PAUSE_MESSAGE);
+    }
+
+    const readiness = await this.merchantMpesa.getMpesaConfigStatus(shopId);
+    if (readiness.canInitiate !== true) {
+      throw new BadRequestException(readiness.message || 'M-Pesa checkout unavailable.');
     }
 
     // P0-10C/D: ORDER AUTHORITY — resolve the order by {dto.orderId,
@@ -117,71 +123,14 @@ export class PaymentsService {
   async handleCallback(
     payload: CallbackPayload,
   ): Promise<{ ResultCode: number; ResultDesc: string }> {
-    try {
-      const { stkCallback } = payload.Body;
-      const {
-        ResultCode,
-        CheckoutRequestID,
-        MerchantRequestID,
-        ResultDesc,
-        CallbackMetadata,
-      } = stkCallback;
-
-      if (ResultCode === 0) {
-        // Payment successful - extract amount and phone from CallbackMetadata
-        let amount = 0;
-        let mpesaReceiptNumber = '';
-
-        if (CallbackMetadata?.Item) {
-          const items = CallbackMetadata.Item;
-          const amountItem = items.find((item) => item.Name === 'Amount');
-          const receiptItem = items.find(
-            (item) => item.Name === 'MpesaReceiptNumber',
-          );
-          const phoneItem = items.find((item) => item.Name === 'PhoneNumber');
-
-          if (amountItem) amount = Number(amountItem.Value);
-          if (receiptItem) mpesaReceiptNumber = String(receiptItem.Value);
-        }
-
-        this.logger.log(
-          `Payment successful for checkout: ${CheckoutRequestID}, amount: ${amount}, receipt: ${mpesaReceiptNumber}`,
-        );
-
-        // TODO: Update Order with payment record
-        // await this.ordersService.recordPayment(CheckoutRequestID, {
-        //   mpesaReceiptNumber,
-        //   amount,
-        //   status: 'completed',
-        // });
-
-        return { ResultCode: 0, ResultDesc: 'Callback received successfully' };
-      } else {
-        // Payment failed or cancelled
-        this.logger.warn(
-          `Payment failed for checkout: ${CheckoutRequestID}, code: ${ResultCode}, desc: ${ResultDesc}`,
-        );
-
-        // TODO: Update Order payment status to failed
-        // await this.ordersService.recordPayment(CheckoutRequestID, {
-        //   status: 'failed',
-        //   resultCode: ResultCode,
-        //   resultDesc: ResultDesc,
-        // });
-
-        return { ResultCode: 0, ResultDesc: 'Callback received successfully' };
-      }
-    } catch (error: any) {
-      this.logger.error('Callback processing failed', error?.message);
-      // Always return success to M-Pesa to prevent retries
-      return { ResultCode: 0, ResultDesc: 'Callback received' };
-    }
+    // Historical callback route is acknowledgement-only. Never derive a
+    // financial outcome from an unverified public request.
+    void payload;
+    return { ResultCode: 0, ResultDesc: 'Callback received; awaiting reconciliation' };
   }
 
   async queryStkStatus(checkoutRequestId: string, merchantRequestId: string) {
-    return this.darajaService.queryStkStatus(
-      checkoutRequestId,
-      merchantRequestId,
-    );
+    void checkoutRequestId; void merchantRequestId;
+    throw new GoneException('Legacy payment status endpoint retired. Use the authenticated transaction status screen.');
   }
 }

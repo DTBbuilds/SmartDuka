@@ -38,8 +38,9 @@ interface MpesaPaymentFlowEnhancedProps {
   amount: number;
   customerName?: string;
   phoneNumber?: string;
-  onSuccess: (receiptNumber: string) => void;
+  onSuccess: (receiptNumber?: string) => void;
   onCancel: () => void;
+  onLeavePending: () => void;
   onBack?: () => void;
   formatCurrency?: (value: number) => string;
 }
@@ -136,6 +137,7 @@ export function MpesaPaymentFlowEnhanced({
   phoneNumber: initialPhoneNumber,
   onSuccess,
   onCancel,
+  onLeavePending,
   onBack,
   formatCurrency: formatCurrencyProp,
 }: MpesaPaymentFlowEnhancedProps) {
@@ -156,8 +158,6 @@ export function MpesaPaymentFlowEnhanced({
     progress,
     phaseMessage,
     initiatePayment,
-    retryPayment,
-    cancelPayment,
     reset,
     queryStatus,
     isLoading,
@@ -165,13 +165,11 @@ export function MpesaPaymentFlowEnhanced({
     isCompleted,
     isFailed,
     canRetry,
-    canCancel,
   } = useMpesaPayment({
     onSuccess: (txn) => {
       setStep('success');
-      if (txn.mpesaReceiptNumber) {
-        onSuccess(txn.mpesaReceiptNumber);
-      }
+      // The authenticated status can confirm payment without a receipt.
+      onSuccess(txn.mpesaReceiptNumber);
     },
     onError: () => {
       setStep('error');
@@ -240,12 +238,16 @@ export function MpesaPaymentFlowEnhanced({
     reset();
   };
 
-  const handleCancel = async () => {
-    if (canCancel) {
-      await cancelPayment();
-    }
+  const unresolved = isPending || status === 'expired' || errorInfo?.unresolved === true;
+  const handleCancel = () => {
+    if (unresolved || isLoading || step === 'processing' || isCompleted) return;
     reset();
     onCancel();
+  };
+  const leavePending = () => {
+    if (!unresolved || isLoading) return;
+    reset();
+    onLeavePending();
   };
 
   const handleBack = () => {
@@ -516,19 +518,22 @@ export function MpesaPaymentFlowEnhanced({
                 <Button
                   variant="outline"
                   className="w-full"
-                  onClick={handleRetry}
+                  disabled={!transaction?.transactionId}
+                  onClick={() => void queryStatus()}
                 >
                   <RefreshCw className="h-4 w-4 mr-2" />
-                  Try Different Number
+                  Check payment status
                 </Button>
-                {canCancel && (
-                  <Button
-                    variant="ghost"
-                    className="w-full text-muted-foreground"
-                    onClick={handleCancel}
-                  >
-                    Cancel Payment
-                  </Button>
+                {isPending && (
+                  <>
+                    <p className="text-sm text-muted-foreground break-words">
+                      Order {orderId} is saved. Leave it pending to serve the next customer.
+                      Check the result before taking another payment for this sale.
+                    </p>
+                    <Button variant="outline" className="w-full" onClick={leavePending}>
+                      Leave order pending
+                    </Button>
+                  </>
                 )}
               </div>
 
@@ -600,9 +605,7 @@ export function MpesaPaymentFlowEnhanced({
               <Button
                 className="w-full h-14 text-lg font-semibold bg-green-600 hover:bg-green-700 rounded-xl"
                 onClick={() => {
-                  if (transaction?.mpesaReceiptNumber) {
-                    onSuccess(transaction.mpesaReceiptNumber);
-                  }
+                  if (transaction?.status === 'completed') onSuccess(transaction.mpesaReceiptNumber);
                 }}
               >
                 <Check className="h-5 w-5 mr-2" />
@@ -615,6 +618,21 @@ export function MpesaPaymentFlowEnhanced({
         {/* Error Step */}
         {step === 'error' && (
           <>
+            {unresolved ? (
+              <div className="space-y-4 p-6">
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2">
+                    <Clock className="h-5 w-5 text-amber-600" /> Payment awaiting verification
+                  </DialogTitle>
+                  <DialogDescription className="break-words">
+                    Order {orderId} is saved. The customer may already have paid.
+                    Check the order before accepting another payment for this sale.
+                  </DialogDescription>
+                </DialogHeader>
+                <Button className="w-full" onClick={leavePending}>Leave order pending</Button>
+              </div>
+            ) : (
+            <>
             <DialogHeader className="px-6 pt-6 pb-4 border-b bg-gradient-to-r from-red-50 to-orange-50 dark:from-red-950/30 dark:to-orange-950/30">
               <DialogTitle className="text-xl flex items-center gap-3">
                 <div className="h-10 w-10 rounded-full bg-red-100 dark:bg-red-900 flex items-center justify-center">
@@ -689,6 +707,8 @@ export function MpesaPaymentFlowEnhanced({
                 </Button>
               </div>
             </div>
+            </>
+            )}
           </>
         )}
       </DialogContent>

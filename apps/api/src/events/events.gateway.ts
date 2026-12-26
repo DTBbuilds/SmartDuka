@@ -8,7 +8,7 @@ import {
   ConnectedSocket,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { Logger, UseGuards } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 
 interface SubscriptionEvent {
@@ -81,9 +81,9 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     let user: JwtPayload | null = null;
     const token = data.token || client.handshake.auth?.token || client.handshake.query?.token;
     
-    if (token) {
+    if (typeof token === 'string' && token.length) {
       try {
-        user = this.jwtService.verify(token) as JwtPayload;
+        user = this.jwtService.verify<JwtPayload>(token);
       } catch (error) {
         client.emit('error', { message: 'Invalid token' });
         return;

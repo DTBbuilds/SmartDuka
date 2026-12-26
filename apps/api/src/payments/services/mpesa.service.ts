@@ -4,16 +4,14 @@ import {
   BadRequestException,
   NotFoundException,
   ConflictException,
-  InternalServerErrorException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types, ClientSession } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
 import {
   MpesaTransaction,
   MpesaTransactionDocument,
   MpesaTransactionStatus,
-  isTerminalMpesaResultCode,
 } from '../schemas/mpesa-transaction.schema';
 import { OrderPaymentAuthorityService } from './order-payment-authority.service';
 import { MpesaMultiTenantService } from './mpesa-multi-tenant.service';
@@ -24,24 +22,13 @@ import {
 } from '../mpesa-pause';
 import { PaymentTransactionService } from './payment-transaction.service';
 import {
-  InitiateMpesaPaymentDto,
   MpesaCallbackDto,
   MpesaPaymentResponseDto,
   MpesaStatusResponseDto,
-  parseCallbackMetadata,
-  generateIdempotencyKey,
-  getMpesaErrorMessage,
-  isRetryableError,
   SmartDukaMpesaErrorCode,
   formatPhoneNumber,
   maskPhoneNumber,
 } from '../dto/mpesa.dto';
-
-// Transaction expiry time in milliseconds (5 minutes)
-const TRANSACTION_EXPIRY_MS = 5 * 60 * 1000;
-
-// Idempotency window in milliseconds (24 hours)
-const IDEMPOTENCY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class MpesaService {
@@ -50,677 +37,109 @@ export class MpesaService {
   constructor(
     @InjectModel(MpesaTransaction.name)
     private readonly mpesaTransactionModel: Model<MpesaTransactionDocument>,
-    private readonly darajaService: DarajaService,
+    _darajaService: DarajaService,
     private readonly paymentTransactionService: PaymentTransactionService,
     private readonly configService: ConfigService,
     private readonly orderPaymentAuthority: OrderPaymentAuthorityService,
     private readonly mpesaMultiTenantService: MpesaMultiTenantService,
   ) {}
 
-  /**
-   * INITIATE M-PESA PAYMENT WITH IDEMPOTENCY
-   *
-   * This method implements idempotent payment initiation:
-   * 1. Check for existing transaction with same idempotency key
-   * 2. If exists and pending, return existing transaction
-   * 3. If not exists, create new transaction and send STK push
-   *
-   * @param shopId - Shop ID for multi-tenant isolation
-   * @param userId - User ID (cashier) initiating payment
-   * @param dto - Payment initiation data
-   * @returns Payment response with transaction details
-   */
-  async initiatePayment(
-    shopId: string,
-    userId: string,
-    userName: string,
-    branchId: string | undefined,
-    orderId: string,
-    orderNumber: string,
-    dto: InitiateMpesaPaymentDto,
-  ): Promise<MpesaPaymentResponseDto> {
-    // MPESA-P0 CONVERGENCE1: platform-level kill switch — every active
-    // initiation path honors the same pause (primary, v2, retry, legacy).
-    // MPESA-CANARY-GATE1: merchant-isolated pause — the platform-wide
-    // fail-closed pause holds for every shop except explicitly allowlisted
-    // canary shops; an EMERGENCY hard pause ('true') takes precedence over
-    // the allowlist. Merchant identity = server-side shopId only.
-    if (mpesaInitiationBlockedForShop(this.configService, shopId)) {
-      throw new BadRequestException(MPESA_PAUSE_MESSAGE);
+  // This service used to send prompts with platform credentials. The
+  // authenticated controllers now claim an order and reserve a shop attempt.
+  async assertOwnedTransaction(shopId: string, transactionId: string): Promise<void> {
+    if (!Types.ObjectId.isValid(shopId) || !Types.ObjectId.isValid(transactionId)) {
+      throw new NotFoundException('Transaction not found');
     }
-
-    // Generate idempotency key if not provided
-    const idempotencyKey =
-      dto.idempotencyKey || generateIdempotencyKey(shopId, orderId);
-
-    this.logger.log(
-      `Initiating M-Pesa payment for order ${orderNumber}, idempotency key: ${idempotencyKey}`,
-    );
-
-    // STEP 1: Check for existing transaction (idempotency check)
-    const existingTransaction = await this.findByIdempotencyKey(idempotencyKey);
-
-    if (existingTransaction) {
-      // If transaction is still pending, return it (idempotent response)
-      if (
-        existingTransaction.status === MpesaTransactionStatus.PENDING ||
-        existingTransaction.status === MpesaTransactionStatus.CREATED
-      ) {
-        this.logger.log(
-          `Found existing pending transaction ${existingTransaction._id} for idempotency key ${idempotencyKey}`,
-        );
-
-        return {
-          success: true,
-          transactionId: existingTransaction._id.toString(),
-          checkoutRequestId: existingTransaction.checkoutRequestId,
-          status: existingTransaction.status,
-          expiresAt: existingTransaction.expiresAt,
-          message:
-            'Existing payment request found. Check your phone for the STK prompt.',
-          isIdempotent: true,
-        };
-      }
-
-      // If transaction completed, return success
-      if (existingTransaction.status === MpesaTransactionStatus.COMPLETED) {
-        return {
-          success: true,
-          transactionId: existingTransaction._id.toString(),
-          checkoutRequestId: existingTransaction.checkoutRequestId,
-          status: existingTransaction.status,
-          expiresAt: existingTransaction.expiresAt,
-          message: `Payment already completed. Receipt: ${existingTransaction.mpesaReceiptNumber}`,
-          isIdempotent: true,
-        };
-      }
-
-      // If transaction failed/expired, allow retry with new idempotency key
-      // (handled below by creating new transaction)
-    }
-
-    // STEP 2: Validate phone number format
-    const formattedPhone = formatPhoneNumber(dto.phoneNumber);
-    if (!formattedPhone || formattedPhone.length !== 12) {
-      throw new BadRequestException({
-        errorCode: SmartDukaMpesaErrorCode.INVALID_PHONE,
-        message:
-          'Invalid phone number format. Use 07XX, 01XX, or 254XX format.',
-      });
-    }
-
-    // STEP 3: Create transaction record (CREATED state)
-    const accountReference = `SD-${orderNumber}`;
-    const transactionDesc =
-      dto.transactionDesc || `Payment for order ${orderNumber}`;
-    const expiresAt = new Date(Date.now() + TRANSACTION_EXPIRY_MS);
-
-    let transaction: MpesaTransactionDocument;
-    try {
-      transaction = new this.mpesaTransactionModel({
-        shopId: new Types.ObjectId(shopId),
-        branchId: branchId ? new Types.ObjectId(branchId) : undefined,
-        orderId: new Types.ObjectId(orderId),
-        orderNumber,
-        idempotencyKey,
-        phoneNumber: formattedPhone,
-        amount: dto.amount,
-        accountReference,
-        transactionDesc,
-        status: MpesaTransactionStatus.CREATED,
-        expiresAt,
-        cashierId: new Types.ObjectId(userId),
-        cashierName: userName,
-        customerName: dto.customerName,
-      });
-
-      await transaction.save();
-      this.logger.log(`Created M-Pesa transaction ${transaction._id}`);
-    } catch (error: any) {
-      // Handle duplicate key error (race condition)
-      if (error.code === 11000) {
-        throw new ConflictException({
-          errorCode: SmartDukaMpesaErrorCode.DUPLICATE_TRANSACTION,
-          message: 'A payment request is already in progress for this order.',
-        });
-      }
-      throw new InternalServerErrorException({
-        errorCode: SmartDukaMpesaErrorCode.STK_PUSH_FAILED,
-        message: 'Failed to create payment request.',
-      });
-    }
-
-    // STEP 4: Send STK Push
-    try {
-      let callbackUrl = this.configService.get('MPESA_CALLBACK_URL');
-      const mpesaEnv = this.configService.get('MPESA_ENV', 'sandbox');
-
-      // Auto-construct callback URL for Render deployments if not set
-      if (!callbackUrl) {
-        const renderExternalUrl = this.configService.get('RENDER_EXTERNAL_URL');
-        const apiBaseUrl = this.configService.get('API_BASE_URL');
-
-        if (renderExternalUrl) {
-          // Render provides RENDER_EXTERNAL_URL automatically on paid plans
-          callbackUrl = `${renderExternalUrl}/payments/mpesa/callback`;
-          this.logger.log(
-            `Auto-constructed callback URL from RENDER_EXTERNAL_URL: ${callbackUrl}`,
-          );
-        } else if (apiBaseUrl) {
-          // Use API_BASE_URL if provided
-          callbackUrl = `${apiBaseUrl}/payments/mpesa/callback`;
-          this.logger.log(
-            `Auto-constructed callback URL from API_BASE_URL: ${callbackUrl}`,
-          );
-        } else if (process.env.RENDER === 'true') {
-          // On Render free tier, construct from known URL pattern
-          // This requires setting API_BASE_URL or MPESA_CALLBACK_URL in Render dashboard
-          this.logger.error(
-            '❌ MPESA_CALLBACK_URL not set! On Render, please set this environment variable:\n' +
-              '   MPESA_CALLBACK_URL=https://smartduka-91q6.onrender.com/payments/mpesa/callback\n' +
-              '   (Replace with your actual Render service URL)',
-          );
-        }
-      }
-
-      // DEBUG: Log the actual callback URL being used
-      this.logger.log(`🔍 DEBUG: MPESA_CALLBACK_URL = "${callbackUrl}"`);
-
-      // Validate callback URL
-      if (
-        !callbackUrl ||
-        callbackUrl.includes('your-domain.com') ||
-        callbackUrl.includes('localhost')
-      ) {
-        this.logger.warn(
-          'MPESA_CALLBACK_URL is not properly configured. ' +
-            'For development, use ngrok: ngrok http 5000, then set MPESA_CALLBACK_URL=https://xxxx.ngrok-free.app/payments/mpesa/callback',
-        );
-
-        // For production, throw error if callback URL is not set
-        if (mpesaEnv === 'production') {
-          throw new Error(
-            'MPESA_CALLBACK_URL must be configured for production',
-          );
-        }
-      }
-
-      // Check for Cloudflare tunnel URLs which often get rejected by M-Pesa
-      const problematicDomains = [
-        'trycloudflare.com',
-        'cloudflare',
-        'workers.dev',
-      ];
-      const hasProblematicDomain = problematicDomains.some((d) =>
-        callbackUrl?.includes(d),
-      );
-
-      if (hasProblematicDomain) {
-        this.logger.error(
-          `❌ Cloudflare tunnel URL detected! M-Pesa sandbox rejects these with "Threat Detected" error.\n` +
-            `   Please use ngrok instead:\n` +
-            `   1. Run: pnpm ngrok:start (in a separate terminal)\n` +
-            `   2. Run: pnpm ngrok:watch (in another terminal to auto-update .env)\n` +
-            `   3. Restart the API server`,
-        );
-        throw new Error(
-          'Cloudflare tunnel URLs are rejected by M-Pesa. Use ngrok instead: pnpm ngrok:start',
-        );
-      }
-
-      const finalCallbackUrl = callbackUrl;
-
-      this.logger.log(
-        `STK Push request - Phone: ${formattedPhone}, Amount: ${dto.amount}, Callback: ${finalCallbackUrl}`,
-      );
-
-      const stkResponse = await this.darajaService.initiateStkPush({
-        phoneNumber: formattedPhone,
-        amount: dto.amount,
-        accountReference,
-        transactionDesc,
-        callbackUrl: finalCallbackUrl,
-      });
-
-      // STEP 5: Update transaction with STK response (PENDING state)
-      transaction.checkoutRequestId = stkResponse.CheckoutRequestID;
-      transaction.merchantRequestId = stkResponse.MerchantRequestID;
-      transaction.status = MpesaTransactionStatus.PENDING;
-      transaction.previousStatus = MpesaTransactionStatus.CREATED;
-      transaction.stkPushSentAt = new Date();
-
-      await transaction.save();
-
-      this.logger.log(
-        `STK push sent for transaction ${transaction._id}, checkoutRequestId: ${stkResponse.CheckoutRequestID}`,
-      );
-
-      return {
-        success: true,
-        transactionId: transaction._id.toString(),
-        checkoutRequestId: stkResponse.CheckoutRequestID,
-        status: MpesaTransactionStatus.PENDING,
-        expiresAt,
-        message: `STK push sent to ${maskPhoneNumber(formattedPhone)}. Enter your M-Pesa PIN to complete payment.`,
-      };
-    } catch (error: any) {
-      // STEP 6: Handle STK push failure
-      this.logger.error(
-        `STK push failed for transaction ${transaction._id}: ${error.message}`,
-      );
-
-      transaction.status = MpesaTransactionStatus.FAILED;
-      transaction.previousStatus = MpesaTransactionStatus.CREATED;
-      transaction.lastError = error.message;
-      await transaction.save();
-
-      throw new InternalServerErrorException({
-        errorCode: SmartDukaMpesaErrorCode.STK_PUSH_FAILED,
-        message: 'Failed to send payment request. Please try again.',
-        details: { transactionId: transaction._id.toString() },
-      });
-    }
+    const owned = await this.mpesaTransactionModel.exists({
+      _id: new Types.ObjectId(transactionId), shopId: new Types.ObjectId(shopId),
+    }).exec();
+    if (!owned) throw new NotFoundException('Transaction not found');
   }
 
   /**
-   * PROCESS M-PESA CALLBACK
-   *
-   * Handles the callback from M-Pesa after user action:
-   * 1. Find transaction by checkoutRequestId
-   * 2. Validate callback (signature verification)
-   * 3. Update transaction status based on result
-   * 4. Create payment transaction record if successful
-   * 5. Calculate timing metrics for analytics
-   *
-   * @param payload - Callback payload from M-Pesa
-   * @returns Acknowledgment response
+   * A public callback is a hint to perform an independent, merchant-scoped
+   * query. Never copy a callback receipt, result, phone or description into
+   * the transaction, even after a successful query or on a duplicate.
    */
   async processCallback(
     payload: MpesaCallbackDto,
   ): Promise<{ ResultCode: number; ResultDesc: string }> {
-    const { stkCallback } = payload.Body;
-    const {
-      CheckoutRequestID,
-      MerchantRequestID,
-      ResultCode,
-      ResultDesc,
-      CallbackMetadata,
-    } = stkCallback;
+    const ack = { ResultCode: 0, ResultDesc: 'Callback received' };
+    const { CheckoutRequestID, MerchantRequestID, ResultCode, CallbackMetadata } = payload.Body.stkCallback;
+    if (!CheckoutRequestID || !MerchantRequestID) return ack;
+    const transaction = await this.mpesaTransactionModel.findOne({ checkoutRequestId: CheckoutRequestID });
+    if (!transaction || transaction.merchantRequestId !== MerchantRequestID) return ack;
 
-    const callbackReceivedAt = new Date();
+    const shopId = transaction.shopId.toString();
+    const processed = { ResultCode: 0, ResultDesc: 'Already processed' };
+    if (transaction.status === MpesaTransactionStatus.FAILED ||
+        transaction.status === MpesaTransactionStatus.REVERSED) return processed;
 
-    this.logger.log(
-      `Processing M-Pesa callback for checkoutRequestId: ${CheckoutRequestID}, resultCode: ${ResultCode}`,
-    );
-
-    // STEP 1: Find transaction by checkoutRequestId
-    const transaction = await this.mpesaTransactionModel.findOne({
-      checkoutRequestId: CheckoutRequestID,
-    });
-
-    if (!transaction) {
-      this.logger.warn(
-        `Transaction not found for checkoutRequestId: ${CheckoutRequestID}`,
-      );
-      // Still return success to M-Pesa to prevent retries
-      return { ResultCode: 0, ResultDesc: 'Callback received' };
-    }
-
-    // STEP 2: Check if already processed (idempotent callback handling)
-    if (
-      transaction.status === MpesaTransactionStatus.COMPLETED ||
-      transaction.status === MpesaTransactionStatus.FAILED ||
-      transaction.status === MpesaTransactionStatus.REVERSED
-    ) {
-      this.logger.log(
-        `Transaction ${transaction._id} already processed with status: ${transaction.status}`,
-      );
-
-      // MPESA-P0 CONVERGENCE1: a query-settled payment may be COMPLETED
-      // without a receipt (the STK query response carried none). When the
-      // late callback finally delivers the receipt, backfill it — pure
-      // bookkeeping on an already-terminal transaction, no financial state
-      // change. createTransaction dedups on the CheckoutRequestID, so this
-      // never produces a second payment record.
-      if (
-        transaction.status === MpesaTransactionStatus.COMPLETED &&
-        ResultCode === 0
-      ) {
-        const lateMetadata = parseCallbackMetadata(CallbackMetadata?.Item);
-        try {
-          // The persisted terminal provider record is the authority. A repeated
-          // delivery may repair a missing projection without charging again.
-          if (!transaction.mpesaReceiptNumber && lateMetadata.mpesaReceiptNumber) {
-            transaction.mpesaReceiptNumber = lateMetadata.mpesaReceiptNumber;
-            await transaction.save();
-          }
-          await this.paymentTransactionService.createTransaction({
-            shopId: transaction.shopId.toString(),
-            orderId: transaction.orderId.toString(),
-            orderNumber: transaction.orderNumber,
-            cashierId: transaction.cashierId.toString(),
-            cashierName: transaction.cashierName,
-            branchId: transaction.branchId?.toString(),
-            paymentMethod: 'mpesa',
-            amount: transaction.amount,
-            status: 'completed',
-            customerName: transaction.customerName,
-            customerPhone: transaction.phoneNumber,
-            mpesaReceiptNumber: transaction.mpesaReceiptNumber,
-            mpesaTransactionId: CheckoutRequestID,
-            referenceNumber: transaction.mpesaReceiptNumber,
-          });
-        } catch (error: any) {
-          this.logger.error(`Confirmed payment projection retry failed: ${error?.message}`);
+    if (transaction.status === MpesaTransactionStatus.COMPLETED) {
+      // A receiptless completion may be enriched only by another provider
+      // lookup. Repairing the projection must also work during an outage.
+      const receipt = transaction.receiptSource === 'provider-query' ? transaction.mpesaReceiptNumber : undefined;
+      try {
+        if (!receipt) {
+          const refreshed = await this.mpesaMultiTenantService.querySTKStatus(
+            shopId, CheckoutRequestID, { converge: true },
+          );
+          // A legacy terminal label by itself cannot create a new credit.
+          // Only a previously verified completion can repair during an outage.
+          if (refreshed.success || !transaction.providerVerifiedAt) return processed;
         }
+        if (transaction.cashierId) {
+          await this.paymentTransactionService.createTransaction({
+            shopId, orderId: transaction.orderId.toString(), orderNumber: transaction.orderNumber,
+            cashierId: transaction.cashierId.toString(), cashierName: transaction.cashierName ?? 'Unknown',
+            branchId: transaction.branchId?.toString(), paymentMethod: 'mpesa', amount: transaction.amount,
+            status: 'completed', customerName: transaction.customerName, customerPhone: transaction.phoneNumber,
+            mpesaReceiptNumber: receipt, mpesaTransactionId: CheckoutRequestID, referenceNumber: receipt,
+          });
+        }
+      } catch {
+        this.logger.warn('Confirmed M-Pesa projection requires reconciliation');
       }
-
-      return { ResultCode: 0, ResultDesc: 'Already processed' };
+      return processed;
     }
 
-    // STEP 3: Store callback payload and calculate timing metrics
-    transaction.callbackPayload = payload;
-    transaction.callbackReceivedAt = callbackReceivedAt;
-    transaction.callbackReceived = true;
-    transaction.mpesaResultCode = ResultCode;
-    transaction.mpesaResultDesc = ResultDesc;
-
-    // Calculate timing metrics
+    const received = new Date();
+    const timing: Record<string, unknown> = { callbackReceivedAt: received, callbackReceived: true };
     if (transaction.stkPushSentAt) {
-      transaction.responseTimeMs =
-        callbackReceivedAt.getTime() - transaction.stkPushSentAt.getTime();
-
-      // Estimate user input time (response time minus ~5s for M-Pesa processing)
-      const estimatedProcessingTime = 5000; // 5 seconds for M-Pesa internal processing
-      transaction.userInputTimeMs = Math.max(
-        0,
-        transaction.responseTimeMs - estimatedProcessingTime,
-      );
+      const elapsed = Math.max(0, received.getTime() - transaction.stkPushSentAt.getTime());
+      timing.responseTimeMs = elapsed;
+      timing.userInputTimeMs = Math.max(0, elapsed - 5000);
+    }
+    if (transaction.createdAt) timing.totalTimeMs = received.getTime() - transaction.createdAt.getTime();
+    const scope = { _id: transaction._id, shopId: transaction.shopId, checkoutRequestId: CheckoutRequestID };
+    const open = { $in: [MpesaTransactionStatus.CREATED, MpesaTransactionStatus.PENDING, MpesaTransactionStatus.EXPIRED] };
+    const claimed = CallbackMetadata?.Item?.filter(item => item.Name === 'Amount') ?? [];
+    if (ResultCode === 0 && (claimed.length > 1 ||
+        (claimed.length === 1 && Number(claimed[0].Value) !== transaction.amount))) {
+      await this.mpesaTransactionModel.updateOne({ ...scope, status: open }, {
+        $set: { ...timing, errorCategory: 'amount_mismatch' },
+      });
+      return ack;
     }
 
-    if (transaction.createdAt) {
-      transaction.totalTimeMs =
-        callbackReceivedAt.getTime() - transaction.createdAt.getTime();
+    // Only querySTKStatus can transition the attempt or release an order
+    // claim. Timing updates below cannot change a concurrent terminal result.
+    let verdict: Awaited<ReturnType<MpesaMultiTenantService['querySTKStatus']>> | undefined;
+    try {
+      verdict = await this.mpesaMultiTenantService.querySTKStatus(shopId, CheckoutRequestID, { converge: true });
+    } catch {
+      this.logger.warn('M-Pesa callback verification unavailable');
     }
-
-    // STEP 4: Process based on result code
-    if (ResultCode === 0) {
-      // SUCCESS CLAIM from the callback payload.
-      //
-      // CASHIER-P0 F-08: the M-Pesa STK callback endpoint is public and the
-      // Daraja STK callback carries NO cryptographic signature — the
-      // controller comment claiming "signature validation in the service"
-      // was never implemented. An untrusted callback must therefore never,
-      // by itself, mark money as received. Before any local state is
-      // mutated we:
-      //   1. correlate the claimed amount with the initiated transaction,
-      //   2. verify the outcome with the provider (STK status query using
-      //      the SHOP's own credentials — server-to-server, trusted).
-      // Only a provider-confirmed success completes the transaction. If the
-      // provider cannot be reached or is still deciding, the transaction
-      // stays unresolved and the existing reconciliation loop
-      // (mpesa-reconciliation.service, every 5 min) settles it later.
-      const metadata = parseCallbackMetadata(CallbackMetadata?.Item);
-
-      const claimedAmount = metadata.amount;
-      if (
-        typeof claimedAmount === 'number' &&
-        Math.abs(claimedAmount - transaction.amount) > 1
-      ) {
-        this.logger.error(
-          `M-Pesa callback amount mismatch for transaction ${transaction._id}: claimed ${claimedAmount}, initiated ${transaction.amount} — NOT completing; manual reconciliation required`,
-        );
-        transaction.previousStatus = transaction.status;
-        transaction.errorCategory = 'amount_mismatch';
-        transaction.callbackPayload = payload;
-        transaction.callbackReceivedAt = callbackReceivedAt;
-        transaction.callbackReceived = true;
-        await transaction.save();
-        return { ResultCode: 0, ResultDesc: 'Callback received' };
-      }
-
-      let providerVerified = false;
-      let providerFailed = false;
-      try {
-        const verification = await this.mpesaMultiTenantService.querySTKStatus(
-          transaction.shopId.toString(),
-          CheckoutRequestID,
-          { converge: false },
-        );
-        if (verification.status === 'COMPLETED' && verification.success) {
-          providerVerified = true;
-        } else if (verification.status === 'FAILED') {
-          providerFailed = true;
-        }
-      } catch (verificationError: any) {
-        this.logger.error(
-          `M-Pesa callback verification query failed for ${transaction._id}: ${verificationError?.message} — transaction left unresolved for reconciliation`,
-        );
-      }
-
-      if (providerFailed) {
-        // Provider says the payment did NOT happen — the callback claim is
-        // false (forged or stale). Mark failed and release the order intent.
-        transaction.previousStatus = transaction.status;
-        transaction.status = MpesaTransactionStatus.FAILED;
-        transaction.lastError =
-          'Callback claimed success but provider query reported failure';
-        transaction.errorCategory = 'callback_verification_failed';
-        transaction.callbackPayload = payload;
-        transaction.callbackReceivedAt = callbackReceivedAt;
-        transaction.callbackReceived = true;
-        await transaction.save();
-
-        if (transaction.orderId) {
-          try {
-            await this.orderPaymentAuthority.markIntentFailed(
-              transaction.shopId.toString(),
-              transaction.orderId.toString(),
-              'mpesa',
-            );
-          } catch (error: any) {
-            this.logger.error(
-              `Failed to release order intent for ${transaction.orderId}: ${error?.message}`,
-            );
-          }
-        }
-        this.logger.warn(
-          `M-Pesa callback for ${transaction._id} REJECTED by provider verification — marked failed`,
-        );
-        return { ResultCode: 0, ResultDesc: 'Callback received' };
-      }
-
-      if (!providerVerified) {
-        // Unverified success claim (provider unreachable / still pending).
-        // Keep the transaction unresolved: no completion, no convergence,
-        // no receipt. The reconciliation loop or a later callback settles it.
-        transaction.previousStatus = transaction.status;
-        transaction.errorCategory = 'callback_unverified';
-        transaction.callbackPayload = payload;
-        transaction.callbackReceivedAt = callbackReceivedAt;
-        transaction.callbackReceived = true;
-        await transaction.save();
-
-        this.logger.warn(
-          `M-Pesa callback for transaction ${transaction._id} claimed success but provider verification did not confirm — transaction left PENDING for reconciliation`,
-        );
-        return { ResultCode: 0, ResultDesc: 'Callback received' };
-      }
-
-      // Provider-confirmed success — the original completion flow.
-      transaction.previousStatus = transaction.status;
-      transaction.status = MpesaTransactionStatus.COMPLETED;
-      transaction.mpesaReceiptNumber = metadata.mpesaReceiptNumber;
-      transaction.completedAt = callbackReceivedAt;
-
-      await transaction.save();
-
-      this.logger.log(
-        `M-Pesa payment successful (provider-verified) for transaction ${transaction._id}, receipt: ${metadata.mpesaReceiptNumber}, responseTime: ${transaction.responseTimeMs}ms`,
-      );
-
-      // STEP 5: Create payment transaction record
-      try {
-        await this.paymentTransactionService.createTransaction({
-          shopId: transaction.shopId.toString(),
-          orderId: transaction.orderId.toString(),
-          orderNumber: transaction.orderNumber,
-          cashierId: transaction.cashierId.toString(),
-          cashierName: transaction.cashierName,
-          branchId: transaction.branchId?.toString(),
-          paymentMethod: 'mpesa',
-          amount: transaction.amount,
-          status: 'completed',
-          customerName: transaction.customerName,
-          customerPhone: transaction.phoneNumber,
-          mpesaReceiptNumber: metadata.mpesaReceiptNumber,
-          mpesaTransactionId: CheckoutRequestID,
-          referenceNumber: metadata.mpesaReceiptNumber,
-        });
-
-        this.logger.log(
-          `Payment transaction created for M-Pesa transaction ${transaction._id}`,
-        );
-      } catch (error: any) {
-        this.logger.error(
-          `Failed to create payment transaction for ${transaction._id}: ${error.message}`,
-        );
-        // Don't fail the callback - transaction is already marked complete
-      }
-
-      // TODO: Update order payment status
-      // TODO: Emit WebSocket event for real-time UI update
-    } else if (!isTerminalMpesaResultCode(ResultCode)) {
-      // AMBIGUOUS OUTCOME (P0-10D): DS_TIMEOUT (1037), system busy, and
-      // unknown codes mean the STK request may still settle — the
-      // transaction stays unresolved so the order's pending external intent
-      // keeps blocking void and blocks a second STK push. Reconciliation /
-      // status query resolves it to a terminal state later.
-      transaction.previousStatus = transaction.status;
-      transaction.errorCategory = this.categorizeError(ResultCode);
-      await transaction.save();
-
-      this.logger.warn(
-        `M-Pesa callback for transaction ${transaction._id} reported ambiguous resultCode ${ResultCode} (${ResultDesc}) — transaction kept unresolved`,
-      );
+    if (verdict?.status === 'FAILED') {
+      timing.errorCategory = ResultCode === 0 ? 'callback_verification_failed' : this.categorizeError(verdict.resultCode ?? -1);
+      await this.mpesaTransactionModel.updateOne({ ...scope, status: MpesaTransactionStatus.FAILED }, { $set: timing });
+    } else if (verdict?.status === 'COMPLETED') {
+      await this.mpesaTransactionModel.updateOne({ ...scope, status: MpesaTransactionStatus.COMPLETED }, { $set: timing });
     } else {
-      // TERMINAL FAILURE CLAIM.
-      //
-      // CASHIER-P0 GATE1: a failure claim is as untrusted as a success
-      // claim — a forged "cancelled" callback must not prematurely fail a
-      // legitimate payment (the customer may still be completing it; the
-      // real success callback would then hit the already-terminal guard and
-      // the money→order binding would be lost). Verify with the provider:
-      //   - provider confirms failure  → FAILED + release intent;
-      //   - provider says COMPLETED    → provider truth wins, complete;
-      //   - provider unreachable/pending → stay PENDING for reconciliation.
-      let providerOutcome: 'FAILED' | 'COMPLETED' | 'UNRESOLVED' = 'UNRESOLVED';
-      try {
-        const verification = await this.mpesaMultiTenantService.querySTKStatus(
-          transaction.shopId.toString(),
-          CheckoutRequestID,
-          { converge: false },
-        );
-        if (verification.status === 'FAILED') providerOutcome = 'FAILED';
-        else if (verification.status === 'COMPLETED' && verification.success)
-          providerOutcome = 'COMPLETED';
-      } catch (verificationError: any) {
-        this.logger.error(
-          `M-Pesa failure-claim verification query failed for ${transaction._id}: ${verificationError?.message} — transaction left unresolved for reconciliation`,
-        );
-      }
-
-      if (providerOutcome === 'UNRESOLVED') {
-        transaction.previousStatus = transaction.status;
-        transaction.errorCategory = 'failure_claim_unverified';
-        transaction.callbackPayload = payload;
-        transaction.callbackReceivedAt = callbackReceivedAt;
-        transaction.callbackReceived = true;
-        await transaction.save();
-
-        this.logger.warn(
-          `M-Pesa callback for transaction ${transaction._id} claimed failure (${ResultCode}) but provider verification did not confirm — transaction left PENDING for reconciliation`,
-        );
-        return { ResultCode: 0, ResultDesc: 'Callback received' };
-      }
-
-      if (providerOutcome === 'COMPLETED') {
-        // The provider says money moved — the failure claim was forged or
-        // stale. Complete exactly like a verified success (the provider
-        // query path may have already converged — createTransaction dedups
-        // on the CRX id).
-        const metadata = parseCallbackMetadata(CallbackMetadata?.Item);
-        transaction.previousStatus = transaction.status;
-        transaction.status = MpesaTransactionStatus.COMPLETED;
-        transaction.mpesaReceiptNumber = metadata.mpesaReceiptNumber;
-        transaction.completedAt = callbackReceivedAt;
-        transaction.callbackPayload = payload;
-        transaction.callbackReceivedAt = callbackReceivedAt;
-        transaction.callbackReceived = true;
-        await transaction.save();
-
-        this.logger.warn(
-          `M-Pesa failure claim for ${transaction._id} OVERRULED by provider verification — payment completed`,
-        );
-
-        try {
-          await this.paymentTransactionService.createTransaction({
-            shopId: transaction.shopId.toString(),
-            orderId: transaction.orderId.toString(),
-            orderNumber: transaction.orderNumber,
-            cashierId: transaction.cashierId.toString(),
-            cashierName: transaction.cashierName,
-            branchId: transaction.branchId?.toString(),
-            paymentMethod: 'mpesa',
-            amount: transaction.amount,
-            status: 'completed',
-            customerName: transaction.customerName,
-            customerPhone: transaction.phoneNumber,
-            mpesaReceiptNumber: metadata.mpesaReceiptNumber,
-            mpesaTransactionId: CheckoutRequestID,
-            referenceNumber: metadata.mpesaReceiptNumber,
-          });
-        } catch (error: any) {
-          this.logger.error(
-            `Failed to create payment transaction for ${transaction._id}: ${error.message}`,
-          );
-        }
-        return { ResultCode: 0, ResultDesc: 'Callback received' };
-      }
-
-      // Provider-confirmed terminal failure — the original failure flow.
-      transaction.previousStatus = transaction.status;
-      transaction.status = MpesaTransactionStatus.FAILED;
-      transaction.lastError = getMpesaErrorMessage(ResultCode);
-
-      // Categorize error for analytics
-      const errorCategory = this.categorizeError(ResultCode);
-      transaction.errorCategory = errorCategory;
-
-      await transaction.save();
-
-      // Release the order's unresolved intent to terminal failure — the order
-      // becomes voidable and a genuinely new initiation may retry.
-      if (transaction.orderId) {
-        try {
-          await this.orderPaymentAuthority.markIntentFailed(
-            transaction.shopId.toString(),
-            transaction.orderId.toString(),
-            'mpesa',
-          );
-        } catch (error: any) {
-          this.logger.error(
-            `Failed to release order intent for ${transaction.orderId}: ${error?.message}`,
-          );
-        }
-      }
-
-      this.logger.warn(
-        `M-Pesa payment failed for transaction ${transaction._id}: ${ResultDesc} (category: ${errorCategory})`,
-      );
+      timing.errorCategory = ResultCode === 0 ? 'callback_unverified' : 'failure_claim_unverified';
+      await this.mpesaTransactionModel.updateOne({ ...scope, status: open }, { $set: timing });
     }
-
-    return { ResultCode: 0, ResultDesc: 'Callback processed successfully' };
+    return ack;
   }
 
   /**
@@ -770,15 +189,8 @@ export class MpesaService {
       });
     }
 
-    // Check if expired
-    if (
-      transaction.status === MpesaTransactionStatus.PENDING &&
-      new Date() > transaction.expiresAt
-    ) {
-      transaction.previousStatus = transaction.status;
-      transaction.status = MpesaTransactionStatus.EXPIRED;
-      await transaction.save();
-    }
+    // Reads never overwrite a concurrent provider settlement.
+    const elapsed = transaction.status === MpesaTransactionStatus.PENDING && new Date() > transaction.expiresAt;
 
     const timeRemaining = Math.max(
       0,
@@ -789,10 +201,10 @@ export class MpesaService {
       transactionId: transaction._id.toString(),
       orderId: transaction.orderId.toString(),
       orderNumber: transaction.orderNumber,
-      status: transaction.status,
+      status: elapsed ? MpesaTransactionStatus.EXPIRED : transaction.status,
       amount: transaction.amount,
       phoneNumber: maskPhoneNumber(transaction.phoneNumber),
-      mpesaReceiptNumber: transaction.mpesaReceiptNumber,
+      mpesaReceiptNumber: transaction.receiptSource === 'provider-query' ? transaction.mpesaReceiptNumber : undefined,
       mpesaResultCode: transaction.mpesaResultCode,
       mpesaResultDesc: transaction.mpesaResultDesc,
       expiresAt: transaction.expiresAt,
@@ -982,10 +394,14 @@ export class MpesaService {
       });
     }
 
-    transaction.previousStatus = transaction.status;
-    transaction.status = MpesaTransactionStatus.EXPIRED;
-    transaction.lastError = 'Cancelled by user';
-    await transaction.save();
+    const cancelled = await this.mpesaTransactionModel.updateOne(
+      { _id: transaction._id, shopId: transaction.shopId, status: transaction.status },
+      { $set: {
+        previousStatus: transaction.status, status: MpesaTransactionStatus.EXPIRED,
+        lastError: 'Prompt dismissed. Awaiting independent verification.',
+      } },
+    );
+    if (!cancelled.modifiedCount) throw new ConflictException('Payment changed. Check its status.');
 
     this.logger.log(`M-Pesa transaction ${transactionId} cancelled by user`);
   }
@@ -1263,21 +679,5 @@ export class MpesaService {
     }
 
     return result;
-  }
-
-  // ============================================
-  // PRIVATE HELPER METHODS
-  // ============================================
-
-  private async findByIdempotencyKey(
-    idempotencyKey: string,
-  ): Promise<MpesaTransactionDocument | null> {
-    // Only consider transactions within idempotency window
-    const windowStart = new Date(Date.now() - IDEMPOTENCY_WINDOW_MS);
-
-    return this.mpesaTransactionModel.findOne({
-      idempotencyKey,
-      createdAt: { $gte: windowStart },
-    });
   }
 }

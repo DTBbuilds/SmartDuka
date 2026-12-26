@@ -269,6 +269,7 @@ describe('P0-10C external payment initiation authority', () => {
         isConfigured: true,
         isEnabled: true,
         isVerified: true,
+        canInitiate: true,
       })),
       initiateSTKPush: jest.fn(async () => ({
         success: true,
@@ -310,6 +311,15 @@ describe('P0-10C external payment initiation authority', () => {
     orderId,
     phoneNumber: '0712345678',
     amount,
+  });
+
+  it('does not dispatch or claim a new STK intent when merchant checkout is unavailable', async () => {
+    multiTenant.getMpesaConfigStatus.mockResolvedValue({ isConfigured: true, isEnabled: true, isVerified: true, canInitiate: false, message: 'M-Pesa is paused' });
+    const claim = jest.spyOn(authority, 'claimExternalPaymentIntent');
+    const result = await mpesa.initiatePayment(user, mpesaDto(ORDER_1) as any);
+    expect(result).toMatchObject({ success: false, errorCode: 'MPESA_UNAVAILABLE' });
+    expect(claim).not.toHaveBeenCalled();
+    expect(multiTenant.initiateSTKPush).not.toHaveBeenCalled();
   });
 
   // ── reproductions: the defects this phase closes ──
@@ -774,7 +784,7 @@ describe('P0-10C external payment initiation authority', () => {
 
   describe('legacy /payments/stk-push surface', () => {
     let daraja: { initiateStkPush: jest.Mock };
-    let merchant: { initiateSTKPush: jest.Mock };
+    let merchant: { initiateSTKPush: jest.Mock; getMpesaConfigStatus: jest.Mock };
     let paymentsService: PaymentsService;
 
     const stkDto = (orderId: string, amount = 100) => ({
@@ -787,7 +797,7 @@ describe('P0-10C external payment initiation authority', () => {
 
     beforeEach(() => {
       daraja = { initiateStkPush: jest.fn() };
-      merchant = { initiateSTKPush: jest.fn(async () => ({
+      merchant = { getMpesaConfigStatus: jest.fn().mockResolvedValue({ canInitiate: true }), initiateSTKPush: jest.fn(async () => ({
         success: true, merchantRequestId: 'mr-1', checkoutRequestId: 'cr-9', responseCode: '0',
       })) };
       paymentsService = new PaymentsService(
@@ -796,6 +806,17 @@ describe('P0-10C external payment initiation authority', () => {
         { get: () => 'false' } as any,
         merchant as any,
       );
+    });
+
+    it('enforces readiness before claiming the order on the legacy route', async () => {
+      merchant.getMpesaConfigStatus.mockResolvedValue({ canInitiate: false, message: 'Unavailable' });
+      const claim = jest.spyOn(authority, 'claimExternalPaymentIntent');
+      try {
+        await expect(paymentsService.initiateStkPush(SHOP_A, stkDto(ORDER_1), user.sub)).rejects.toThrow('Unavailable');
+        expect(claim).not.toHaveBeenCalled();
+        expect(merchant.initiateSTKPush).not.toHaveBeenCalled();
+        expect(daraja.initiateStkPush).not.toHaveBeenCalled();
+      } finally { claim.mockRestore(); }
     });
 
     it('cannot bypass order authority — void order → zero provider calls', async () => {

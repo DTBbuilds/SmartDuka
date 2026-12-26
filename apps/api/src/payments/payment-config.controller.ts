@@ -309,11 +309,9 @@ export class PaymentConfigController {
     // Get the config
     const config = await this.paymentConfigService.getConfig(user.shopId, id);
 
-    // TODO: Implement verification logic using MpesaMultiTenantService
-    // For now, return a placeholder response
     return {
-      success: true,
-      message: 'Verification initiated. This feature is being implemented.',
+      success: false,
+      message: 'Verification is unavailable here. For M-Pesa, use the shop M-Pesa settings.',
       data: PaymentConfigResponseDto.fromDocument(config),
     };
   }

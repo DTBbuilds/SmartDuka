@@ -10,6 +10,7 @@ import {
   HttpCode,
   HttpStatus,
   Logger,
+  Header,
 } from '@nestjs/common';
 import { MpesaService } from './services/mpesa.service';
 import { MpesaMultiTenantService } from './services/mpesa-multi-tenant.service';
@@ -200,6 +201,11 @@ export class MpesaController {
       };
     }
 
+    if (mpesaStatus.canInitiate !== true) {
+      return { success: false, transactionId: '', status: 'FAILED' as any,
+        message: mpesaStatus.message || 'M-Pesa checkout unavailable.', errorCode: 'MPESA_UNAVAILABLE' };
+    }
+
     // P0-10C: ORDER PAYMENT AUTHORITY — resolve the order by
     // {_id, authenticated shopId}, reject void/voiding/completed orders, and
     // atomically (re-)establish the unresolved external payment intent BEFORE
@@ -302,7 +308,7 @@ export class MpesaController {
    * Receives payment confirmation/failure from M-Pesa.
    * This endpoint is PUBLIC (no auth) as M-Pesa sends callbacks directly.
    *
-   * Security: Callback signature validation is done in the service.
+   * Security: Callback payloads are untrusted; the service independently verifies provider status.
    *
    * @param payload - Callback payload from M-Pesa
    * @returns Acknowledgment response
@@ -371,7 +377,8 @@ export class MpesaController {
     if (
       !mpesaStatus.isConfigured ||
       !mpesaStatus.isEnabled ||
-      !mpesaStatus.isVerified
+      !mpesaStatus.isVerified ||
+      mpesaStatus.canInitiate !== true
     ) {
       return {
         success: false,
@@ -382,7 +389,7 @@ export class MpesaController {
           ? 'MPESA_NOT_CONFIGURED'
           : !mpesaStatus.isEnabled
             ? 'MPESA_DISABLED'
-            : 'MPESA_NOT_VERIFIED',
+            : !mpesaStatus.isVerified ? 'MPESA_NOT_VERIFIED' : 'MPESA_UNAVAILABLE',
       };
     }
 
@@ -479,9 +486,11 @@ export class MpesaController {
    * Used to show reminders and status in the admin dashboard.
    */
   @UseGuards(JwtAuthGuard)
+  @Header('Cache-Control', 'no-store')
   @Get('config/status')
   async getMpesaConfigStatus(@CurrentUser() user: JwtPayload) {
-    return this.mpesaMultiTenantService.getMpesaConfigStatus(user.shopId);
+    const status = await this.mpesaMultiTenantService.getMpesaConfigStatus(user.shopId);
+    return { ...status, shopId: user.shopId };
   }
 
   /**
@@ -492,6 +501,7 @@ export class MpesaController {
    */
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
+  @Header('Cache-Control', 'no-store')
   @Get('config')
   async getMpesaConfig(@CurrentUser() user: JwtPayload) {
     const status = await this.mpesaMultiTenantService.getMpesaConfigStatus(user.shopId);
@@ -506,6 +516,12 @@ export class MpesaController {
       lastTestedAt: status.lastTestedAt,
       enabled: status.isEnabled,
       hasCredentials: status.isConfigured,
+      canInitiate: status.canInitiate === true,
+      environment: status.environment,
+      platformPaused: status.platformPaused,
+      credentialStorageReady: status.credentialStorageReady,
+      encryptedCredentials: status.encryptedCredentials,
+      message: status.message,
     };
   }
 
@@ -756,6 +772,7 @@ export class MpesaController {
     @Param('id') transactionId: string,
     @CurrentUser() user: JwtPayload,
   ) {
+    await this.mpesaService.assertOwnedTransaction(user.shopId, transactionId);
     const state =
       await this.transactionManager.getTransactionState(transactionId);
     return {
@@ -777,6 +794,7 @@ export class MpesaController {
     @Param('id') transactionId: string,
     @CurrentUser() user: JwtPayload,
   ) {
+    await this.mpesaService.assertOwnedTransaction(user.shopId, transactionId);
     this.transactionManager.startPolling(transactionId);
     return {
       success: true,
@@ -795,6 +813,7 @@ export class MpesaController {
     @Param('id') transactionId: string,
     @CurrentUser() user: JwtPayload,
   ) {
+    await this.mpesaService.assertOwnedTransaction(user.shopId, transactionId);
     this.transactionManager.stopPolling(transactionId);
     return {
       success: true,
@@ -816,6 +835,7 @@ export class MpesaController {
     @Param('id') transactionId: string,
     @CurrentUser() user: JwtPayload,
   ) {
+    await this.mpesaService.assertOwnedTransaction(user.shopId, transactionId);
     const state = await this.transactionManager.queryMpesaStatus(transactionId);
     return {
       success: true,
@@ -832,6 +852,7 @@ export class MpesaController {
     @Param('id') transactionId: string,
     @CurrentUser() user: JwtPayload,
   ) {
+    await this.mpesaService.assertOwnedTransaction(user.shopId, transactionId);
     const result = await this.transactionManager.canRetry(transactionId);
     return {
       success: true,
@@ -852,6 +873,7 @@ export class MpesaController {
     @Param('id') transactionId: string,
     @CurrentUser() user: JwtPayload,
   ) {
+    await this.mpesaService.assertOwnedTransaction(user.shopId, transactionId);
     const result =
       await this.reconciliationService.reconcileTransaction(transactionId);
     return result;

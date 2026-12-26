@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { PaymentConfigs } from '@/components/settings/payment-configs';
 import { useAuth } from '@/lib/auth-context';
 import { config } from '@/lib/config';
 import { Button } from '@/components/ui/button';
@@ -21,7 +22,6 @@ import {
   Package,
   TrendingUp,
   Settings,
-  CreditCard,
   Activity,
   AlertCircle,
   Edit2,
@@ -66,13 +66,6 @@ interface Branch {
     secondaryPhone?: string;
     whatsapp?: string;
     email?: string;
-  };
-  paymentConfig?: {
-    enabled?: boolean;
-    useShopConfig?: boolean;
-    type?: 'paybill' | 'till';
-    shortCode?: string;
-    verificationStatus?: 'pending' | 'verified' | 'failed';
   };
   managerId?: string;
   staffIds?: string[];
@@ -521,63 +514,7 @@ export default function BranchDetailPage() {
               </CardContent>
             </Card>
 
-            {/* Payment Config */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <CreditCard className="h-5 w-5" />
-                  Payment Configuration
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm">M-Pesa Enabled</span>
-                  <Badge variant={branch.paymentConfig?.enabled ? 'default' : 'secondary'}>
-                    {branch.paymentConfig?.enabled ? 'Yes' : 'No'}
-                  </Badge>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-sm">Config Source</span>
-                  <span className="font-medium">
-                    {branch.paymentConfig?.useShopConfig ? 'Shop Default' : 'Branch Specific'}
-                  </span>
-                </div>
-                {branch.paymentConfig?.shortCode && (
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm">Short Code</span>
-                    <span className="font-medium">{branch.paymentConfig.shortCode}</span>
-                  </div>
-                )}
-                {branch.paymentConfig?.type && (
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm">Type</span>
-                    <span className="font-medium capitalize">{branch.paymentConfig.type}</span>
-                  </div>
-                )}
-                <div className="flex items-center justify-between">
-                  <span className="text-sm">Verification</span>
-                  <Badge
-                    variant={
-                      branch.paymentConfig?.verificationStatus === 'verified'
-                        ? 'default'
-                        : branch.paymentConfig?.verificationStatus === 'failed'
-                        ? 'destructive'
-                        : 'secondary'
-                    }
-                  >
-                    {branch.paymentConfig?.verificationStatus || 'Not configured'}
-                  </Badge>
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="w-full mt-2"
-                  onClick={() => router.push(`/admin/branches/${branchId}/settings?tab=payments`)}
-                >
-                  Configure Payments
-                </Button>
-              </CardContent>
-            </Card>
+            <PaymentConfigs />
           </div>
         </TabsContent>
 
@@ -708,19 +645,7 @@ export default function BranchDetailPage() {
         </TabsContent>
 
         <TabsContent value="payments" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>Payment Settings</CardTitle>
-              <CardDescription>Configure M-Pesa and other payment methods for this branch</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Button
-                onClick={() => router.push(`/admin/branches/${branchId}/settings?tab=payments`)}
-              >
-                Configure Payment Settings
-              </Button>
-            </CardContent>
-          </Card>
+          <PaymentConfigs />
         </TabsContent>
       </Tabs>
     </div>

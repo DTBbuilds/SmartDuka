@@ -112,6 +112,12 @@ export class PaymentConfigService {
     private readonly encryptionService: MpesaEncryptionService,
   ) {}
 
+  private requireGenericProvider(provider: PaymentProvider) {
+    if (provider === PaymentProvider.MPESA_PAYBILL || provider === PaymentProvider.MPESA_TILL) {
+      throw new BadRequestException('Use the shop M-Pesa settings for merchant credentials and checkout.');
+    }
+  }
+
   // ============================================
   // RUNTIME RESOLUTION - CORE FUNCTION
   // ============================================
@@ -135,6 +141,7 @@ export class PaymentConfigService {
     branchId?: string,
     environment?: ConfigEnvironment,
   ): Promise<ActiveTillResponse> {
+    this.requireGenericProvider(provider);
     const env = environment || this.getDefaultEnvironment();
 
     this.logger.debug(
@@ -214,6 +221,7 @@ export class PaymentConfigService {
   private async prepareConfigResponse(
     config: PaymentConfigDocument
   ): Promise<{ config: PaymentConfigDocument; decryptedCredentials: DecryptedCredentials }> {
+    this.requireGenericProvider(config.provider);
     const decrypted = this.encryptionService.decryptMpesaConfig(config.credentials);
 
     return {
@@ -284,6 +292,7 @@ export class PaymentConfigService {
     dto: CreatePaymentConfigDto,
     requestInfo?: { ipAddress?: string; userAgent?: string }
   ): Promise<PaymentConfigDocument> {
+    this.requireGenericProvider(dto.provider);
     // Validate uniqueness
     const uniqueness = await this.validateTillUniqueness(
       shopId,
@@ -366,6 +375,7 @@ export class PaymentConfigService {
     requestInfo?: { ipAddress?: string; userAgent?: string }
   ): Promise<PaymentConfigDocument> {
     const config = await this.getConfig(shopId, configId);
+    this.requireGenericProvider(config.provider);
     const previousState = createMaskedSnapshot(config.toObject());
     const changes: FieldChange[] = [];
 
@@ -549,6 +559,7 @@ export class PaymentConfigService {
     requestInfo?: { ipAddress?: string; userAgent?: string }
   ): Promise<PaymentConfigDocument> {
     const config = await this.getConfig(shopId, configId);
+    this.requireGenericProvider(config.provider);
 
     if (config.status !== ConfigStatus.VERIFIED) {
       throw new BadRequestException(
@@ -629,6 +640,7 @@ export class PaymentConfigService {
     requestInfo?: { ipAddress?: string; userAgent?: string }
   ): Promise<PaymentConfigDocument> {
     const config = await this.getConfig(shopId, configId);
+    this.requireGenericProvider(config.provider);
 
     // Remove default from other configs of same provider/environment
     await this.configModel.updateMany(
@@ -737,6 +749,7 @@ export class PaymentConfigService {
     excludeConfigId: string,
     branchId?: string,
   ): Promise<PaymentConfigDocument | null> {
+    this.requireGenericProvider(provider);
     const query: any = {
       shopId: new Types.ObjectId(shopId),
       provider,

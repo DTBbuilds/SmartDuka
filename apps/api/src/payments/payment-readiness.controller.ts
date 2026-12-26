@@ -72,7 +72,7 @@ export class PaymentReadinessController {
         configured: mpesa.isConfigured,
         enabled: mpesa.isEnabled,
         verified: mpesa.isVerified,
-        ready: mpesa.isConfigured && mpesa.isEnabled && mpesa.isVerified,
+        ready: mpesa.canInitiate === true,
         shortCode: mpesa.shortCode,
         type: mpesa.type,
         message: mpesa.message,
@@ -83,6 +83,8 @@ export class PaymentReadinessController {
         warnings.push('M-Pesa credentials saved but not enabled.');
       } else if (!mpesa.isVerified) {
         warnings.push('M-Pesa credentials pending verification.');
+      } else if (!mpesa.canInitiate) {
+        warnings.push(mpesa.message);
       }
     } catch (err: any) {
       this.logger.error(`M-Pesa readiness check failed for shop ${shopId}: ${err.message}`);

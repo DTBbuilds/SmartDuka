@@ -69,9 +69,13 @@ export class Shop {
   @Prop()
   updatedAt: Date;
 
+  // Shared transaction write fence for reservation and configuration edits.
+  @Prop({ type: Number, default: 0 })
+  mpesaAuthorityRevision?: number;
+
   // M-Pesa Configuration - Each shop can have their own M-Pesa credentials
   // Sensitive fields (consumerKey, consumerSecret, passkey) are encrypted using AES-256-GCM
-  @Prop({ type: Object, default: {} })
+  @Prop({ type: Object, default: {}, select: false })
   mpesaConfig?: {
     // Type: 'paybill' or 'till' (Buy Goods)
     type?: 'paybill' | 'till';
@@ -100,6 +104,12 @@ export class Shop {
     enabled?: boolean;
     // Last verification date
     verifiedAt?: Date;
+    // API credential verification is specific to the provider environment.
+    verifiedEnvironment?: 'sandbox' | 'production';
+    credentialBindingVersion?: number;
+    credentialKeyId?: string;
+    credentialSetId?: string;
+    routingRevision?: string;
     // Verification status
     verificationStatus?: 'pending' | 'verified' | 'failed';
     // Last test transaction date
@@ -260,6 +270,13 @@ export class Shop {
 }
 
 export const ShopSchema = SchemaFactory.createForClass(Shop);
+
+// Ordinary shop responses must never serialize credential material. Internal
+// provider services access the document fields directly; dedicated endpoints
+// return allowlisted public metadata. Lean/aggregation callers must project
+// out mpesaConfig separately.
+ShopSchema.set('toJSON', { transform: (_doc, ret) => { delete ret.mpesaConfig; return ret; } });
+ShopSchema.set('toObject', { transform: (_doc, ret) => { delete ret.mpesaConfig; return ret; } });
 
 // Create indexes for better query performance
 // Note: email and phone already have indexes from @Prop({ unique: true })
