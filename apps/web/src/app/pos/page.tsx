@@ -87,6 +87,7 @@ import { useBarcodeScanner } from "@/hooks/use-barcode-scanner";
 import { smartCache } from "@/lib/smart-cache-manager";
 import { usePOSProducts } from "@/hooks/use-smart-cache";
 import { validateCheckoutSession, probeSupportsQuoteIntegrity, type CheckoutQuote } from "@/lib/checkout-session";
+import { checkoutSettingsMessage, hasValidCheckoutTax } from "@/lib/checkout-settings";
 import { CustomerSelect } from "@/components/pos/customer-select";
 import { CustomerWithLoyalty } from "@/hooks/use-customers";
 
@@ -181,7 +182,14 @@ function POSContent() {
   const [shopSettings, setShopSettings] = useState<any>(null);
   // QUALITY-CORE1: checkout is blocked until tax settings have resolved —
   // an unresolved/null settings state must never present a pre-tax total.
-  const [settingsReady, setSettingsReady] = useState(false);
+  const [settingsScope, setSettingsScope] = useState<{ shopId: string; token: string } | null>(null);
+  const [settingsFailure, setSettingsFailure] = useState<string | null>(null);
+  const [settingsReload, setSettingsReload] = useState(0);
+  const retrySettings = () => {
+    setSettingsFailure(null);
+    setSettingsScope(null);
+    setSettingsReload((value) => value + 1);
+  };
   // POS-CURRENCY-CHECKOUT-P0: the canonical checkout quote, captured when the
   // cashier starts checkout and validated at every subsequent step. Cart,
   // payment modal, confirmation and submission must all agree with it.
@@ -239,6 +247,9 @@ function POSContent() {
   }, []);
 
   const { user, shop, token, logout } = useAuth();
+  const settingsReady = !!settingsScope && settingsScope.shopId === shop?.id && settingsScope.token === token;
+  const settingsIssue = settingsReady ? undefined : settingsFailure ?? 'Checking shop settings before calculating the final total…';
+  const canResumePayment = !!(airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shop?.id);
   const formatCurrency = useCallback((value: number) => formatMoney(value, shop?.currency), [shop?.currency]);
   const { currentBranch } = useBranch();
   const { toasts, toast, dismiss } = useToast();
@@ -752,82 +763,72 @@ function POSContent() {
     return () => controller.abort();
   }, [q, tab, currentBranch?._id]);
 
-  // Fetch shop settings and business type config on mount
+  // The authoritative tax read must not depend on optional POS configuration.
   useEffect(() => {
+    const controller = new AbortController();
     let cancelled = false;
+    let timedOut = false;
     setAirtelSetup(null);
-    setSettingsReady(false);
+    setSettingsScope(null);
+    setSettingsFailure(null);
     setShopSettings(null);
-    const fetchShopSettings = async () => {
+    setBusinessTypeConfig(null);
+    setOrderType('standard');
+    setApiSupportsQuoteIntegrity(false);
+    if (!shop?.id || !token) return () => controller.abort();
+    const shopId = shop.id;
+    const headers = { Authorization: `Bearer ${token}` };
+    const base = config.apiUrl;
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 12000);
+    const load = async () => {
       try {
-        if (!shop?.id || !token) return;
-        const base = config.apiUrl;
-        const [settingsRes, btConfigRes] = await Promise.all([
-          fetch(`${base}/shop-settings/${shop.id}`, {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-          fetch(`${base}/shop-settings/${shop.id}/business-type-config`, {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-        ]);
-        if (settingsRes.ok) {
-          const settingsText = await settingsRes.text();
-          const data = settingsText ? JSON.parse(settingsText) : {};
-          if (cancelled) return;
-          if (typeof data?.tax?.enabled !== 'boolean' || !Number.isFinite(data.tax.rate) || data.tax.rate < 0 || data.tax.rate > 1) throw new Error('Invalid shop tax policy');
-          setShopSettings(data);
-          setSettingsReady(true);
-          if (/^[0-9]{5,12}$/.test(data.airtelMoneyTill || '')) {
-            void fetch(`${base}/sales/manual-airtel-availability`, {
-              headers: { Authorization: `Bearer ${token}` },
-            }).then(async (response) => {
-              const body = response.ok ? await response.json() : null;
-              if (!cancelled && body?.available === true) {
-                setAirtelSetup({ shopId: shop.id, till: data.airtelMoneyTill });
-              }
+        const response = await fetch(`${base}/shop-settings/${shopId}`, { headers, signal: controller.signal, cache: 'no-store' });
+        if (cancelled) return;
+        if (!response.ok) {
+          setSettingsFailure(checkoutSettingsMessage(response.status));
+          return;
+        }
+        const data = await response.json().catch(() => null);
+        if (cancelled) return;
+        if (timedOut) {
+          setSettingsFailure(checkoutSettingsMessage('timeout'));
+          return;
+        }
+        if (!hasValidCheckoutTax(data)) {
+          setSettingsFailure(checkoutSettingsMessage('invalid'));
+          return;
+        }
+        setShopSettings(data);
+        setSettingsScope({ shopId, token });
+        // Start this only after the primary read, avoiding concurrent first-time
+        // settings initialization. Optional failures cannot reset tax readiness.
+        void fetch(`${base}/shop-settings/${shopId}/business-type-config`, { headers, signal: controller.signal })
+          .then(async (res) => {
+            const bt = res.ok ? await res.json() : null;
+            if (cancelled || !bt) return;
+            setBusinessTypeConfig(bt);
+            if (bt.posConfig?.defaultOrderType) setOrderType(bt.posConfig.defaultOrderType);
+          }).catch(() => {});
+        if (/^[0-9]{5,12}$/.test(data.airtelMoneyTill || '')) {
+          void fetch(`${base}/sales/manual-airtel-availability`, { headers, signal: controller.signal })
+            .then(async (res) => {
+              const body = res.ok ? await res.json() : null;
+              if (!cancelled && body?.available === true) setAirtelSetup({ shopId, till: data.airtelMoneyTill });
             }).catch(() => {});
-          }
-        } else {
-          throw new Error('Shop settings request failed: ' + settingsRes.status);
         }
-        if (btConfigRes.ok) {
-          const btText = await btConfigRes.text();
-          const btData = btText ? JSON.parse(btText) : null;
-          if (btData) {
-            setBusinessTypeConfig(btData);
-            // Set default order type from POS config
-            if (btData.posConfig?.defaultOrderType) {
-              setOrderType(btData.posConfig.defaultOrderType);
-            }
-          }
-        }
-        // POS-CURRENCY-CHECKOUT-DEPLOY1 — API CAPABILITY PROBE. Render and
-        // Vercel both auto-deploy on a main push, so a combined push does not
-        // guarantee API-first ordering. The quote-integrity field
-        // (expectedTotal) is rejected by the OLD API's forbidNonWhitelisted
-        // pipe, so it is only sent when the API affirmatively advertises the
-        // capability via GET /sales/checkout-capabilities — an endpoint that
-        // exists ONLY in releases accepting the field. (The earlier probe
-        // used /shops/currency-policy, which already exists in the deployed
-        // previous release — a false positive that would have broken every
-        // checkout in a web-first deploy.) Only a 200 enables the field.
-        try {
-          const capRes = await fetch(`${base}/sales/checkout-capabilities`, {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          setApiSupportsQuoteIntegrity(probeSupportsQuoteIntegrity(capRes.status));
-        } catch {
-          setApiSupportsQuoteIntegrity(false);
-        }
-      } catch (err) {
-        console.error('Failed to fetch shop settings:', err);
-        if (!cancelled) { setShopSettings(null); setSettingsReady(false); }
+        void fetch(`${base}/sales/checkout-capabilities`, { headers, signal: controller.signal })
+          .then((res) => {
+            if (!cancelled) setApiSupportsQuoteIntegrity(probeSupportsQuoteIntegrity(res.status));
+          }).catch(() => {});
+      } catch {
+        if (!cancelled) setSettingsFailure(checkoutSettingsMessage(timedOut ? 'timeout' : 'network'));
+      } finally {
+        clearTimeout(timer);
       }
     };
-
-    fetchShopSettings();
-    return () => { cancelled = true; };
-  }, [shop?.id, token]);
+    void load();
+    return () => { cancelled = true; clearTimeout(timer); controller.abort(); };
+  }, [shop?.id, token, settingsReload]);
 
   // Fetch M-Pesa config status on mount
   useEffect(() => {
@@ -1158,9 +1159,9 @@ function POSContent() {
     // the quoted total must reflect the same tax rules the server will apply.
     if (!settingsReady) {
       toast({
-        type: 'info',
-        title: 'Shop settings not ready',
-        message: 'Reload this workspace or retry once shop tax settings are available.',
+        type: settingsFailure ? 'error' : 'info',
+        title: settingsFailure ? 'Checkout temporarily unavailable' : 'Preparing checkout',
+        message: settingsIssue,
       });
       return;
     }
@@ -2352,6 +2353,9 @@ function POSContent() {
               isCheckingOut={isCheckingOut}
               checkoutMessage={checkoutMessage}
               checkoutError={checkoutError}
+               settingsIssue={settingsIssue}
+               onRetrySettings={!settingsReady && settingsFailure ? retrySettings : undefined}
+               canResumePayment={canResumePayment}
               formatCurrency={formatCurrency}
               shopSettings={shopSettings}
               selectedCustomer={selectedCustomer}
@@ -2595,6 +2599,9 @@ function POSContent() {
         total={total}
         customerName={customerName}
         isCheckingOut={isCheckingOut}
+        settingsIssue={settingsIssue}
+        onRetrySettings={!settingsReady && settingsFailure ? retrySettings : undefined}
+        canResumePayment={canResumePayment}
         onCustomerNameChange={setCustomerName}
         onRemoveItem={handleRemoveItem}
         onUpdateQuantity={handleUpdateQuantity}
@@ -2615,6 +2622,8 @@ function POSContent() {
       <POSCheckoutBar
         cartItemsCount={cartItems.length}
         cartTotal={total}
+        settingsIssue={settingsIssue}
+        canResumePayment={canResumePayment}
         isCheckingOut={isCheckingOut}
         receiptsCount={receiptsHistory.length}
         onHoldSale={handleHoldSale}
