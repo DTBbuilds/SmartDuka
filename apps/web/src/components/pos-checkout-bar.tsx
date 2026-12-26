@@ -9,6 +9,8 @@ interface POSCheckoutBarProps {
   cartItemsCount: number;
   cartTotal?: number;
   isCheckingOut: boolean;
+  settingsIssue?: string;
+  canResumePayment?: boolean;
   receiptsCount?: number;
   onHoldSale: () => void;
   onClearCart: () => void;
@@ -24,6 +26,8 @@ export function POSCheckoutBar({
   cartItemsCount,
   cartTotal = 0,
   isCheckingOut,
+  settingsIssue,
+  canResumePayment = false,
   receiptsCount = 0,
   onHoldSale,
   onClearCart,
@@ -143,17 +147,17 @@ export function POSCheckoutBar({
             <Button
               size="lg"
               onClick={() => handleButtonPress('checkout', onCheckout)}
-              disabled={isCheckingOut || cartItemsCount === 0}
+              disabled={isCheckingOut || cartItemsCount === 0 || (!!settingsIssue && !canResumePayment)}
               className={cn(
                 "gap-2 px-6 h-11 transition-all duration-200 hover:scale-105 active:scale-95 shadow-lg hover:shadow-xl",
                 pressedButton === 'checkout' && "scale-95"
               )}
               title="Complete checkout (F2)"
-              aria-label={`Checkout ${cartItemsCount} items for ${formatCurrency(cartTotal)}`}
+              aria-label={canResumePayment ? "Resume payment record" : settingsIssue ? "Checkout unavailable" : `Checkout ${cartItemsCount} items for ${formatCurrency(cartTotal)}`}
             >
               <ShoppingCart className="h-4 w-4" />
-              <span>{isCheckingOut ? 'Processing...' : `Checkout`}</span>
-              {cartItemsCount > 0 && !isCheckingOut && (
+              <span>{isCheckingOut ? 'Processing...' : canResumePayment ? 'Resume payment record' : settingsIssue ? 'Checkout unavailable' : 'Checkout'}</span>
+              {cartItemsCount > 0 && !isCheckingOut && !settingsIssue && (
                 <span className="font-bold">{formatCurrency(cartTotal)}</span>
               )}
               <kbd className="hidden xl:inline-block ml-2 px-1.5 py-0.5 text-xs bg-primary-foreground/20 rounded">F2</kbd>
@@ -170,14 +174,14 @@ export function POSCheckoutBar({
             type="button"
             onClick={() => handleButtonPress('mobile-checkout', onCheckout)}
             disabled={isCheckingOut}
-            aria-label={`Review cart: ${cartItemsCount} items totaling ${formatCurrency(cartTotal)}`}
+            aria-label={settingsIssue ? `Review cart: ${cartItemsCount} items, total pending verification` : `Review cart: ${cartItemsCount} items totaling ${formatCurrency(cartTotal)}`}
             className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-xl bg-primary px-4 text-primary-foreground shadow-sm disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <span className="flex min-w-0 items-center gap-2 text-sm font-bold">
               <ShoppingCart aria-hidden="true" className="h-5 w-5 shrink-0" />
               {isCheckingOut ? 'Processing…' : `Review cart · ${cartItemsCount} item${cartItemsCount === 1 ? '' : 's'}`}
             </span>
-            <span className="shrink-0 text-base font-bold tabular-nums">{formatCurrency(cartTotal)}</span>
+            <span className="shrink-0 text-base font-bold tabular-nums">{settingsIssue ? "Total pending" : formatCurrency(cartTotal)}</span>
           </button>
         </div>
       )}
