@@ -53,6 +53,7 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
   const [warnings, setWarnings] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [parsing, setParsing] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const [reviewed, setReviewed] = useState(false);
   const busy = useRef(false);
   const [loadingStatus, setLoadingStatus] = useState<string>("");
@@ -100,6 +101,7 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
     const selectedFile = e.target.files?.[0];
     if (!selectedFile || busy.current) return;
     busy.current = true;
+    setSubmitError("");
     setFile(selectedFile); setErrors([]); setWarnings([]); setImportResult(null);
     setParseResult(null); setReviewed(false); setParsing(true);
     try {
@@ -113,6 +115,7 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
   const handleImport = async () => {
     if (busy.current || !reviewed || !file || !parseResult?.data?.length || importResult) return;
     busy.current = true;
+    setSubmitError("");
     try {
       setIsLoading(true); setLoadingStatus("Saving products…");
       const importRes = await onImport(parseResult.data, options);
@@ -124,13 +127,13 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
       setFile(null); setParseResult(null); setReviewed(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     } catch (err: any) {
-      setErrors([err?.message || "Import could not be confirmed. Check your catalogue before retrying."]);
+      setSubmitError(err?.message || "Import could not be confirmed. Check your catalogue before retrying.");
     } finally { busy.current = false; setIsLoading(false); setLoadingStatus(""); }
   };
 
   const close = () => {
     if (busy.current) return;
-    setFile(null); setParseResult(null); setImportResult(null);
+    setSubmitError(""); setFile(null); setParseResult(null); setImportResult(null);
     setErrors([]); setWarnings([]); setReviewed(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
     onClose();
@@ -143,33 +146,15 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
 
   return (
     <Dialog open={isOpen} onOpenChange={open => { if (!open) close(); }}>
-      <DialogContent className="w-[90vw] max-w-lg max-h-[85dvh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Import your products</DialogTitle>
+      <DialogContent style={{ width: "min(96vw, 1080px)", maxWidth: "none", maxHeight: "92dvh", display: "flex" }}
+        className="flex-col gap-0 overflow-hidden rounded-2xl p-0">
+        <DialogHeader className="shrink-0 border-b px-5 py-4 text-left sm:px-7">
+          <DialogTitle>Import products</DialogTitle>
+          <p className="text-sm text-muted-foreground">Check prices in {currency || "your shop currency"} and opening stock before importing.</p>
         </DialogHeader>
-
-        <div className="space-y-4">
-          <p className="text-sm text-muted-foreground">1. Download a blank template. 2. Add your own product rows and save as CSV. 3. Upload, check the preview and confirm.</p>
-          <p className="text-xs text-muted-foreground">Prices use {currency || 'your shop’s currency'}. Enter actual stock, and keep barcodes as text to preserve leading zeros.</p>
-          {/* Template Download */}
-          <div className="rounded-md border border-dashed border-slate-300 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-900">
-            <p className="text-sm text-muted-foreground mb-2">
-              Need help? Download a template to see the required format.
-            </p>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={handleDownloadTemplate}
-              className="w-full"
-            >
-              <Download className="h-4 w-4 mr-2" />
-              Download full template
-            </Button>
-          </div>
-
-          <Button type="button" variant="outline" className="w-full min-h-11" onClick={() => downloadCSV(BASIC_PRODUCT_CSV, "smartduka-starter-products.csv")} disabled={isLoading || parsing}>
-            Download simple starter template
-          </Button>
+        <div className="grid min-h-0 grid-cols-1 gap-5 overflow-y-auto p-5 sm:p-7 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <section className="min-w-0 space-y-4">
+            <h3 className="text-sm font-semibold">Product file</h3>
           {/* File Upload */}
           <div>
             <input
@@ -187,7 +172,7 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
               className="w-full"
             >
               <Upload className="h-4 w-4 mr-2" />
-              {parsing ? "Reading CSV…" : file ? file.name : "Select CSV File"}
+              <span className="truncate">{parsing ? "Reading CSV…" : file ? file.name : "Select CSV File"}</span>
             </Button>
           </div>
 
@@ -203,10 +188,26 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
             </div>
           )}
 
-          {!!parseResult?.data?.length && !importResult && <div className="rounded-lg border p-3">
-            <p className="text-sm font-semibold">Preview · first {Math.min(5, parseResult.data.length)} valid rows</p>
-            <div className="mt-2 divide-y">{parseResult.data.slice(0, 5).map((row, i) => <div key={i} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 py-2 text-sm"><span className="break-words">{row.name}</span><span className="text-right">{formatMoney(row.price, currency)}<span className="block text-xs text-muted-foreground">Stock: {row.stock ?? 0}</span></span></div>)}</div>
-          </div>}
+          {!!parseResult?.data?.length && !importResult && (
+            <div className="overflow-x-auto rounded-xl border">
+              <p className="px-4 py-3 text-sm font-semibold">Preview · first {Math.min(5, parseResult.data.length)} valid rows</p>
+              <table className="w-full text-sm tabular-nums">
+                <thead className="bg-muted text-xs text-muted-foreground">
+                  <tr><th className="p-3 text-left">Product</th><th className="hidden p-3 text-left sm:table-cell">SKU</th><th className="p-3 text-right">Price</th><th className="p-3 text-right">Stock</th></tr>
+                </thead>
+                <tbody className="divide-y">
+                  {parseResult.data.slice(0, 5).map((row, i) => (
+                    <tr key={i}>
+                      <td className="max-w-[15rem] break-words px-3 py-3 [overflow-wrap:anywhere]">{row.name}</td>
+                      <td className="hidden max-w-[8rem] break-all p-3 text-muted-foreground sm:table-cell">{row.sku || "—"}</td>
+                      <td className="p-2 text-right">{formatMoney(row.price, currency)}</td>
+                      <td className="p-3 text-right">{row.stock ?? 0}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
           {/* Warnings */}
           {warnings.length > 0 && !importResult && (
             <div className="rounded-md border border-yellow-500/40 bg-yellow-500/10 p-3">
@@ -247,9 +248,31 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
             </div>
           )}
 
+          {/* Success */}
+          {importResult && (
+            <div className="rounded-md border border-green-500/40 bg-green-500/10 p-3 space-y-2">
+              <div className="flex gap-2">
+                <CheckCircle className="h-4 w-4 text-green-600 dark:text-green-400 flex-shrink-0 mt-0.5" />
+                <div className="text-xs text-green-600 dark:text-green-400">
+                  <p className="font-medium">Import results</p>
+                  <ul className="mt-1 space-y-0.5">
+                    <li>• {importResult.imported} products imported</li>
+                    {importResult.updated > 0 && <li>• {importResult.updated} products updated</li>}
+                    {importResult.skipped > 0 && <li>• {importResult.skipped} rows skipped</li>}
+                    {(importResult.categoriesCreated?.length ?? 0) > 0 && (
+                      <li>• {importResult.categoriesCreated.length} categories created: {importResult.categoriesCreated.slice(0, 3).join(", ")}{importResult.categoriesCreated.length > 3 ? "..." : ""}</li>
+                    )}
+                  </ul>
+                </div>
+              </div>
+            </div>
+          )}
+
+          </section>
+          <aside className="min-w-0 space-y-4">
           {/* Import Options */}
           {parseResult?.data && !importResult && (
-            <div className="rounded-md border border-slate-200 dark:border-slate-700 p-3 space-y-3">
+            <div className="rounded-xl border p-4 space-y-3">
               <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Import Options</p>
               
               {/* Target Category Selector */}
@@ -322,38 +345,37 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
               </div>
             </div>
           )}
-
-          {/* Success */}
-          {importResult && (
-            <div className="rounded-md border border-green-500/40 bg-green-500/10 p-3 space-y-2">
-              <div className="flex gap-2">
-                <CheckCircle className="h-4 w-4 text-green-600 dark:text-green-400 flex-shrink-0 mt-0.5" />
-                <div className="text-xs text-green-600 dark:text-green-400">
-                  <p className="font-medium">Import results</p>
-                  <ul className="mt-1 space-y-0.5">
-                    <li>• {importResult.imported} products imported</li>
-                    {importResult.updated > 0 && <li>• {importResult.updated} products updated</li>}
-                    {importResult.skipped > 0 && <li>• {importResult.skipped} rows skipped</li>}
-                    {(importResult.categoriesCreated?.length ?? 0) > 0 && (
-                      <li>• {importResult.categoriesCreated.length} categories created: {importResult.categoriesCreated.slice(0, 3).join(", ")}{importResult.categoriesCreated.length > 3 ? "..." : ""}</li>
-                    )}
-                  </ul>
-                </div>
-              </div>
-            </div>
-          )}
-
+            {!importResult && <div className="space-y-2 rounded-xl border bg-muted/30 p-4">
+              <h3 className="text-sm font-semibold">CSV templates</h3>
+              <p className="text-xs text-muted-foreground">Keep barcodes as text to preserve leading zeros.</p>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleDownloadTemplate}
+              className="w-full"
+            >
+              <Download className="h-4 w-4 mr-2" />
+              Download full template
+              </Button>
+          <Button type="button" variant="outline" className="w-full min-h-11" onClick={() => downloadCSV(BASIC_PRODUCT_CSV, "smartduka-starter-products.csv")} disabled={isLoading || parsing}>
+            Download starter template
+          </Button>
+            </div>}
+          </aside>
+        </div>
+        <div className="max-h-[45dvh] shrink-0 overflow-y-auto space-y-3 border-t bg-background px-5 py-4 sm:px-7">
+          {submitError && <p role="alert" className="text-sm text-destructive">{submitError}</p>}
           {!!parseResult?.data?.length && !importResult && <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} disabled={isLoading} className="mt-1" />
             <span>I reviewed the file and import options.{errors.length > 0 ? ' I understand only valid rows will be submitted.' : ''}{options.updateExisting ? ' Existing matching products may be updated.' : ''}</span>
           </label>}
           {/* Actions */}
-          <div className="flex gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <Button
               size="sm"
               variant="outline"
               onClick={close}
-              className="flex-1"
+              className="min-h-11 px-3 sm:px-6"
               disabled={isLoading}
             >
               <X className="h-4 w-4 mr-2" />
@@ -363,17 +385,11 @@ export function CSVImportModal({ isOpen, onClose, onImport, token, currency, cat
               size="sm"
               onClick={handleImport}
               disabled={!parseResult?.data?.length || !reviewed || isLoading || parsing || !!importResult}
-              className="flex-1"
+              className="min-h-11 px-3 sm:px-6"
             >
               {isLoading ? (loadingStatus || "Importing...") : `Import ${parseResult?.validRows || 0} Products`}
             </Button>
           </div>
-
-          <p className="text-xs text-muted-foreground text-center">
-            Template covers: name, sku, barcode, price, cost, stock, category, brand, tax, status,
-            description, tags, unit of measure, weight, supplier, reorder point / quantity,
-            low stock alert, lead time, expiry/batch/lot.
-          </p>
         </div>
       </DialogContent>
     </Dialog>
