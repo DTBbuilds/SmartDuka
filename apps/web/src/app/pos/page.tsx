@@ -47,6 +47,8 @@ import {
 
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { db, getPendingOrdersByShop, getPendingOrderCountByShop, addPendingOrder, deletePendingOrder, type PendingOrder } from "@/lib/db";
+import Link from "next/link";
+import { FIRST_PRODUCT_PATH } from "@/lib/first-product-setup";
 import { useAuth } from "@/lib/auth-context";
 import { useBranch } from "@/lib/branch-context";
 import { config } from "@/lib/config";
@@ -153,7 +155,8 @@ const paymentOptions = [
 
 function POSContent() {
   const [products, setProducts] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [emptyCatalogue, setEmptyCatalogue] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [tab, setTab] = useState("all");
@@ -783,6 +786,7 @@ function POSContent() {
           image: product.image || undefined,
         }));
         if (controller.signal.aborted) return;
+        setEmptyCatalogue(Array.isArray(data) && data.length === 0 && !q && tab === "all");
         setProducts(normalized);
         // Cache products with shopId for multi-tenant isolation
         if (typeof window !== "undefined" && shopId) {
@@ -808,7 +812,7 @@ function POSContent() {
       } catch (e: any) {
         if (e?.name !== "AbortError") setError(e?.message || "Failed to load products");
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
     run();
@@ -2378,15 +2382,38 @@ function POSContent() {
                   </TabsList>
                   {categoryTabs.map((category) => (
                     <TabsContent key={category.id} value={category.id} className="flex-1 overflow-hidden mt-0 lg:mt-2">
-                      <POSProductsListView
-                        products={products.map(product => ({ ...product, stock: productStocks[product._id] ?? product.stock }))}
-                        onAddToCart={handleAddToCart}
-                        isLoading={loading}
-                        error={error || undefined}
-                        formatCurrency={formatCurrency}
-                        maxHeight="h-full"
-                        cartQuantities={cartQuantities}
-                      />
+                      {!loading && !error && emptyCatalogue && !q && tab === "all" ? (
+                        <div className="h-full overflow-y-auto px-4 py-10 text-center">
+                          <h2 className="text-lg font-semibold">No active products here yet</h2>
+                          {user?.role === "admin" ? (
+                            <>
+                              <p className="mt-2 text-sm text-muted-foreground">
+                                Add a product or import a CSV to start selling.
+                              </p>
+                              <Link
+                                href={FIRST_PRODUCT_PATH}
+                                className="mt-5 inline-flex min-h-11 items-center rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring"
+                              >
+                                Add products
+                              </Link>
+                            </>
+                          ) : (
+                            <p className="mt-2 text-sm text-muted-foreground">
+                              Ask your shop admin to add or activate products for this location.
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <POSProductsListView
+                          products={products.map(product => ({ ...product, stock: productStocks[product._id] ?? product.stock }))}
+                          onAddToCart={handleAddToCart}
+                          isLoading={loading}
+                          error={error || undefined}
+                          formatCurrency={formatCurrency}
+                          maxHeight="h-full"
+                          cartQuantities={cartQuantities}
+                        />
+                      )}
                     </TabsContent>
                   ))}
                 </Tabs>
