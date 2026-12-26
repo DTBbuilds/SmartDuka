@@ -8,7 +8,9 @@ import { clearSessionDataPreservingPendingOrders } from './db';
 import { clearAllCache } from './data-cache';
 import { hotDataManager } from './hot-data-manager';
 import { recordShopLogin, getPreferredShop, getRecentShops, getDeviceId, type RecentShop } from './device-memory';
-import { storeToken, storeShop, storeUser, clearSession, validateSessionIntegrity, shouldRefreshToken, refreshToken as refreshAuthToken, storeCsrfToken, getCsrfToken, resetRefreshAttempts } from './secure-session';
+import { storeToken, storeShop, storeUser, clearSession, validateSessionIntegrity, shouldRefreshToken, refreshToken as refreshAuthToken, storeCsrfToken, getCsrfToken, resetRefreshAttempts, syncWorkspaceRoutingCookie } from './secure-session';
+
+import { decodeWorkspaceClaims, RegistrationResultError, type RegistrationDestination, registrationDestination } from './registration-handoff';
 
 export type AuthUser = {
   sub: string;
@@ -41,10 +43,10 @@ type AuthContextType = {
   login: (email: string, password: string, role?: 'admin' | 'cashier' | 'super_admin', shopId?: string) => Promise<void>;
   loginWithPin: (pin: string, shopId: string) => Promise<void>;
   loginWithGoogle: () => void;
-  registerShopWithGoogle: (onboardingProof: string, shopData: any) => Promise<void>;
+  registerShopWithGoogle: (onboardingProof: string, shopData: any) => Promise<RegistrationDestination>;
   setAuthFromTokens: (tokens: { accessToken: string; csrfToken?: string; sessionId?: string; expiresIn?: number }, userData: any, shopData: any) => void;
   logout: () => void;
-  registerShop: (shopData: any, adminData: any) => Promise<void>;
+  registerShop: (shopData: any, adminData: any) => Promise<RegistrationDestination>;
   enterDemoMode: (forceShop?: Shop) => void;
   exitDemoMode: () => void;
   hasRole: (role: 'admin' | 'cashier' | 'super_admin') => boolean;
@@ -90,7 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return;
           }
           
-          const decoded = JSON.parse(atob(storedToken.split('.')[1]));
+          const decoded = decodeWorkspaceClaims(storedToken);
           
           // Check if token is expired
           const isExpired = decoded.exp && Date.now() >= decoded.exp * 1000;
@@ -104,17 +106,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setUser(decoded);
           setToken(storedToken);
           
-          // Sync cookie for middleware authentication
-          const isSecure = window.location.protocol === 'https:';
-          const cookieFlags = [
-            `smartduka_token=${storedToken}`,
-            'path=/',
-            `max-age=${7 * 24 * 60 * 60}`,
-            'SameSite=Lax',
-          ];
-          if (isSecure) cookieFlags.push('Secure');
-          document.cookie = cookieFlags.join('; ');
-          
+          syncWorkspaceRoutingCookie(storedToken);
+
           // Initialize activity tracking, status manager, and hot data
           activityTracker.setToken(storedToken, decoded.role);
           statusManager.initialize(storedToken, decoded.sub, decoded.shopId);
@@ -276,6 +269,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await activityTracker.track('login', { email: userData.email });
   };
 
+  // Both verification methods establish the same browser session before
+  // routing. The API cookie may be scoped to a different origin.
+  const finishRegistration = async (path: string, body: object): Promise<RegistrationDestination> => {
+    const res = await fetch(`${config.apiUrl}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(25000),
+    }).catch(() => { throw new RegistrationResultError('unconfirmed'); });
+    if (!res.ok) throw new RegistrationResultError(res.status >= 500 || res.status === 408 || res.status === 409 ? 'unconfirmed' : 'rejected');
+    try {
+      const { tokens, user: userData, shop: shopInfo } = await res.json();
+      const accessToken = tokens?.accessToken;
+      if (typeof accessToken !== 'string') return '/login';
+      const decoded = decodeWorkspaceClaims(accessToken);
+      const destination = registrationDestination(decoded.role, decoded.shopId, shopInfo);
+      if (destination === '/login') return destination;
+
+      storeToken(accessToken, tokens.sessionId, tokens.expiresIn, tokens.refreshToken);
+      storeShop(shopInfo);
+      storeUser(userData);
+      resetRefreshAttempts();
+      if (tokens.csrfToken) storeCsrfToken(tokens.csrfToken);
+      syncWorkspaceRoutingCookie(accessToken);
+      setUser(decoded);
+      setToken(accessToken);
+      setShop(shopInfo);
+      return destination;
+    } catch {
+      // The server reported success. Never ask the owner to create it again.
+      return '/login';
+    }
+  };
+
   const registerShop = async (shopData: any, adminData: any) => {
     // Normalize optional fields before sending
     const normalizedShop = { ...shopData } as any;
@@ -291,42 +319,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Remove confirmPassword - it's only for frontend validation
     const { confirmPassword, ...adminPayload } = adminData;
     
-    const res = await fetch(`${config.apiUrl}/auth/register-shop`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include', // Important: receive httpOnly cookies
-      body: JSON.stringify({ shop: normalizedShop, admin: adminPayload }),
-    });
-    
-    const text = await res.text();
-    const data = text ? JSON.parse(text) : {};
-    if (!res.ok) {
-      throw new Error(data.message || 'Registration failed');
-    }
-    const { tokens, user: userData, shop: shopInfo } = data;
-    
-    const authToken = tokens?.accessToken;
-    if (!authToken) throw new Error('No token received');
-    
-    const decoded = JSON.parse(atob(authToken.split('.')[1]));
-    setUser(decoded);
-    setToken(authToken);
-    setShop(shopInfo);
-    
-    // Use secure session storage - include refresh token for cross-origin fallback
-    storeToken(authToken, tokens?.sessionId, tokens?.expiresIn, tokens?.refreshToken);
-    storeShop(shopInfo);
-    storeUser(userData);
-    resetRefreshAttempts(); // Reset refresh counter on successful login
-    
-    // Store CSRF token
-    if (tokens?.csrfToken) {
-      storeCsrfToken(tokens.csrfToken);
-    }
-    
-    // Initialize activity tracking and status manager
-    activityTracker.setToken(authToken, decoded.role);
-    statusManager.initialize(authToken, decoded.sub, decoded.shopId);
+    return finishRegistration('/auth/register-shop', { shop: normalizedShop, admin: adminPayload });
   };
 
   const logout = async () => {
@@ -471,43 +464,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   // Register shop with Google profile (for new users coming from Google OAuth)
-  const registerShopWithGoogle = async (onboardingProof: string, shopData: any) => {
-    const res = await fetch(`${config.apiUrl}/auth/register-shop-google`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ onboardingProof, shop: shopData }),
-    });
-
-    const text = await res.text();
-    const data = text ? JSON.parse(text) : {};
-    if (!res.ok) {
-      throw new Error(data.message || 'Registration failed');
-    }
-    const { tokens, user: userData, shop: shopInfo } = data;
-
-    const authToken = tokens?.accessToken;
-    if (!authToken) throw new Error('No token received');
-
-    const decoded = JSON.parse(atob(authToken.split('.')[1]));
-    setUser(decoded);
-    setToken(authToken);
-    setShop(shopInfo);
-
-    // Include refresh token for cross-origin fallback
-    storeToken(authToken, tokens?.sessionId, tokens?.expiresIn, tokens?.refreshToken);
-    storeShop(shopInfo);
-    storeUser(userData);
-    resetRefreshAttempts(); // Reset refresh counter on successful login
-    
-    if (tokens?.csrfToken) {
-      storeCsrfToken(tokens.csrfToken);
-    }
-
-    // Initialize activity tracking and status manager
-    activityTracker.setToken(authToken, decoded.role);
-    statusManager.initialize(authToken, decoded.sub, decoded.shopId);
-  };
+  const registerShopWithGoogle = (onboardingProof: string, shopData: any) =>
+    finishRegistration('/auth/register-shop-google', { onboardingProof, shop: shopData });
 
   const setAuthFromTokens = (
     tokens: { accessToken: string; refreshToken?: string; csrfToken?: string; sessionId?: string; expiresIn?: number },
