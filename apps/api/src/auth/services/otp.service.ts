@@ -31,7 +31,7 @@ export class OtpService {
   /**
    * Check if user can request a new OTP (cooldown check)
    */
-  private async canRequestOtp(email: string, type: string): Promise<{ allowed: boolean; waitSeconds?: number }> {
+  private async canRequestOtp(email: string, type: Otp['type']): Promise<{ allowed: boolean; waitSeconds?: number }> {
     const recentOtp = await this.otpModel.findOne({
       email: email.toLowerCase().trim(),
       type,
@@ -178,7 +178,7 @@ export class OtpService {
    * Check if email has been verified recently (within last 30 minutes)
    * Used to allow registration to proceed after OTP verification
    */
-  async isEmailRecentlyVerified(email: string, type: string): Promise<boolean> {
+  async isEmailRecentlyVerified(email: string, type: Otp['type']): Promise<boolean> {
     const normalizedEmail = email.toLowerCase().trim();
     const thirtyMinutesAgo = new Date(Date.now() - 30 * 60 * 1000);
 
