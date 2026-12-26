@@ -271,7 +271,11 @@ function ProductsContent() {
     updateExisting?: boolean;
     skipDuplicates?: boolean;
   }) => {
-    if (!token || !shop?.id) throw new Error('Please sign in to your shop again.');
+    // The import endpoint scopes writes to the authenticated user's shop.
+    if (!token) throw new Error('Your session has ended. Sign in again to import products.');
+    if (!user?.shopId || (shop?.id && shop.id !== user.shopId)) {
+      throw new Error('We could not confirm the active shop. Reload Products and check your shop before importing.');
+    }
     try {
       const base = config.apiUrl;
       // P0-9A: one stable identity per logical import, retained across
@@ -305,7 +309,10 @@ function ProductsContent() {
           options: { ...options, importOperationId },
         }),
       });
-      if (!res.ok) throw new Error(`Failed (${res.status})`);
+      if (res.status === 401) throw new Error('Your session has expired. Sign in again to import products.');
+      if (res.status === 403) throw new Error('Only a shop admin can import products. Check your account permissions.');
+      if (res.status === 413) throw new Error('This file is too large. Split it into smaller CSV files.');
+      if (!res.ok) throw new Error(`Import could not be confirmed (HTTP ${res.status}). Check your catalogue before retrying.`);
       const text = await res.text();
       const result = text ? JSON.parse(text) : null;
       if (!result || !['imported','updated','skipped'].every(key => Number.isSafeInteger(result[key]) && result[key] >= 0)) {
