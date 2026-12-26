@@ -188,7 +188,6 @@ function POSContent() {
   const [showPaymentConfirmation, setShowPaymentConfirmation] = useState(false);
   const [checkoutStep, setCheckoutStep] = useState(0);
   const [heldSales, setHeldSales] = useState<PendingOrderRow[]>([]);
-  const [showHeldSales, setShowHeldSales] = useState(false);
   const [feedbackType, setFeedbackType] = useState<FeedbackType>(null);
   const [feedbackMessage, setFeedbackMessage] = useState('');
   const [showSuccessAnimation, setShowSuccessAnimation] = useState(false);
@@ -2175,9 +2174,15 @@ function POSContent() {
     }
   }, [refreshPendingCount, shopId, token, toast]);
 
+  const shopHeldSales = heldSales.filter(sale => sale.heldShopId === shopId);
+  const shortcutsEnabled = !(customerDialogOpen || isCheckoutMode || isCheckingOut ||
+    showPaymentMethodModal || showPaymentConfirmation || showMpesaFlow || showReceiptPreview ||
+    isScannerOpen || isReceiptsHistoryOpen || showShortcutsHelp || showMobileCart ||
+    quantityPad.isOpen || itemDiscount.isOpen || showSuccessAnimation);
+
   // Setup POS keyboard shortcuts
   usePOSKeyboardShortcuts({
-    onCheckout: handleCheckout,
+    // Ctrl+Enter is already handled by POS_SHORTCUTS.CHECKOUT.
     onHoldSale: handleHoldSale,
     onClearCart: handleClearCart,
     onApplyDiscount: () => {
@@ -2187,7 +2192,7 @@ function POSContent() {
       }
     },
     onOpenScanner: () => setIsScannerOpen(true),
-    enabled: !isCheckoutMode && !customerDialogOpen,
+    enabled: shortcutsEnabled,
   });
 
   const stockReviewPanel = <POSStockReview lines={stockReviewLines}
@@ -2493,13 +2498,13 @@ function POSContent() {
             />
 
             {/* Held Sales - Clean card below cart */}
-            {showHeldSales && heldSales.length > 0 && (
+            {shopHeldSales.length > 0 && (
               <Card className="border-dashed flex-shrink-0">
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-sm">Held Sales ({heldSales.length})</CardTitle>
+                  <CardTitle className="text-sm">Held Sales ({shopHeldSales.length})</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2">
-                  {heldSales.map((sale) => (
+                  {shopHeldSales.map((sale) => (
                     <div
                       key={sale.id}
                       className="rounded-md border border-dashed px-3 py-2 text-xs"
@@ -2740,6 +2745,7 @@ function POSContent() {
 
       {/* Desktop actions occupy their own flex row. Only the mobile summary floats. */}
       <POSCheckoutBar
+        shortcutsEnabled={shortcutsEnabled}
         cartItemsCount={unitsInCart}
         cartTotal={payable}
         checkoutBlocked={!settingsReady || stockCheckoutBlocked}
