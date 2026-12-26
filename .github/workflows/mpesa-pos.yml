@@ -36,3 +36,90 @@ jobs:
         env:
           NODE_OPTIONS: --experimental-vm-modules
         run: pnpm --filter @smartduka/api exec jest --runInBand --verbose src/payments/ src/cashier-p0-mpesa-callback.spec.ts
+
+  dependency-trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v2
+        with:
+          version: '9'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve compatible release dependencies in the disposable checkout
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          function patch(file, change) {
+            const p = JSON.parse(fs.readFileSync(file));
+            change(p);
+            fs.writeFileSync(file,JSON.stringify(p,null,2)+'\n');
+          }
+          patch('apps/api/package.json', p => {p.dependencies.mongoose = '^9.13.6'});
+          patch('apps/web/package.json', p => {
+            for (const name of ['android','cli','core']) p.devDependencies['@capacitor/'+name] = '^8.5.1';
+          });
+          patch('package.json', p => {
+            const overrides = p.pnpm.overrides;
+            delete overrides['mongodb@>=6 <6.22.0'];
+            delete overrides['tar@>=7 <7.5.24'];
+            overrides['@capacitor/cli@8>tar@7'] = '^8.0.2';
+          });
+          NODE
+          pnpm install --lockfile-only --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts
+          git diff --stat
+          pnpm --filter @smartduka/api why mongodb
+          pnpm --filter @smartduka/web why tar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sd006-dependencies
+          retention-days: 1
+          path: |
+            pnpm-lock.yaml
+            package.json
+            apps/api/package.json
+            apps/web/package.json
+      - name: Locate API update pipelines and middleware by source location
+        working-directory: apps/api
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs'), ts = require('typescript');
+          for (const f of fs.readdirSync('src',{recursive:true}).filter(f=>f.endsWith('.ts') && !f.endsWith('.spec.ts'))) {
+            const source=ts.createSourceFile(f,fs.readFileSync('src/'+f,'utf8'),ts.ScriptTarget.Latest,true);
+            function visit(n){
+              if (ts.isCallExpression(n)) {
+                const name=n.expression.name?.text;
+                const updates=['updateOne','updateMany','findOneAndUpdate','findByIdAndUpdate','bulkWrite'];
+                if (name==='pre'||(updates.includes(name) && n.arguments.some(a=>ts.isArrayLiteralExpression(a)))||
+                    (updates.includes(name) && n.arguments[1] && ts.isIdentifier(n.arguments[1]) && /pipeline/i.test(n.arguments[1].text)))
+                  console.log('REVIEW',f,source.getLineAndCharacterOfPosition(n.getStart()).line+1,name);
+              }
+              ts.forEachChild(n,visit);
+            }
+            visit(source);
+          }
+          NODE
+      - name: Exercise fresh native project creation and sync
+        working-directory: apps/web
+        env:
+          CAPACITOR_DISABLE_TELEMETRY: '1'
+        run: |
+          mkdir -p .cap-check/www
+          cd .cap-check
+          echo '<html><head></head><body>Fixture</body></html>' >www/index.html
+          echo '{"name":"fixture","version":"1.0.0","dependencies":{"@capacitor/core":"^8.5.1","@capacitor/android":"^8.5.1"}}' > package.json
+          echo '{"appId":"test.invalid.fixture","appName":"Fixture","webDir":"www"}' >capacitor.config.json
+          ../node_modules/.bin/cap add android
+          ../node_modules/.bin/cap sync android
+          test -f android/app/src/main/assets/public/index.html
+      - name: Production audit
+        if: always()
+        run: pnpm audit --prod --audit-level=high
+      - name: Workspace audit
+        if: always()
+        run: pnpm audit --audit-level=high
