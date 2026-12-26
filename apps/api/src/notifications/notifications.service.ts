@@ -32,7 +32,7 @@ export class NotificationsService {
 
   constructor(
     @InjectModel(Notification.name)
-    private readonly notificationModel: Model<NotificationDocument>,
+    private readonly notificationModel: Model<Notification>,
     private readonly emailService: EmailService,
   ) {}
 

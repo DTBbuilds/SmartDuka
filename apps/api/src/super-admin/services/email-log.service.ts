@@ -1,6 +1,6 @@
 import { Injectable, Logger, Inject, forwardRef } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types, FilterQuery } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { EmailLog, EmailLogDocument } from '../schemas/email-log.schema';
 import { EmailService } from '../../notifications/email.service';
 
@@ -186,11 +186,27 @@ export class EmailLogService {
     page: number;
     limit: number;
   }> {
-    const query: FilterQuery<EmailLog> = {};
+    const query: {
+      to?: { $regex: string; $options: 'i' };
+      shopId?: Types.ObjectId;
+      status?: EmailLog['status'];
+      category?: string;
+      templateName?: string;
+      createdAt?: { $gte?: Date; $lte?: Date };
+    } = {};
 
     if (options.to) query.to = { $regex: options.to, $options: 'i' };
     if (options.shopId) query.shopId = new Types.ObjectId(options.shopId);
-    if (options.status) query.status = options.status;
+    if (options.status) {
+      const known: readonly EmailLog['status'][] = ['pending', 'sent', 'delivered', 'failed', 'bounced', 'spam'];
+      const status = known.find(value => value === options.status);
+      // An unknown status used to match no documents. Never drop that filter.
+      if (!status) {
+        const limit = options.limit || 50;
+        return { emails: [], total: 0, page: Math.floor((options.skip || 0) / limit) + 1, limit };
+      }
+      query.status = status;
+    }
     if (options.category) query.category = options.category;
     if (options.templateName) query.templateName = options.templateName;
 

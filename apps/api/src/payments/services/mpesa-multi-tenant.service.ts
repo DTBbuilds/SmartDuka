@@ -1,3 +1,4 @@
+import { verifiedUpdatePipelineOptions } from '../../common/database/update-pipeline-options';
 import { createHash, randomUUID } from 'crypto';
 import { Injectable, BadRequestException, ConflictException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -805,6 +806,7 @@ export class MpesaMultiTenantService {
                 },
               },
             ],
+            verifiedUpdatePipelineOptions,
           )
           .exec();
 
@@ -896,6 +898,7 @@ export class MpesaMultiTenantService {
               },
             },
           ],
+          verifiedUpdatePipelineOptions,
         )
         .exec();
 

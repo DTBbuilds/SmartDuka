@@ -1,3 +1,4 @@
+import { verifiedUpdatePipelineOptions } from '../common/database/update-pipeline-options';
 import {
   Injectable,
   BadRequestException,
@@ -403,6 +404,7 @@ export class TransactionControlsService {
             },
           },
         ],
+        verifiedUpdatePipelineOptions,
       )
       .exec();
 
@@ -914,6 +916,7 @@ export class TransactionControlsService {
             },
           },
         ],
+        verifiedUpdatePipelineOptions,
       )
       .exec();
 

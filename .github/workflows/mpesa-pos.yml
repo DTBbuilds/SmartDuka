@@ -10,6 +10,9 @@ on:
       - 'apps/api/src/auth/**'
       - '.github/workflows/mpesa-pos.yml'
       - 'pnpm-lock.yaml'
+      - 'scripts/resolve-mpesa-release-candidate.cjs'
+      - 'apps/api/src/common/database/update-pipeline-options.ts'
+      - 'apps/api/src/sales/transaction-controls.service.ts'
 
 permissions:
   contents: read
@@ -50,26 +53,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Resolve compatible release dependencies in the disposable checkout
+      - name: Resolve the same release candidate in the disposable checkout
         run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          function patch(file, change) {
-            const p = JSON.parse(fs.readFileSync(file));
-            change(p);
-            fs.writeFileSync(file,JSON.stringify(p,null,2)+'\n');
-          }
-          patch('apps/api/package.json', p => {p.dependencies.mongoose = '^9.13.6'});
-          patch('apps/web/package.json', p => {
-            for (const name of ['android','cli','core']) p.devDependencies['@capacitor/'+name] = '^8.5.1';
-          });
-          patch('package.json', p => {
-            const overrides = p.pnpm.overrides;
-            delete overrides['mongodb@>=6 <6.22.0'];
-            delete overrides['tar@>=7 <7.5.24'];
-            overrides['@capacitor/cli@8>tar@7'] = '^8.0.2';
-          });
-          NODE
+          node scripts/resolve-mpesa-release-candidate.cjs
           pnpm install --lockfile-only --ignore-scripts
           pnpm install --frozen-lockfile --ignore-scripts
           git diff --stat
@@ -112,7 +98,7 @@ jobs:
           mkdir -p .cap-check/www
           cd .cap-check
           echo '<html><head></head><body>Fixture</body></html>' >www/index.html
-          echo '{"name":"fixture","version":"1.0.0","dependencies":{"@capacitor/core":"^8.5.1","@capacitor/android":"^8.5.1"}}' > package.json
+          echo '{"name":"fixture","version":"1.0.0","dependencies":{"@capacitor/core":"8.7.2","@capacitor/android":"8.7.2"}}' > package.json
           echo '{"appId":"test.invalid.fixture","appName":"Fixture","webDir":"www"}' >capacitor.config.json
           ../node_modules/.bin/cap add android
           ../node_modules/.bin/cap sync android
@@ -152,18 +138,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Resolve Mongoose 9 alone in disposable checkout
+      - name: Resolve the same release candidate in the disposable checkout
         run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const path = 'apps/api/package.json';
-          const api = JSON.parse(fs.readFileSync(path));
-          api.dependencies.mongoose = '9.13.6';
-          fs.writeFileSync(path, JSON.stringify(api, null, 2) + '\n');
-          const root = JSON.parse(fs.readFileSync('package.json'));
-          delete root.pnpm.overrides['mongodb@>=6 <6.22.0'];
-          fs.writeFileSync('package.json', JSON.stringify(root, null, 2) + '\n');
-          NODE
+          node scripts/resolve-mpesa-release-candidate.cjs
           pnpm install --lockfile-only --ignore-scripts
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm --filter @smartduka/api why mongodb
@@ -176,6 +153,7 @@ jobs:
           path: |
             package.json
             apps/api/package.json
+            apps/web/package.json
             pnpm-lock.yaml
       - name: Build shared business types
         run: pnpm --filter @smartduka/business-types build
