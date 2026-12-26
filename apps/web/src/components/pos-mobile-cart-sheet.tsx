@@ -31,6 +31,9 @@ interface POSMobileCartSheetProps {
   total: number;
   customerName: string;
   isCheckingOut: boolean;
+  settingsIssue?: string;
+  onRetrySettings?: () => void;
+  canResumePayment?: boolean;
   onCustomerNameChange: (name: string) => void;
   onRemoveItem: (productId: string) => void;
   onUpdateQuantity: (productId: string, quantity: number) => void;
@@ -55,6 +58,9 @@ export function POSMobileCartSheet({
   total,
   customerName,
   isCheckingOut,
+  settingsIssue,
+  onRetrySettings,
+  canResumePayment = false,
   onCustomerNameChange,
   onRemoveItem,
   onUpdateQuantity,
@@ -310,22 +316,30 @@ export function POSMobileCartSheet({
               )}
               <div className="flex justify-between font-bold text-lg pt-2 border-t">
                 <span>Total</span>
-                <span className="text-primary">{formatCurrency(total - loyaltyPointsToRedeem)}</span>
+                <span className="text-primary">{settingsIssue ? "Pending verification" : formatCurrency(total - loyaltyPointsToRedeem)}</span>
               </div>
             </div>
 
+            {settingsIssue && (
+            <div role={onRetrySettings ? 'alert' : 'status'} className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-foreground space-y-2">
+              <p className="font-semibold">{onRetrySettings ? 'Checkout temporarily unavailable' : 'Preparing checkout'}</p>
+              <p className="text-xs">{settingsIssue}</p>
+              <p className="text-xs text-muted-foreground">Your cart stays here. Do not collect a new payment until checkout is ready.</p>
+              {onRetrySettings && <Button type="button" variant="outline" size="sm" onClick={onRetrySettings}>Retry settings</Button>}
+            </div>
+          )}
             {/* Checkout Button */}
             <Button
               onClick={() => {
                 onCheckout();
                 onClose();
               }}
-              disabled={isCheckingOut || cartItems.length === 0}
+              disabled={isCheckingOut || cartItems.length === 0 || (!!settingsIssue && !canResumePayment)}
               className="w-full h-14 text-lg font-semibold gap-2"
               size="lg"
             >
               <ShoppingCart className="h-5 w-5" />
-              {isCheckingOut ? 'Processing...' : `Pay ${formatCurrency(total - loyaltyPointsToRedeem)}`}
+              {isCheckingOut ? 'Processing...' : canResumePayment ? 'Resume payment record' : settingsIssue ? 'Checkout unavailable' : `Pay ${formatCurrency(total - loyaltyPointsToRedeem)}`}
             </Button>
           </div>
         )}
