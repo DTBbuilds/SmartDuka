@@ -1,5 +1,6 @@
 "use client";
 
+import { OperationProgress } from "@/components/operation-progress";
 import { useState, useEffect } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
@@ -582,8 +583,9 @@ export default function EditProductPage() {
           </CardContent>
         </Card>
 
+        {isSaving && <OperationProgress label="Updating inventory" />}
         <div className="flex gap-4">
-          <Button type="button" variant="outline" onClick={() => router.back()}>
+          <Button type="button" disabled={isSaving} variant="outline" onClick={() => router.back()}>
             Cancel
           </Button>
           <Button type="submit" disabled={isSaving}>
