@@ -220,7 +220,10 @@ function AdminDashboardContent() {
           status={!isNewShop && lastUpdated ? 'Business information last updated ' + lastUpdated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : undefined}
         />
 
-        {!isDemoMode && shop?.id && user?.sub && <WorkspaceGuide key={shop.id + ':' + user.sub} shopId={shop.id} actor={user.sub} journey={journey} ready={!journeyLoading && !journeyError} online={isOnline} branchReady={!branchesLoading && !branchesError && !branchSelectionRequired} />}
+        {!isDemoMode && shop?.id && user?.sub && <WorkspaceGuide key={shop.id + ':' + user.sub + ':' + shop.currency} shopId={shop.id} actor={user.sub} journey={journey} ready={!journeyLoading && !journeyError} online={isOnline} branchReady={!branchesLoading && !branchesError && !branchSelectionRequired}
+          mobileMoney={user.role === 'admin' && shop.currency === 'KES'}
+          mpesaPause={paymentPause?.mode === 'canary' && paymentPause.paused === true ? 'limited' :
+            paymentPause?.paused === true ? 'paused' : paymentPause?.paused === false ? 'not-paused' : 'unknown'} />}
         <BusinessSetupJourney key={shop?.id} journey={journey} loading={journeyLoading} error={journeyError} retry={retry} branchReady={!branchesLoading && !branchSelectionRequired} online={isOnline} />
 
         <section aria-labelledby="admin-metrics-title">
@@ -285,7 +288,7 @@ function AdminDashboardContent() {
           <div className="space-y-3">
             {isNewShop && (
               <POSHomeNotice title="First-sale setup">
-                Once you've added products, return here to open your POS. Categories and reporting can be configured as you grow.
+                Once you've added products, return here to {shop?.currency === 'KES' ? 'set up payments or open your POS' : 'open your POS'}. Categories and reporting can be configured as you grow.
               </POSHomeNotice>
             )}
             {paymentPause?.paused === true ? (
