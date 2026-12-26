@@ -281,8 +281,9 @@ export function ReceiptsHistoryModal({
                 <Button
                   size="sm"
                   variant="outline"
+                  aria-label="Print / PDF"
                   onClick={() => setPrintError(!printReceipt(selectedReceipt, printPaper ?? defaultReceiptPaper(selectedReceipt.style)))}
-                  className="gap-1"
+                  className="min-h-11 gap-1"
                 >
                   <Printer className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">Print</span>
@@ -290,8 +291,9 @@ export function ReceiptsHistoryModal({
                 <Button
                   size="sm"
                   variant="outline"
+                  aria-label="WhatsApp"
                   onClick={() => shareViaWhatsApp({ ...selectedReceipt, notes: undefined, customerName: undefined, customerPhone: undefined })}
-                  className="gap-1"
+                  className="min-h-11 gap-1"
                 >
                   <MessageCircle className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">WhatsApp</span>
@@ -299,8 +301,9 @@ export function ReceiptsHistoryModal({
                 <Button
                   size="sm"
                   variant="outline"
+                  aria-label="Email"
                   onClick={() => handleEmail(selectedReceipt)}
-                  className="gap-1"
+                  className="min-h-11 gap-1"
                 >
                   <Mail className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">Email</span>
@@ -310,8 +313,9 @@ export function ReceiptsHistoryModal({
                 <Button
                   size="sm"
                   variant="outline"
+                  aria-label="Download text"
                   onClick={() => handleDownload(selectedReceipt)}
-                  className="gap-1"
+                  className="min-h-11 gap-1"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Download
@@ -319,8 +323,9 @@ export function ReceiptsHistoryModal({
                 <Button
                   size="sm"
                   variant="outline"
+                  aria-label="Share"
                   onClick={() => handleWebShare(selectedReceipt)}
-                  className="gap-1"
+                  className="min-h-11 gap-1"
                 >
                   <Share2 className="h-3.5 w-3.5" />
                   Share

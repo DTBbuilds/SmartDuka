@@ -140,6 +140,18 @@ async function run(browser, width, legacy) {
       }
       await printed.close();
       await receipt.getByRole('button', { name: 'New sale' }).click();
+      await page.getByRole('button', { name: /Session receipts history/ }).click();
+      const history = page.getByRole('dialog', { name: 'Receipts History' });
+      await history.getByRole('searchbox', { name: 'Search session receipts' }).fill('FIXTURE-1');
+      await history.getByRole('button', { name: /FIXTURE-1/ }).click();
+      const stored = page.getByRole('dialog', { name: 'Receipt #FIXTURE-1' });
+      await stored.getByText(receiptStyle.footerMessage, { exact: true }).waitFor();
+      const reprintPromise = page.waitForEvent('popup');
+      await stored.getByRole('button', { name: 'Print / PDF' }).click();
+      const reprint = await reprintPromise;
+      await reprint.waitForFunction(() => document.body.dataset.printCalls === '1');
+      assert.match(await reprint.locator('head style').textContent(), /max-width:48mm/);
+      await reprint.close();
       await page.goto(origin + '/settings?tab=receipts', { waitUntil: 'domcontentloaded' });
       await page.getByRole('heading', { name: 'POS receipts', exact: true }).waitFor({ timeout: 60000 });
       await page.getByLabel('Thank-you message').fill('Your friendly local shop');
@@ -153,7 +165,7 @@ async function run(browser, width, legacy) {
       await page.getByLabel('Thank-you message').waitFor();
       assert.equal(await page.getByLabel('Thank-you message').inputValue(), 'Your friendly local shop');
       await page.locator('.rd-linear svg').waitFor();
-      console.log('PASS Letter print once and shop receipt settings save and reload');
+      console.log('PASS Letter print once, history search and thermal reprint, and shop receipt settings save and reload');
     }
     console.log(`PASS mobile checkout at ${width}px, ${legacy ? 'legacy stock refresh' : 'typed stock response'}`);
   } finally { await context.close(); }
