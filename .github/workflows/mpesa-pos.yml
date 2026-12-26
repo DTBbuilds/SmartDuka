@@ -123,3 +123,69 @@ jobs:
       - name: Workspace audit
         if: always()
         run: pnpm audit --audit-level=high
+
+  mongoose9-api-regression:
+    # Candidate-only dependency resolution. Never deploy or contact Daraja.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      mongo:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      P011C3_MONGO_URI: mongodb://127.0.0.1:27017
+      NODE_OPTIONS: --experimental-vm-modules
+      MPESA_PAYMENTS_PAUSED: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v2
+        with:
+          version: '9'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve Mongoose 9 alone in disposable checkout
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = 'apps/api/package.json';
+          const api = JSON.parse(fs.readFileSync(path));
+          api.dependencies.mongoose = '9.13.6';
+          fs.writeFileSync(path, JSON.stringify(api, null, 2) + '\n');
+          const root = JSON.parse(fs.readFileSync('package.json'));
+          delete root.pnpm.overrides['mongodb@>=6 <6.22.0'];
+          fs.writeFileSync('package.json', JSON.stringify(root, null, 2) + '\n');
+          NODE
+          pnpm install --lockfile-only --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --filter @smartduka/api why mongodb
+          node --version
+          pnpm --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sd006a-mongoose9-candidate
+          retention-days: 7
+          path: |
+            package.json
+            apps/api/package.json
+            pnpm-lock.yaml
+      - name: Build shared business types
+        run: pnpm --filter @smartduka/business-types build
+      - name: Compile migrated API
+        run: pnpm --filter @smartduka/api build
+      - name: Full API regression against isolated fixtures
+        run: pnpm --filter @smartduka/api exec jest --runInBand
+      - name: Production audit of trial dependency graph
+        if: always()
+        run: pnpm audit --prod --audit-level=high
+      - name: Workspace audit of trial dependency graph
+        if: always()
+        run: pnpm audit --audit-level=high
