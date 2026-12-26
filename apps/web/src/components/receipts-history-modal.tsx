@@ -1,6 +1,8 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { ReceiptPaperSelect, RetailReceiptPreview } from './retail-receipt-preview';
+import { defaultReceiptPaper, type ReceiptPaper } from '@/lib/retail-receipt';
 import {
   Button,
   Dialog,
@@ -51,6 +53,8 @@ export function ReceiptsHistoryModal({
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [selectedReceipt, setSelectedReceipt] = useState<StoredReceipt | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [printPaper, setPrintPaper] = useState<ReceiptPaper | null>(null);
+  const [printError, setPrintError] = useState(false);
 
   const formatCurrency = (value: number) =>
     formatMoney ? formatMoney(value) : `Ksh ${value.toLocaleString('en-KE', { minimumFractionDigits: 0 })}`;
@@ -74,9 +78,10 @@ export function ReceiptsHistoryModal({
 
   // Filter receipts based on search query
   const filteredReceipts = receipts.filter((receipt) => {
-    const query = searchQuery.toLowerCase();
+    const query = searchQuery.trim().toLowerCase();
     return (
       receipt.orderNumber.toLowerCase().includes(query) ||
+      receipt.receiptNumber?.toLowerCase().includes(query) ||
       receipt.customerName?.toLowerCase().includes(query) ||
       receipt.items.some((item) => item.name.toLowerCase().includes(query))
     );
@@ -84,7 +89,7 @@ export function ReceiptsHistoryModal({
 
   const handleDownload = (receipt: StoredReceipt) => {
     try {
-      const receiptText = generateReceiptText(receipt);
+      const receiptText = generateReceiptText({ ...receipt, notes: undefined, customerName: undefined, customerPhone: undefined }, 42);
       const element = document.createElement('a');
       const file = new Blob([receiptText], { type: 'text/plain' });
       element.href = URL.createObjectURL(file);
@@ -104,14 +109,14 @@ export function ReceiptsHistoryModal({
   };
 
   const handleEmail = (receipt: StoredReceipt) => {
-    const receiptText = generateReceiptText(receipt);
+    const receiptText = generateReceiptText({ ...receipt, notes: undefined, customerName: undefined, customerPhone: undefined }, 42);
     const subject = `Receipt #${receipt.orderNumber}`;
     const body = encodeURIComponent(receiptText);
     window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${body}`;
   };
 
   const handleWebShare = async (receipt: StoredReceipt) => {
-    const receiptText = generateReceiptText(receipt);
+    const receiptText = generateReceiptText({ ...receipt, notes: undefined, customerName: undefined, customerPhone: undefined }, 42);
     if (navigator.share) {
       try {
         await navigator.share({
@@ -129,12 +134,16 @@ export function ReceiptsHistoryModal({
 
   const handleClose = () => {
     setSelectedReceipt(null);
+    setPrintPaper(null);
+    setPrintError(false);
     setSearchQuery('');
     onClose();
   };
 
   const handleBack = () => {
     setSelectedReceipt(null);
+    setPrintPaper(null);
+    setPrintError(false);
   };
 
   return (
@@ -261,20 +270,20 @@ export function ReceiptsHistoryModal({
             </DialogHeader>
 
             <div className="flex-1 px-4 overflow-y-auto" style={{ maxHeight: 'calc(85vh - 220px)' }}>
-              {/* Receipt Preview */}
-              <pre className="bg-slate-50 dark:bg-slate-900 p-4 rounded-md text-xs overflow-x-auto border font-mono">
-                {generateReceiptText(selectedReceipt)}
-              </pre>
+              <RetailReceiptPreview receipt={selectedReceipt} />
             </div>
 
             {/* Action Buttons */}
             <div className="px-4 py-3 border-t bg-muted/30">
+              <div className="mb-2"><ReceiptPaperSelect paper={printPaper ?? defaultReceiptPaper(selectedReceipt.style)} onChange={setPrintPaper} /></div>
+              {printError && <p role="alert" className="mb-2 text-xs text-destructive">Allow pop-ups for SmartDuka and try printing again.</p>}
               <div className="grid grid-cols-3 gap-2 mb-2">
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => printReceipt(selectedReceipt)}
-                  className="gap-1"
+                  aria-label="Print / PDF"
+                  onClick={() => setPrintError(!printReceipt(selectedReceipt, printPaper ?? defaultReceiptPaper(selectedReceipt.style)))}
+                  className="min-h-11 gap-1"
                 >
                   <Printer className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">Print</span>
@@ -282,8 +291,9 @@ export function ReceiptsHistoryModal({
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => shareViaWhatsApp(selectedReceipt)}
-                  className="gap-1"
+                  aria-label="WhatsApp"
+                  onClick={() => shareViaWhatsApp({ ...selectedReceipt, notes: undefined, customerName: undefined, customerPhone: undefined })}
+                  className="min-h-11 gap-1"
                 >
                   <MessageCircle className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">WhatsApp</span>
@@ -291,8 +301,9 @@ export function ReceiptsHistoryModal({
                 <Button
                   size="sm"
                   variant="outline"
+                  aria-label="Email"
                   onClick={() => handleEmail(selectedReceipt)}
-                  className="gap-1"
+                  className="min-h-11 gap-1"
                 >
                   <Mail className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">Email</span>
@@ -302,8 +313,9 @@ export function ReceiptsHistoryModal({
                 <Button
                   size="sm"
                   variant="outline"
+                  aria-label="Download text"
                   onClick={() => handleDownload(selectedReceipt)}
-                  className="gap-1"
+                  className="min-h-11 gap-1"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Download
@@ -311,8 +323,9 @@ export function ReceiptsHistoryModal({
                 <Button
                   size="sm"
                   variant="outline"
+                  aria-label="Share"
                   onClick={() => handleWebShare(selectedReceipt)}
-                  className="gap-1"
+                  className="min-h-11 gap-1"
                 >
                   <Share2 className="h-3.5 w-3.5" />
                   Share

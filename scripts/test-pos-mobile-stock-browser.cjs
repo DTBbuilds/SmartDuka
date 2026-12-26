@@ -1,5 +1,6 @@
 // Local, intercepted browser checkout. No real stock, order, or payment writes.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const { chromium } = require('playwright-core');
 const origin = 'http://127.0.0.1:3000';
 const shopId = '507f1f77bcf86cd799439011';
@@ -17,9 +18,21 @@ const products = [
 async function run(browser, width, legacy) {
   const context = await browser.newContext({ viewport: { width, height: 730 }, serviceWorkers: 'block' });
   const writes = [];
+  let receiptStyle = { paperWidth: 32, showBarcode: true, barcodeType: 'qr_code',
+    showFooter: true, footerMessage: 'Thanks for shopping with our local shop. See you next time!' };
+  const settingsWrites = [];
   await context.addCookies([{ name: 'smartduka_token', value: token, url: origin }]);
   await context.addInitScript(({ origin, user, shop, token }) => {
     if (location.origin !== origin) return;
+    const open = window.open;
+    window.open = (...args) => {
+      const child = open(...args);
+      if (child && args[0] === '') child.print = () => {
+        const count = Number(child.document.body.dataset.printCalls || 0);
+        child.document.body.dataset.printCalls = String(count + 1);
+      };
+      return child;
+    };
     localStorage.setItem('smartduka:token', token);
     localStorage.setItem('smartduka:user', JSON.stringify(user));
     localStorage.setItem('smartduka:shop', JSON.stringify(shop));
@@ -28,10 +41,18 @@ async function run(browser, width, legacy) {
     const req = route.request(), url = new URL(req.url());
     if (url.origin === origin) return route.continue();
     if (!['http://127.0.0.1:5000', 'http://localhost:5000'].includes(url.origin)) return route.abort();
-    const headers = { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true', 'access-control-allow-headers': 'Authorization, Content-Type, X-CSRF-Token', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+    const headers = { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true', 'access-control-allow-headers': 'Authorization, Content-Type, X-CSRF-Token', 'access-control-allow-methods': 'GET, POST, PUT, OPTIONS' };
     const send = (json, status = 200) => route.fulfill({ status, headers, json });
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     const p = url.pathname;
+    if (p.endsWith('/receipt-settings')) {
+      if (req.method() === 'PUT') {
+        settingsWrites.push(req.postDataJSON());
+        receiptStyle = { ...receiptStyle, ...settingsWrites.at(-1) };
+      }
+      return send(receiptStyle);
+    }
+    if (/\/shops\/(profile|me|my-shop|currency-policy)$/.test(p)) return send({ ...shop, phone: '0212345678' });
     if (p.endsWith('/inventory/products')) return send(products);
     if (p.endsWith('/inventory/products/' + charger._id)) return send({ ...charger, stock: 1 });
     if (p.endsWith('/shop-settings/' + shopId)) return send({ tax: { enabled: false, rate: 0 } });
@@ -91,7 +112,61 @@ async function run(browser, width, legacy) {
     assert.equal(writes[0].items[0].quantity, 2);
     assert.equal(writes[1].items[0].quantity, 1);
     assert.equal(writes[1].expectedTotal, 6450);
-    await page.getByRole('dialog', { name: /Receipt for Order #FIXTURE-1/ }).waitFor({ timeout: 8000 });
+    const receipt = page.getByRole('dialog', { name: /Receipt for Order #FIXTURE-1/ });
+    await receipt.waitFor({ timeout: 8000 });
+    await receipt.getByText(receiptStyle.footerMessage, { exact: true }).waitFor();
+    await receipt.locator('.rd-code svg').waitFor();
+    assert.equal(await receipt.getByLabel('Print format').inputValue(), '58mm');
+    assert.ok(await receipt.locator('.rd-sheet').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    assert.ok(await receipt.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth + 1;
+    }));
+    if (width === 390) {
+      await receipt.getByLabel('Print format').selectOption('letter');
+      const popupPromise = page.waitForEvent('popup');
+      await receipt.getByRole('button', { name: 'Print / PDF' }).click();
+      const printed = await popupPromise;
+      await printed.locator('.rd-sheet').waitFor();
+      await printed.waitForFunction(() => document.body.dataset.printCalls === '1');
+      assert.match(await printed.locator('head style').textContent(), /size:letter/);
+      await printed.waitForTimeout(600);
+      assert.equal(await printed.locator('body').getAttribute('data-print-calls'), '1');
+      if (process.env.RECEIPT_ARTIFACT_DIR) {
+        fs.mkdirSync(process.env.RECEIPT_ARTIFACT_DIR, { recursive: true });
+        await printed.pdf({ path: process.env.RECEIPT_ARTIFACT_DIR + '/SmartDuka-sample-receipt.pdf', preferCSSPageSize: true });
+        await printed.locator('.rd-code svg').screenshot({ path: process.env.RECEIPT_ARTIFACT_DIR + '/lookup-qr.png', scale: 'css' });
+        await page.screenshot({ path: process.env.RECEIPT_ARTIFACT_DIR + '/receipt-phone.png' });
+      }
+      await printed.close();
+      await receipt.getByRole('button', { name: 'New sale' }).click();
+      await page.getByRole('button', { name: /Session receipts history/ }).click();
+      const history = page.getByRole('dialog', { name: 'Receipts History' });
+      await history.getByRole('searchbox', { name: 'Search session receipts' }).fill('FIXTURE-1');
+      await history.getByRole('button', { name: /FIXTURE-1/ }).click();
+      const stored = page.getByRole('dialog', { name: 'Receipt #FIXTURE-1' });
+      await stored.getByText(receiptStyle.footerMessage, { exact: true }).waitFor();
+      const reprintPromise = page.waitForEvent('popup');
+      await stored.getByRole('button', { name: 'Print / PDF' }).click();
+      const reprint = await reprintPromise;
+      await reprint.waitForFunction(() => document.body.dataset.printCalls === '1');
+      assert.match(await reprint.locator('head style').textContent(), /max-width:48mm/);
+      await reprint.close();
+      await page.goto(origin + '/settings?tab=receipts', { waitUntil: 'domcontentloaded' });
+      await page.getByRole('heading', { name: 'POS receipts', exact: true }).waitFor({ timeout: 60000 });
+      await page.getByLabel('Thank-you message').fill('Your friendly local shop');
+      await page.getByLabel('Receipt lookup code').selectOption('code128');
+      await page.getByRole('button', { name: 'Save receipt settings' }).click();
+      await page.getByText('Saved. New POS receipts use these settings.').waitFor();
+      assert.equal(settingsWrites.length, 1);
+      assert.equal(settingsWrites[0].footerMessage, 'Your friendly local shop');
+      assert.equal(settingsWrites[0].barcodeType, 'code128');
+      await page.reload();
+      await page.getByLabel('Thank-you message').waitFor();
+      assert.equal(await page.getByLabel('Thank-you message').inputValue(), 'Your friendly local shop');
+      await page.locator('.rd-linear svg').waitFor();
+      console.log('PASS Letter print once, history search and thermal reprint, and shop receipt settings save and reload');
+    }
     console.log(`PASS mobile checkout at ${width}px, ${legacy ? 'legacy stock refresh' : 'typed stock response'}`);
   } finally { await context.close(); }
 }

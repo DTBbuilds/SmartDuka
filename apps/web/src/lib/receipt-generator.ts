@@ -1,15 +1,21 @@
 import { formatMoney } from './currency';
+import { defaultReceiptPaper, retailPrintDocument, type ReceiptPaper, type ReceiptStyle } from './retail-receipt';
 
 export interface ReceiptItem {
   name: string;
   quantity: number;
   unitPrice: number;
+  lineTotal?: number;
   sku?: string;
   barcode?: string;
 }
 
 export interface ReceiptData {
   orderNumber: string;
+  style?: ReceiptStyle;
+  branchName?: string;
+  taxInclusive?: boolean;
+  paymentReference?: string;
   receiptNumber?: string;
   date: Date;
   items: ReceiptItem[];
@@ -48,14 +54,14 @@ export function formatCurrency(value: number, currency?: string): string {
 
 // Helper functions for receipt formatting
 function centerText(text: string, width: number): string {
-  if (text.length >= width) return text.substring(0, width);
+  if (text.length >= width) return text;
   const padding = Math.floor((width - text.length) / 2);
   return ' '.repeat(padding) + text;
 }
 
 function formatLine(label: string, value: string, width: number): string {
   const space = width - label.length - value.length;
-  return label + ' '.repeat(Math.max(1, space)) + value;
+  return space > 0 ? label + ' '.repeat(space) + value : `${label}\n${value.padStart(width)}`;
 }
 
 function getPaymentMethodLabel(method?: string): string {
@@ -86,15 +92,18 @@ export function generateReceiptText(receipt: ReceiptData, width: ReceiptWidth = 
   // Header
   lines.push(divider);
   lines.push(centerText(shopName.toUpperCase(), width));
-  if (receipt.shopAddress) {
+  if (receipt.shopAddress && receipt.style?.showShopAddress !== false) {
     lines.push(centerText(receipt.shopAddress, width));
   }
-  if (receipt.shopPhone) {
+  if (receipt.shopPhone && receipt.style?.showShopPhone !== false) {
     lines.push(centerText(`Tel: ${receipt.shopPhone}`, width));
   }
-  if (receipt.shopTaxPin) {
-    lines.push(centerText(`PIN: ${receipt.shopTaxPin}`, width));
+  if (receipt.shopEmail && receipt.style?.showShopEmail !== false) lines.push(centerText(receipt.shopEmail, width));
+  if (receipt.shopTaxPin && receipt.style?.showTaxPin !== false) {
+    lines.push(centerText(`Tax ID: ${receipt.shopTaxPin}`, width));
   }
+  if (receipt.branchName) lines.push(centerText(receipt.branchName, width));
+  if (receipt.style?.customHeader) lines.push(receipt.style.customHeader);
   lines.push(divider);
   
   // Receipt info
@@ -104,7 +113,7 @@ export function generateReceiptText(receipt: ReceiptData, width: ReceiptWidth = 
   lines.push(`Order: ${receipt.orderNumber}`);
   lines.push(`Date: ${new Date(receipt.date).toLocaleString("en-KE")}`);
   
-  if (receipt.cashierName) {
+  if (receipt.cashierName && receipt.style?.showCashierName !== false) {
     lines.push(`Cashier: ${receipt.cashierName}`);
   }
   
@@ -118,11 +127,9 @@ export function generateReceiptText(receipt: ReceiptData, width: ReceiptWidth = 
   lines.push(thinDivider);
   
   receipt.items.forEach((item) => {
-    const itemTotal = item.quantity * item.unitPrice;
-    // First line: item name (truncated if needed)
-    const maxNameLen = width - 2;
-    const name = item.name.length > maxNameLen ? item.name.substring(0, maxNameLen - 2) + '..' : item.name;
-    lines.push(name);
+    const itemTotal = item.lineTotal ?? item.quantity * item.unitPrice;
+    lines.push(item.name);
+    if (receipt.style?.showItemSku && item.sku) lines.push(`SKU: ${item.sku}`);
     // Second line: quantity x price = total (indented)
     const qtyPrice = `  ${item.quantity}x ${fmt(item.unitPrice)}`;
     const total = fmt(itemTotal);
@@ -137,8 +144,7 @@ export function generateReceiptText(receipt: ReceiptData, width: ReceiptWidth = 
     lines.push(formatLine('Discount:', `-${fmt(receipt.discount)}`, width));
   }
   
-  const taxPercent = receipt.taxRate ? (receipt.taxRate * 100).toFixed(0) : '16';
-  lines.push(formatLine(`Tax (${taxPercent}%):`, fmt(receipt.tax), width));
+  lines.push(formatLine(receipt.taxInclusive ? 'Tax included:' : 'Tax:', fmt(receipt.tax), width));
   
   lines.push(divider);
   lines.push(formatLine('TOTAL:', fmt(receipt.total), width));
@@ -148,8 +154,8 @@ export function generateReceiptText(receipt: ReceiptData, width: ReceiptWidth = 
   const paymentLabel = getPaymentMethodLabel(receipt.paymentMethod);
   lines.push(formatLine('Payment:', paymentLabel, width));
   
-  if (receipt.mpesaReceiptNumber) {
-    lines.push(`M-Pesa Ref: ${receipt.mpesaReceiptNumber}`);
+  if (receipt.paymentReference || receipt.mpesaReceiptNumber) {
+    lines.push(`Payment ref: ${receipt.paymentReference || receipt.mpesaReceiptNumber}`);
   }
   
   if (receipt.amountTendered && receipt.paymentMethod === 'cash') {
@@ -195,7 +201,9 @@ export function generateReceiptText(receipt: ReceiptData, width: ReceiptWidth = 
   
   // Footer
   lines.push(thinDivider);
-  lines.push(centerText(receipt.footerMessage || 'Thank you for your purchase!', width));
+  const footer = receipt.style?.showFooter === false ? '' : receipt.style?.footerMessage ?? receipt.footerMessage ?? 'Thank you for your purchase!';
+  if (footer) lines.push(centerText(footer, width));
+  if (receipt.style?.showReturnPolicy && receipt.style.returnPolicyText) lines.push('Returns:', receipt.style.returnPolicyText);
   lines.push(divider);
   
   return lines.join("\n");
@@ -221,7 +229,7 @@ export function generateWhatsAppMessage(receipt: ReceiptData): string {
   
   message += "\n*━━━ Items ━━━*\n";
   receipt.items.forEach((item) => {
-    const itemTotal = item.quantity * item.unitPrice;
+    const itemTotal = item.lineTotal ?? item.quantity * item.unitPrice;
     message += `• ${item.name}\n`;
     message += `  ${item.quantity} × ${fmt(item.unitPrice)} = *${fmt(itemTotal)}*\n`;
   });
@@ -233,15 +241,14 @@ export function generateWhatsAppMessage(receipt: ReceiptData): string {
     message += `Discount: -${fmt(receipt.discount)}\n`;
   }
   
-  const taxPercent = receipt.taxRate ? (receipt.taxRate * 100).toFixed(0) : '16';
-  message += `Tax (${taxPercent}%): ${fmt(receipt.tax)}\n`;
+  message += `${receipt.taxInclusive ? 'Tax included' : 'Tax'}: ${fmt(receipt.tax)}\n`;
   message += `\n💰 *TOTAL: ${fmt(receipt.total)}*\n`;
   
   if (receipt.paymentMethod) {
     const paymentLabel = getPaymentMethodLabel(receipt.paymentMethod);
     message += `\n💳 Payment: ${paymentLabel}`;
-    if (receipt.mpesaReceiptNumber) {
-      message += `\n📱 M-Pesa Ref: ${receipt.mpesaReceiptNumber}`;
+    if (receipt.paymentReference || receipt.mpesaReceiptNumber) {
+      message += `\nPayment ref: ${receipt.paymentReference || receipt.mpesaReceiptNumber}`;
     }
   }
   
@@ -266,9 +273,11 @@ export function generateWhatsAppMessage(receipt: ReceiptData): string {
     }
   }
   
-  message += `\n\n${receipt.footerMessage || `Thank you for shopping at ${shopName}!`} 🙏`;
+  const footer = receipt.style?.showFooter === false ? '' : receipt.style?.footerMessage ?? receipt.footerMessage ?? `Thank you for shopping at ${shopName}!`;
+  if (footer) message += `\n\n${footer}`;
+  if (receipt.style?.showReturnPolicy && receipt.style.returnPolicyText) message += `\nReturns: ${receipt.style.returnPolicyText}`;
   
-  if (receipt.shopPhone) {
+  if (receipt.shopPhone && receipt.style?.showShopPhone !== false) {
     message += `\n📞 ${receipt.shopPhone}`;
   }
   
@@ -362,7 +371,7 @@ export function generateEmailReceipt(receipt: ReceiptData): { subject: string; b
       </div>
     ` : ''}
     <div class="total-row">
-      <span>Tax (${receipt.taxRate ? (receipt.taxRate * 100).toFixed(0) : '16'}%)</span>
+      <span>${receipt.taxInclusive ? 'Tax included' : 'Tax'}</span>
       <span>${fmt(receipt.tax)}</span>
     </div>
     <div class="total-row grand-total">
@@ -393,86 +402,27 @@ export function generateEmailReceipt(receipt: ReceiptData): { subject: string; b
 /**
  * Print receipt with proper thermal printer formatting
  */
-export function printReceipt(receipt: ReceiptData, width: ReceiptWidth = 32): void {
-  try {
-    const receiptText = generateReceiptText(receipt, width);
-    const printWindow = window.open("", "_blank", "height=600,width=400");
-    
-    if (!printWindow) {
-      console.error('Failed to open print window. Please allow popups for this site.');
-      alert('Unable to open print window. Please allow popups and try again.');
-      return;
-    }
+export function printReceipt(receipt: ReceiptData, paper: ReceiptPaper = defaultReceiptPaper(receipt.style)): boolean {
+  const printWindow = window.open("", "_blank", "height=660,width=600");
+  if (!printWindow) return false;
 
-    // Calculate font size based on width (smaller for 58mm printers)
-    const fontSize = width <= 32 ? '11px' : '12px';
-    const paperWidth = width <= 32 ? '58mm' : '80mm';
-    
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>Receipt #${receipt.orderNumber}</title>
-          <style>
-            @page {
-              size: ${paperWidth} auto;
-              margin: 0;
-            }
-            body {
-              font-family: 'Courier New', 'Lucida Console', monospace;
-              font-size: ${fontSize};
-              line-height: 1.3;
-              margin: 0;
-              padding: 5mm;
-              background: white;
-              width: ${paperWidth};
-            }
-            pre {
-              margin: 0;
-              white-space: pre-wrap;
-              word-wrap: break-word;
-              font-family: inherit;
-              font-size: inherit;
-            }
-            @media print {
-              body {
-                width: ${paperWidth};
-                padding: 2mm;
-              }
-            }
-          </style>
-        </head>
-        <body>
-          <pre>${receiptText}</pre>
-        </body>
-      </html>
-    `);
+  try {
+    printWindow.opener = null;
+    printWindow.document.open();
+    printWindow.document.write(retailPrintDocument(receipt, paper));
     printWindow.document.close();
-    
-    // Wait for content to load before printing
-    printWindow.onload = () => {
-      try {
+    const images = Array.from(printWindow.document.images);
+    const imageReady = Promise.allSettled(images.map(image => image.decode()));
+    void Promise.race([imageReady, new Promise(resolve => setTimeout(resolve, 1500))]).then(() => {
+      if (!printWindow.closed) {
         printWindow.focus();
         printWindow.print();
-      } catch (printError) {
-        console.error('Print error:', printError);
       }
-    };
-    
-    // Fallback: try printing after a short delay if onload doesn't fire
-    setTimeout(() => {
-      try {
-        if (printWindow && !printWindow.closed) {
-          printWindow.focus();
-          printWindow.print();
-        }
-      } catch (printError) {
-        console.error('Print fallback error:', printError);
-      }
-    }, 500);
-  } catch (error) {
-    console.error('Receipt print error:', error);
-    alert('Failed to print receipt. Please try again.');
+    });
+    return true;
+  } catch {
+    printWindow.close();
+    return false;
   }
 }
 
