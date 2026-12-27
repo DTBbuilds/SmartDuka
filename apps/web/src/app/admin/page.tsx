@@ -20,7 +20,7 @@ import { parseSetupJourney, type SetupJourney } from '@/lib/setup-journey';
 import { BranchSelectionModal, useBranchSelectionRequired } from '@/components/branch-selection-modal';
 import {
   POSHomeHero, POSHomeMetric, POSHomeQuickActions,
-  POSHomeNotice, POSHomeBottomNav,
+  POSHomeNotice,
 } from '@/components/pos-home-ui';
 import {
   BarChart3, Building2, Clock3, MapPin, Wallet,
@@ -194,7 +194,7 @@ function AdminDashboardContent() {
   ];
 
   return (
-    <main className="min-w-0 bg-background pb-[calc(6rem+env(safe-area-inset-bottom))] pt-4 sm:pt-6 lg:pb-10">
+    <main className="min-w-0 bg-background pb-5 pt-4 sm:pt-6 lg:pb-10">
       <div className="container max-w-7xl space-y-5 px-3 sm:px-6">
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -338,7 +338,6 @@ function AdminDashboardContent() {
         </div>
       </div>
 
-      <POSHomeBottomNav role="admin" posHref="/pos" />
       <BranchSelectionModal isOpen={branchModalOpen} onClose={() => setBranchModalOpen(false)}
         showAllBranchesOption={true} title="Select Operating Branch"
         description="Choose a branch to filter sales activity. Inventory totals remain shop-wide." />

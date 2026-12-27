@@ -1,7 +1,8 @@
 'use client';
 
 import { SmartDukaLogo } from '@/components/brand/smartduka-logo';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { guardRegisterLink, POSHomeBottomNav } from './pos-home-ui';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -58,7 +59,7 @@ const mobileNavSections: NavSection[] = [
     title: 'Main',
     defaultOpen: true,
     items: [
-      { name: 'Dashboard', href: '/', icon: Home },
+      { name: 'Dashboard', href: '/admin', icon: Home },
       { name: 'Point of Sale', href: '/pos', icon: ShoppingCart },
     ],
   },
@@ -133,8 +134,8 @@ function MobileNavSection({
   return (
     <div className="mb-2">
       <button
-        onClick={() => setIsExpanded(!isExpanded)}
-        className="flex items-center justify-between w-full px-3 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider hover:bg-accent/50 rounded-lg transition-colors"
+        aria-expanded={isExpanded} onClick={() => setIsExpanded(!isExpanded)}
+        className="flex items-center justify-between w-full min-h-11 px-3 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider hover:bg-accent/50 rounded-lg transition-colors"
       >
         {section.title}
         {isExpanded ? (
@@ -151,10 +152,10 @@ function MobileNavSection({
             return (
               <Link
                 key={item.href}
-                href={item.href}
+                href={item.href} replace aria-current={active?'page':undefined}
                 onClick={onNavigate}
                 className={cn(
-                  'flex items-center gap-3 rounded-lg px-4 py-2.5 text-sm font-medium transition-colors',
+                  'flex items-center gap-3 min-h-11 rounded-lg px-4 py-2.5 text-sm font-medium transition-colors',
                   active
                     ? 'bg-primary text-primary-foreground'
                     : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
@@ -177,26 +178,70 @@ export function AdminMobileNav() {
   const { branches } = useBranch();
   const { unreadCount: inboxUnreadCount } = useInboxUnreadCount();
   const [isOpen, setIsOpen] = useState(false);
+  const [query,setQuery] = useState('');
+  const toggleMenu = () => {
+    if (isOpen) {
+      if (window.history.state?.workspaceMenu) window.history.back();
+      else setIsOpen(false);
+      return;
+    }
+    window.history.pushState({workspaceMenu:true}, '', window.location.href);
+    setIsOpen(true);
+  };
+  useEffect(() => {
+    const back = () => setIsOpen(Boolean(window.history.state?.workspaceMenu));
+    window.addEventListener('popstate',back);
+    return () => window.removeEventListener('popstate',back);
+  }, []);
+  useEffect(() => { setIsOpen(false); }, [pathname]);
+  useEffect(() => {
+    if (!isOpen) { setQuery(''); return; }
+    const main = document.getElementById('workspace-content');
+    const previous = document.activeElement;
+    const overflow = document.body.style.overflow;
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const close = () => {
+      if (window.history.state?.workspaceMenu) window.history.back();
+      else setIsOpen(false);
+    };
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    main?.setAttribute('inert','');
+    document.body.style.overflow = 'hidden';
+    document.getElementById('workspace-menu')?.focus({preventScroll:true});
+    desktop.addEventListener('change', close);
+    window.addEventListener('keydown',escape);
+    return () => {
+      main?.removeAttribute('inert');
+      document.body.style.overflow = overflow;
+      desktop.removeEventListener('change',close);
+      window.removeEventListener('keydown',escape);
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({preventScroll:true});
+    };
+  }, [isOpen]);
 
   if (!user || user.role !== 'admin') {
     return null;
   }
 
-  const isActive = (href: string) => {
-    if (href === '/') return pathname === '/';
-    return pathname.startsWith(href);
-  };
+  const term = query.trim().toLowerCase();
+  const sections = mobileNavSections.map(section=>({
+    ...section, items:section.items.filter(item=>(section.title+' '+item.name).toLowerCase().includes(term))
+  })).filter(section=>section.items.length);
+  const current = [...mobileNavSections.flatMap(s=>s.items), ...bottomNavItems]
+    .filter(item=>pathname===item.href || (item.href!=='/admin' && pathname?.startsWith(item.href+'/')))
+    .sort((a,b)=>b.href.length-a.href.length)[0]?.href;
+  const isActive = (href:string) => current === href;
 
   const handleNavigate = () => setIsOpen(false);
 
   return (
-    <>
+    <div className="lg:hidden" onClickCapture={e=>{if (!(e.target as Element).closest('.workspace-dock')) guardRegisterLink(e);}}>
       {/* Mobile Header Bar */}
       <header className="fixed top-0 left-0 right-0 z-50 h-16 bg-background border-b border-border lg:hidden">
         <div className="flex h-full items-center justify-between px-4">
           {/* Logo */}
           <div className="flex items-center gap-2">
-            <Link href="/" className="flex items-center gap-2">
+            <Link href="/admin" replace={isOpen} onClick={handleNavigate} className="flex items-center gap-2">
               <SmartDukaLogo size="md" />
             </Link>
             {isDemoMode && (
@@ -220,7 +265,7 @@ export function AdminMobileNav() {
           <div className="flex items-center gap-1">
             {/* Inbox Notification Icon */}
             <Link
-              href="/inbox"
+              href="/inbox" replace={isOpen} onClick={handleNavigate}
               className="relative flex h-10 w-10 items-center justify-center rounded-full hover:bg-accent transition-colors"
               aria-label={`Inbox${inboxUnreadCount > 0 ? ` - ${inboxUnreadCount} unread` : ''}`}
             >
@@ -236,7 +281,7 @@ export function AdminMobileNav() {
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => setIsOpen(!isOpen)}
+              onClick={toggleMenu}
               aria-label="Toggle menu"
               aria-expanded={isOpen}
             >
@@ -249,15 +294,15 @@ export function AdminMobileNav() {
       {/* Mobile Menu Overlay */}
       {isOpen && (
         <>
-          {/* Backdrop */}
-          <div
-            className="fixed inset-0 z-40 bg-black/50 lg:hidden"
-            onClick={() => setIsOpen(false)}
-          />
-
-          {/* Menu Panel */}
-          <div className="fixed top-16 left-0 right-0 bottom-0 z-40 bg-background overflow-y-auto lg:hidden">
-            <nav className="p-3">
+          <div id="workspace-menu" tabIndex={-1} role="region" aria-label="More tools"
+            className="fixed top-16 inset-x-0 z-40 overflow-y-auto overscroll-contain bg-background outline-none">
+            <nav aria-label="All shop tools" className="mx-auto max-w-xl p-3">
+              <div className="mb-3 flex items-center gap-3">
+                <h2 className="text-lg font-bold">More</h2>
+                <input type="search" placeholder="Find a tool" aria-label="Find a tool" value={query}
+                  onChange={e=>setQuery(e.target.value)} className="min-h-11 min-w-0 flex-1 rounded-xl border bg-muted/40 px-3 text-base"/>
+              </div>
+              {!sections.length && !bottomNavItems.some(i=>i.name.toLowerCase().includes(term)) && term && <p role="status" className="p-3 text-sm">No matching shop tools.</p>}
               {/* Branch Selector - Shows when multiple branches exist */}
               {branches.length > 1 && (
                 <div className="mb-4 pb-3 border-b border-border">
@@ -269,19 +314,19 @@ export function AdminMobileNav() {
               )}
 
               {/* Navigation Sections */}
-              {mobileNavSections.map((section) => (
+              {sections.map((section) => (
                 <MobileNavSection
-                  key={section.title}
+                  key={section.title+Boolean(term)}
                   section={section}
                   isActive={isActive}
                   onNavigate={handleNavigate}
-                  defaultOpen={section.defaultOpen}
+                  defaultOpen={!!term || section.defaultOpen || section.items.some(i=>isActive(i.href))}
                 />
               ))}
 
               {/* Bottom Nav Items (Support, Settings) */}
               <div className="mt-4 pt-4 border-t border-border space-y-1">
-                {bottomNavItems.map((item) => {
+                {bottomNavItems.filter(item=>item.name.toLowerCase().includes(term)).map((item) => {
                   const Icon = item.icon;
                   const active = isActive(item.href);
                   const isInbox = item.name === 'Support';
@@ -289,10 +334,10 @@ export function AdminMobileNav() {
                   return (
                     <Link
                       key={item.href}
-                      href={item.href}
+                      href={item.href} replace aria-current={active?'page':undefined}
                       onClick={handleNavigate}
                       className={cn(
-                        'flex items-center gap-3 rounded-lg px-4 py-2.5 text-sm font-medium transition-colors',
+                        'flex items-center gap-3 min-h-11 rounded-lg px-4 py-2.5 text-sm font-medium transition-colors',
                         active
                           ? 'bg-primary text-primary-foreground'
                           : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
@@ -319,7 +364,7 @@ export function AdminMobileNav() {
                 </div>
                 <div className="flex-1">
                   <p className="text-sm font-medium">
-                    {user.email.split('@')[0]}
+                    {user.name || user.email?.split('@')[0] || 'Admin'}
                   </p>
                   <p className="text-xs text-muted-foreground capitalize">
                     {user.role}
@@ -344,6 +389,7 @@ export function AdminMobileNav() {
           </div>
         </>
       )}
-    </>
+      <POSHomeBottomNav role="admin" posHref="/pos" menuOpen={isOpen} onMenu={toggleMenu} onNavigate={handleNavigate}/>
+    </div>
   );
 }

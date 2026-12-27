@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
+import { POSHomeBottomNav } from './pos-home-ui';
 import { AdminSidebar } from './admin-sidebar';
 import { AdminMobileNav } from './admin-mobile-nav';
 import { cn } from '@smartduka/ui';
@@ -71,12 +72,16 @@ export function AdminLayout({ children }: AdminLayoutProps) {
   const showAdminLayout = isAdmin;
 
   // For non-admin users, just render children without sidebar
+  if (user?.role === 'cashier' && pathname === '/pos') {
+    return <div className="workspace-with-dock">{children}<POSHomeBottomNav role="cashier" posHref="/pos" /></div>;
+  }
+
   if (!showAdminLayout) {
     return <>{children}</>;
   }
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="workspace-with-dock min-h-screen bg-background">
       {/* Desktop Sidebar */}
       <AdminSidebar isCollapsed={sidebarCollapsed} onToggle={toggleSidebar} />
 
@@ -84,7 +89,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
       <AdminMobileNav />
 
       {/* Main Content Area */}
-      <main
+      <main id="workspace-content"
         className={cn(
           'min-h-screen motion-safe:transition-[margin-left] duration-200',
           sidebarCollapsed ? 'lg:ml-16' : 'lg:ml-64',

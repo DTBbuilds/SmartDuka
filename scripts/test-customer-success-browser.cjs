@@ -115,6 +115,48 @@ async function run(){
    await guide.getByRole('link',{name:'Set up M-Pesa'}).click();
    await page.getByText('Credentials verified',{exact:true}).waitFor();
    assert.deepEqual(paymentWrites,[],'opening payment settings must not generate a payment or write configuration');
+   const dock=page.getByRole('navigation',{name:'Dashboard quick navigation'});
+   if(viewport.width<1024){
+     await dock.getByRole('link',{name:'Orders'}).click();
+     await page.waitForURL('**/orders');
+     await dock.locator('a[aria-current=page][href="/orders"]').waitFor();
+     assert.equal(await dock.count(),1);
+     const more=dock.getByRole('button',{name:'More'});
+     await more.click();
+     await page.getByRole('searchbox',{name:'Find a tool'}).fill('Deni');
+     await page.locator('#workspace-menu').getByRole('link',{name:/Deni/}).waitFor();
+     await page.keyboard.press('Escape');
+     await page.locator('#workspace-menu').waitFor({state:'hidden'});
+     await dock.getByRole('link',{name:'Settings'}).click();
+     await page.waitForURL('**/settings');
+     const sections=page.getByRole('navigation',{name:'Settings sections'});
+     await sections.getByRole('searchbox').fill('airtel');
+     await sections.getByRole('button',{name:/Airtel Money/}).click();
+     await page.waitForURL('**/settings?tab=airtel');
+     await page.getByLabel('Shop-owned Airtel Till number').waitFor();
+     await page.goBack();
+     await sections.getByRole('searchbox').fill('');
+     await sections.getByRole('button',{name:/Shop Settings/}).click();
+     await page.getByRole('button',{name:'All settings'}).click();
+     await sections.waitFor();
+     for (const width of [320,390,768]) {
+       await page.setViewportSize({width,height:720});
+       await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+       const bar=await dock.boundingBox();
+       assert.ok(bar && Math.abs(bar.y+bar.height-720)<2);
+       const last=await sections.getByRole('button',{name:/Security/}).boundingBox();
+       assert.ok(last && last.y+last.height<=bar.y+1,'Last setting is reachable above dock');
+       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false);
+     }
+     await dock.getByRole('link',{name:'Home'}).click();
+     await page.waitForURL('**/admin');
+     assert.equal(await dock.count(),1);
+   }else{
+     assert.equal(await dock.count(),0);
+     await page.getByRole('navigation',{name:'Settings sections'}).getByRole('button',{name:/Airtel Money/}).click();
+     await page.getByLabel('Shop-owned Airtel Till number').waitFor();
+   }
+   assert.deepEqual(paymentWrites,[]);
    await context.close();
    const aud=await setup(browser,viewport,'admin','AUD');
    const audPage=await aud.context.newPage();
