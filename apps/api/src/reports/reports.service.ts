@@ -34,6 +34,7 @@ import { localYmd, shopDayRangeUtc, addCalendarDays, readShopTimezone } from '..
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 interface CanonicalOrderFacts {
+  profitability: { costOfGoodsSold: number | null; grossProfit: number | null; grossMargin: number | null; costedLines: number; totalLines: number; reason: string | null };
   billedRevenue: number;
   collectedPayments: number;
   refunds: number;
@@ -48,6 +49,7 @@ interface CanonicalOrderFacts {
 
 function accumulateOrders(orders: any[]): CanonicalOrderFacts {
   const facts: CanonicalOrderFacts = {
+    profitability: { costOfGoodsSold: null, grossProfit: null, grossMargin: null, costedLines: 0, totalLines: 0, reason: null },
     billedRevenue: 0,
     collectedPayments: 0,
     refunds: 0,
@@ -60,12 +62,17 @@ function accumulateOrders(orders: any[]): CanonicalOrderFacts {
     paymentMethods: new Map(),
   };
 
+  let recordedCost = 0;
+  let reliableTotals = true;
+  let refundReview = false;
   for (const order of orders) {
     // Canonical sales scope: COMPLETED orders only. Pending orders have not
     // settled; void orders are reversed — neither is recognised revenue.
     if (order.status !== 'completed') continue;
 
     facts.orders += 1;
+    if (!Number.isFinite(order.total) || !Number.isFinite(order.tax) || order.total < order.tax || order.tax < 0 || !Array.isArray(order.items) || order.items.length === 0) reliableTotals = false;
+    if ((order.refunds || []).length > 0) refundReview = true;
     facts.billedRevenue += order.total || 0;
     facts.tax += order.tax || 0;
     facts.discounts += (order.loyaltyDiscount || 0) + (order.discountAmount || 0);
@@ -84,6 +91,14 @@ function accumulateOrders(orders: any[]): CanonicalOrderFacts {
     facts.currencies.set(cur, (facts.currencies.get(cur) || 0) + 1);
 
     for (const item of order.items || []) {
+      facts.profitability.totalLines++;
+      // Legacy/default zero is not affirmative evidence of a zero-cost item.
+      if (typeof item.cost === 'number' && Number.isFinite(item.cost) && item.cost > 0 &&
+          typeof item.quantity === 'number' && Number.isFinite(item.quantity) && item.quantity > 0 &&
+          Number.isFinite(item.cost * item.quantity)) {
+        facts.profitability.costedLines++;
+        recordedCost += item.cost * item.quantity;
+      }
       facts.itemsSold += item.quantity || 0;
       const key = item.productId?.toString() || 'unknown';
       if (!facts.productMap.has(key)) {
@@ -106,6 +121,17 @@ function accumulateOrders(orders: any[]): CanonicalOrderFacts {
   facts.refunds = round2(facts.refunds);
   facts.tax = round2(facts.tax);
   facts.discounts = round2(facts.discounts);
+  const p = facts.profitability;
+  if (facts.orders === 0) p.reason = 'No completed sales';
+  else if (facts.currencies.size !== 1 || facts.currencies.has('(unlabelled)')) p.reason = 'Currency provenance requires review';
+  else if (refundReview) p.reason = 'Refund cost and tax allocation requires review';
+  else if (!reliableTotals || p.totalLines === 0 || p.costedLines !== p.totalLines || !Number.isFinite(recordedCost)) p.reason = 'Incomplete recorded sale costs or tax totals';
+  else {
+    const salesExTax = round2(facts.billedRevenue - facts.tax);
+    p.costOfGoodsSold = round2(recordedCost);
+    p.grossProfit = round2(salesExTax - p.costOfGoodsSold);
+    p.grossMargin = salesExTax > 0 ? round2(p.grossProfit / salesExTax * 100) : null;
+  }
   return facts;
 }
 
