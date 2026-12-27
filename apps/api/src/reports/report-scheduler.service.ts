@@ -13,6 +13,8 @@ import { ReportNarrativeService } from './report-narrative.service';
 import { EmailService } from '../notifications/email.service';
 import { Shop } from '../shops/schemas/shop.schema';
 import { OwnerEmailActionsService } from './owner-email-actions.service';
+import { ReplenishmentReviewService } from '../reorder/replenishment-review.service';
+import { NotFoundException } from '@nestjs/common';
 
 /**
  * EMAIL-REPORTS-CORE1 (Phase D) — DURABLE, IDEMPOTENT REPORT SCHEDULER.
@@ -60,6 +62,7 @@ export class ReportSchedulerService implements OnModuleInit {
     private readonly narrative: ReportNarrativeService,
     private readonly emailService: EmailService,
     @Optional() private readonly ownerActions?: OwnerEmailActionsService,
+    @Optional() private readonly replenishment?: ReplenishmentReviewService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -106,6 +109,17 @@ export class ReportSchedulerService implements OnModuleInit {
       suppressed,
       staleClaims,
     };
+  }
+
+  /** Read-only report snapshot. Never return recipient addresses or provider metadata. */
+  async shopDigest(shopId: string, id: string) {
+    if (!Types.ObjectId.isValid(shopId) || !/^[a-f0-9]{24}$/i.test(id)) throw new NotFoundException('Report not found');
+    const run = await this.runModel.findOne({
+      _id: new Types.ObjectId(id), shopId: new Types.ObjectId(shopId),
+      status: { $in: ['accepted', 'delivered'] }, 'metricsSummary.digest.version': 1,
+    }).select('frequency periodKey periodStart periodEnd timezone metricsSummary').lean().exec();
+    if (!run?.metricsSummary?.digest) throw new NotFoundException('Report not found');
+    return { frequency: run.frequency, periodKey: run.periodKey, periodStart: run.periodStart, periodEnd: run.periodEnd, timezone: run.timezone, digest: run.metricsSummary.digest };
   }
 
   /** Recent runs for the Super Admin monitoring surface. */
@@ -432,6 +446,17 @@ export class ReportSchedulerService implements OnModuleInit {
               outstanding: metrics.outstanding,
               orders: metrics.orders,
               currency: metrics.currency,
+              digest: {
+                version: 1,
+                shopName: metrics.shopName, periodLabel: metrics.periodLabel, currency: metrics.currency,
+                generatedAt: metrics.generatedAt, billedRevenue: metrics.billedRevenue,
+                collectedPayments: metrics.collectedPayments, outstanding: metrics.outstanding,
+                refunds: metrics.refunds, tax: metrics.tax, discounts: metrics.discounts,
+                orders: metrics.orders, itemsSold: metrics.itemsSold, averageOrderValue: metrics.averageOrderValue,
+                profitability: metrics.profitability, previousPeriod: metrics.previousPeriod,
+                paymentMethods: metrics.paymentMethods, topProducts: metrics.topProducts,
+                lowStock: metrics.lowStock, inventoryNote: metrics.inventoryNote, insights: metrics.insights,
+              },
             },
           },
         },
@@ -466,7 +491,7 @@ export class ReportSchedulerService implements OnModuleInit {
       paymentMethods: [],
       topProducts: [],
       lowStock: [],
-      dashboardUrl: `${process.env.FRONTEND_URL || 'https://www.smartduka.org'}/admin/dashboard`,
+      dashboardUrl: `${process.env.FRONTEND_URL || 'https://www.smartduka.org'}/admin/reports/digest/${encodeURIComponent(String(run._id))}`,
       preferencesUrl: `${process.env.FRONTEND_URL || 'https://www.smartduka.org'}/settings?tab=reports`,
       generatedAt: new Date(),
     };
@@ -475,6 +500,9 @@ export class ReportSchedulerService implements OnModuleInit {
     // EXPLICIT period (shop-local boundaries already baked into the run's
     // UTC instants).
     const orders = await this.reportsService.factsForRange(shopId, run.periodStart, run.periodEnd);
+    // Never collapse mixed currency sales into a single shop currency.
+    if (orders.currencies.size > 1) throw new Error('Mixed or ambiguous sale currencies; digest requires review');
+    base.profitability = orders.profitability;
     base.billedRevenue = orders.billedRevenue;
     base.collectedPayments = orders.collectedPayments;
     base.outstanding = Math.round((orders.billedRevenue - orders.collectedPayments) * 100) / 100;
@@ -500,29 +528,27 @@ export class ReportSchedulerService implements OnModuleInit {
       new Date(run.periodStart.getTime() - span),
       run.periodStart,
     );
-    base.previousPeriod = { billedRevenue: prev.billedRevenue, orders: prev.orders };
-
-    // Low stock (current, not period-bound).
-    base.lowStock = await this.lowStock(shopId);
-    return { ...base, insights: [] } as ReportMetrics;
-  }
-
-  private async lowStock(shopId: string): Promise<Array<{ name: string; stock: number; reorderPoint: number }>> {
-    try {
-      const products = await this.shopModel.db
-        .collection('products')
-        .find({
-          shopId: new Types.ObjectId(shopId),
-          deletedAt: { $exists: false },
-          $expr: { $and: [{ $lte: ['$stock', '$reorderLevel'] }, { $gt: ['$reorderLevel', 0] }] },
-        })
-        .project({ name: 1, stock: 1, reorderLevel: 1 })
-        .limit(8)
-        .toArray();
-      return products.map((p: any) => ({ name: p.name, stock: p.stock || 0, reorderPoint: p.reorderLevel || 0 }));
-    } catch {
-      return [];
+    const currentCurrency = [...orders.currencies.keys()][0];
+    const priorCurrency = [...prev.currencies.keys()][0];
+    if (orders.currencies.size === 1 && prev.currencies.size === 1 && currentCurrency === priorCurrency && currentCurrency !== '(unlabelled)') {
+      base.previousPeriod = { billedRevenue: prev.billedRevenue, orders: prev.orders };
     }
+
+    // Use the same tenant-scoped shared-stock review as the owner action centre.
+    // This is a current snapshot, not a historical stock balance.
+    base.inventoryNote = 'Current shared-stock review unavailable. Check inventory before ordering.';
+    if (this.replenishment) {
+      try {
+        const review = await this.replenishment.read(shopId);
+        const rows = review.rows.filter(r => r.stock !== null && ['out_of_stock','reorder_point','low_stock'].includes(r.state));
+        base.lowStock = rows.slice(0, 8).map(r => ({name:r.name, stock:r.stock!, reorderPoint:r.point ?? r.threshold ?? 0}));
+        const limited = review.catalogLimited || review.resultsLimited || review.hasSeparateBranches || review.rows.some(r => r.state === 'review');
+        base.inventoryNote = 'Current shared-stock review as of ' + review.asOf + ': ' + (limited ? 'at least ' : '') + rows.length + ' low or out-of-stock product records; showing up to 8. ' + (limited ? 'Branch, variant or catalogue scope may be incomplete. ' : '') + 'Review pending purchases and physical stock before ordering.';
+      } catch {
+        // An unavailable source is not an empty inventory.
+      }
+    }
+    return { ...base, insights: this.narrative.buildInsights({ ...base, insights: [] }) };
   }
 
   private periodLabel(run: ReportRunDocument): string {
