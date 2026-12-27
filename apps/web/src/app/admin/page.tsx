@@ -224,24 +224,6 @@ function AdminDashboardContent() {
           </POSHomeNotice>
         )}
 
-        <POSHomeHero
-          eyebrow={isNewShop ? 'Getting started' : 'One-tap selling'}
-          title={isNewShop ? 'Add your first product' : 'Start a new sale'}
-          description={isNewShop
-            ? 'Build your catalogue to get ready for checkout. Add a product with a price and stock information.'
-            : 'Open your sales workspace to scan products, build a cart and check out.'}
-          actionLabel={isNewShop ? 'Add first product' : 'Open POS'}
-          actionHref={isNewShop ? FIRST_PRODUCT_PATH : '/pos'}
-          icon={isNewShop ? Package : ShoppingCart}
-          status={!isNewShop && lastUpdated ? 'Business information last updated ' + lastUpdated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : undefined}
-        />
-
-        {!isDemoMode && shop?.id && user?.sub && <WorkspaceGuide key={shop.id + ':' + user.sub + ':' + shop.currency} shopId={shop.id} actor={user.sub} journey={journey} ready={!journeyLoading && !journeyError} online={isOnline} branchReady={!branchesLoading && !branchesError && !branchSelectionRequired}
-          mobileMoney={user.role === 'admin' && shop.currency === 'KES'}
-          mpesaPause={paymentPause?.mode === 'canary' && paymentPause.paused === true ? 'limited' :
-            paymentPause?.paused === true ? 'paused' : paymentPause?.paused === false ? 'not-paused' : 'unknown'} />}
-        <BusinessSetupJourney key={shop?.id} journey={journey} loading={journeyLoading} error={journeyError} retry={retry} branchReady={!branchesLoading && !branchSelectionRequired} online={isOnline} />
-
         <section aria-labelledby="admin-metrics-title">
           <div className="mb-2 flex items-center justify-between gap-2">
             <h2 id="admin-metrics-title" className="text-base font-bold">Business today</h2>
@@ -269,12 +251,35 @@ function AdminDashboardContent() {
           {sales && sales.currency === null && <div className="mt-3"><POSHomeNotice title="Monetary figures unavailable" tone="warning">One or more orders have missing, mixed or invalid financial information. Review the order records before relying on monetary totals.</POSHomeNotice></div>}
         </section>
 
+        <POSHomeHero
+          eyebrow={isNewShop ? 'Getting started' : 'One-tap selling'}
+          title={isNewShop ? 'Add your first product' : 'Start a new sale'}
+          description={isNewShop
+            ? 'Build your catalogue to get ready for checkout. Add a product with a price and stock information.'
+            : 'Open your sales workspace to scan products, build a cart and check out.'}
+          actionLabel={isNewShop ? 'Add first product' : 'Open POS'}
+          actionHref={isNewShop ? FIRST_PRODUCT_PATH : '/pos'}
+          icon={isNewShop ? Package : ShoppingCart}
+          status={!isNewShop && lastUpdated ? 'Business information last updated ' + lastUpdated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : undefined}
+        />
+
+        <section aria-labelledby="admin-actions-title">
+          <h2 id="admin-actions-title" className="mb-2 text-base font-bold">Quick actions</h2>
+          <POSHomeQuickActions actions={actions} />
+        </section>
+
         {!isDemoMode && shop?.status === 'active' && shop.id && token && <DashboardStockAlerts
-          key={shop.id} shopId={shop.id} token={token} branchId={branchId} branchName={currentBranch?.name}
+          key={'stock:' + shop.id} shopId={shop.id} token={token} branchId={branchId} branchName={currentBranch?.name}
           online={isOnline} ready={reportingScopeReady} reload={refreshKey} retry={retry}
         />}
 
         {!isDemoMode && shop?.status === 'active' && <OwnerActionCentre data={actionSnapshot?.scope===actionScope && reportingScopeReady ? actionSnapshot.data : null} loading={actionLoading} error={actionError} online={isOnline} branchName={currentBranch?.name || 'All branches'} retry={retry} />}
+
+        {!isDemoMode && shop?.id && user?.sub && <WorkspaceGuide key={'guide:' + shop.id + ':' + user.sub + ':' + shop.currency} shopId={shop.id} actor={user.sub} journey={journey} ready={!journeyLoading && !journeyError} online={isOnline} branchReady={!branchesLoading && !branchesError && !branchSelectionRequired}
+          mobileMoney={user.role === 'admin' && shop.currency === 'KES'}
+          mpesaPause={paymentPause?.mode === 'canary' && paymentPause.paused === true ? 'limited' :
+            paymentPause?.paused === true ? 'paused' : paymentPause?.paused === false ? 'not-paused' : 'unknown'} />}
+        <BusinessSetupJourney key={'setup:' + shop?.id} journey={journey} loading={journeyLoading} error={journeyError} retry={retry} branchReady={!branchesLoading && !branchSelectionRequired} online={isOnline} />
 
         {!isDemoMode && shop?.status === 'active' && <Link href="/admin/expenses" className="flex min-h-[72px] items-center gap-3 rounded-xl border border-border bg-card p-4 hover:border-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"><span className="rounded-lg bg-primary/10 p-2 text-primary"><Wallet aria-hidden="true" className="h-5 w-5" /></span><span><span className="block text-sm font-semibold">Business expenses</span><span className="block text-xs text-muted-foreground">Record and review paid operating expenses · shop-wide</span></span></Link>}
 
@@ -286,11 +291,6 @@ function AdminDashboardContent() {
         {!isDemoMode && shop?.status === 'active' && <Link href="/admin/profit-evidence" className="flex min-h-[72px] items-center gap-3 rounded-xl border border-border bg-card p-4 hover:border-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"><span className="rounded-lg bg-primary/10 p-2 text-primary"><BarChart3 aria-hidden="true" className="h-5 w-5" /></span><span><span className="block text-sm font-semibold">Profitability review</span><span className="block text-xs text-muted-foreground">Review POS sale costs and recorded expenses · shop-wide</span></span></Link>}
 
         {!isDemoMode && shop?.status === 'active' && <Link href="/admin/replenishment" className="flex min-h-[72px] items-center gap-3 rounded-xl border border-border bg-card p-4 hover:border-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"><span className="rounded-lg bg-primary/10 p-2 text-primary"><Package aria-hidden="true" className="h-5 w-5" /></span><span><span className="block text-sm font-semibold">Restock review</span><span className="block text-xs text-muted-foreground">Review stock thresholds and pending purchases</span></span></Link>}
-
-        <section aria-labelledby="admin-actions-title">
-          <h2 id="admin-actions-title" className="mb-2 text-base font-bold">Quick actions</h2>
-          <POSHomeQuickActions actions={actions} />
-        </section>
 
         <section aria-labelledby="admin-operations-title" className="grid gap-3 lg:grid-cols-2">
           <div className="rounded-xl border border-border bg-card p-4">
