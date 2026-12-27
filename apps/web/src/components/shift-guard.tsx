@@ -7,6 +7,8 @@ import { config } from "@/lib/config";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, Button } from "@smartduka/ui";
 import { Clock, AlertCircle, ArrowRight } from "lucide-react";
 
+import { CartLoader } from "@/components/ui/cart-loader";
+
 interface ShiftGuardProps {
   children: React.ReactNode;
 }
@@ -14,76 +16,42 @@ interface ShiftGuardProps {
 export function ShiftGuard({ children }: ShiftGuardProps) {
   const { user, token } = useAuth();
   const router = useRouter();
-  const [hasActiveShift, setHasActiveShift] = useState<boolean | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [verified, setVerified] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
-    const checkActiveShift = async () => {
-      // Only check for cashiers
-      if (user?.role !== "cashier") {
-        setHasActiveShift(true);
-        setLoading(false);
-        return;
-      }
-
+    if (!token || user?.role !== "cashier") return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 12000);
+    let current = true;
+    setError(null);
+    setVerified(null);
+    void (async () => {
       try {
         const res = await fetch(`${config.apiUrl}/shifts/current`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+          signal: controller.signal,
         });
-
-        if (res.ok) {
-          const text = await res.text();
-          if (text) {
-            try {
-              const shift = JSON.parse(text);
-              setHasActiveShift(!!shift && !shift.endTime);
-            } catch (parseErr) {
-              console.error("Failed to parse shift response:", parseErr);
-              setHasActiveShift(false);
-            }
-          } else {
-            // Empty response means no active shift
-            setHasActiveShift(false);
-          }
-        } else if (res.status === 404) {
-          // No active shift
-          setHasActiveShift(false);
-        } else {
-          throw new Error(`Failed to check shift status: ${res.status}`);
-        }
-      } catch (err: any) {
-        console.error("Shift check error:", err);
-        setError(err.message);
-        setHasActiveShift(false);
+        if (!res.ok) throw new Error();
+        const body = (await res.text()).trim();
+        const shift = body ? JSON.parse(body) : null;
+        if (!current) return;
+        if (shift !== null && (!shift || typeof shift !== "object" || !(shift._id || shift.id))) throw new Error();
+        if (shift && !shift.endTime) setVerified(token);
+        else router.replace("/cashier/shift-start?from=pos");
+      } catch {
+        if (current) setError("Check your connection and retry. Your shift has not been changed.");
       } finally {
-        setLoading(false);
+        window.clearTimeout(timer);
       }
-    };
+    })();
+    return () => { current = false; window.clearTimeout(timer); controller.abort(); };
+  }, [token, user?.role, router, retry]);
 
-    if (token) {
-      checkActiveShift();
-    }
-  }, [user, token]);
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <Card className="w-full max-w-md">
-          <CardContent className="pt-6">
-            <div className="flex flex-col items-center gap-4">
-              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
-              <p className="text-sm text-muted-foreground">Checking shift status...</p>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
-
-  if (user?.role === "cashier" && !hasActiveShift) {
+  if (user?.role === "cashier" && (!token || verified !== token)) {
+    if (!error) return <CartLoader fullScreen title="Checking your shift" description="Preparing your register." />;
     return (
       <div className="flex items-center justify-center min-h-screen p-4">
         <Card className="w-full max-w-md border-yellow-500/50 bg-yellow-50 dark:bg-yellow-950">
@@ -91,11 +59,11 @@ export function ShiftGuard({ children }: ShiftGuardProps) {
             <div className="flex items-center gap-2">
               <Clock className="h-6 w-6 text-yellow-600 dark:text-yellow-400" />
               <CardTitle className="text-yellow-900 dark:text-yellow-100">
-                No Active Shift
+                Couldn’t check shift
               </CardTitle>
             </div>
             <CardDescription className="text-yellow-700 dark:text-yellow-300">
-              You must start a shift before accessing the POS
+              Verify your current shift before opening the POS.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -106,25 +74,16 @@ export function ShiftGuard({ children }: ShiftGuardProps) {
               </div>
             )}
             
-            <div className="p-4 rounded-md bg-white dark:bg-slate-900 border">
-              <h3 className="font-medium text-sm mb-2">Why start a shift?</h3>
-              <ul className="text-sm text-muted-foreground space-y-1">
-                <li>• Track all sales under your shift</li>
-                <li>• Accurate cash reconciliation</li>
-                <li>• Performance monitoring</li>
-                <li>• Audit trail compliance</li>
-              </ul>
-            </div>
-
             <div className="flex gap-2">
               <Button
                 className="flex-1"
-                onClick={() => router.push("/cashier/shift-start")}
+                onClick={() => setRetry(value => value + 1)}
               >
                 <Clock className="h-4 w-4 mr-2" />
-                Start Shift
+                Retry
               </Button>
               <Button
+                aria-label="Cashier dashboard"
                 variant="outline"
                 onClick={() => router.push("/cashier/dashboard")}
               >
