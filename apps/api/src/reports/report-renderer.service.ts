@@ -35,6 +35,8 @@ export interface ReportMetrics {
   paymentMethods: Array<{ method: string; amount: number }>;
   topProducts: Array<{ productName: string; quantity: number; revenue: number }>;
   lowStock: Array<{ name: string; stock: number; reorderPoint: number }>;
+  profitability?: { costOfGoodsSold: number | null; grossProfit: number | null; grossMargin: number | null; costedLines: number; totalLines: number; reason: string | null };
+  inventoryNote?: string;
   previousPeriod?: { billedRevenue: number; orders: number } | null;
   insights: Array<{ kind: 'fact' | 'suggestion'; text: string }>;
   dashboardUrl: string;
@@ -63,6 +65,17 @@ export class ReportRendererService {
     return `${pct(change)} vs previous ${metrics.frequency === 'daily' ? 'day' : metrics.frequency === 'weekly' ? 'week' : 'month'}`;
   }
 
+  private profitabilityRows(metrics: ReportMetrics): Array<[string, string]> {
+    const p = metrics.profitability;
+    if (!p) return [];
+    if (p.grossProfit === null) return [['Gross profit', 'Unavailable'], ['Sale cost coverage', p.costedLines + '/' + p.totalLines + ' lines']];
+    return [
+      ['Recorded cost of goods', fmt(p.costOfGoodsSold!, metrics.currency)],
+      ['Gross profit (before expenses)', fmt(p.grossProfit, metrics.currency)],
+      ['Gross margin', p.grossMargin === null ? 'Unavailable' : p.grossMargin.toFixed(1) + '%'],
+    ];
+  }
+
   private kpiTable(metrics: ReportMetrics): string {
     const row = (label: string, value: string, note = '') =>
       `<tr>
@@ -76,6 +89,7 @@ export class ReportRendererService {
       ${metrics.outstanding > 0.005 ? row('Outstanding balance', fmt(metrics.outstanding, metrics.currency)) : ''}
       ${metrics.refunds > 0 ? row('Refunds', fmt(metrics.refunds, metrics.currency)) : ''}
       ${row('Tax collected', fmt(metrics.tax, metrics.currency))}
+      ${this.profitabilityRows(metrics).map(([label, value]) => row(label, value)).join('')}
       ${metrics.discounts > 0 ? row('Discounts given', fmt(metrics.discounts, metrics.currency)) : ''}
       ${row('Orders', String(metrics.orders))}
       ${row('Items sold', String(metrics.itemsSold))}
@@ -160,11 +174,14 @@ export class ReportRendererService {
     ${this.kpiTable(metrics)}
     ${this.paymentMethodsTable(metrics)}
     ${this.topProductsTable(metrics)}
+    ${metrics.profitability?.reason ? '<p style="font-size:12px;color:#6b7280;">Profit unavailable: ' + escapeHtml(metrics.profitability.reason) + '.</p>' : ''}
+    ${metrics.profitability?.grossProfit != null ? '<p style="font-size:12px;color:#6b7280;">Gross profit uses recorded sale costs, excludes tax and operating expenses; it is not net profit.</p>' : ''}
     ${this.lowStockTable(metrics)}
+    ${metrics.inventoryNote ? '<p style="font-size:12px;color:#6b7280;">' + escapeHtml(metrics.inventoryNote) + '</p>' : ''}
     ${this.insightsSection(metrics)}
     <table role="presentation" cellpadding="0" cellspacing="0" style="margin:16px auto;">
       <tr><td style="background-color:${BRAND.dark};border-radius:6px;text-align:center;">
-        <a href="${metrics.dashboardUrl}" style="display:inline-block;padding:11px 26px;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;">Open your dashboard</a>
+        <a href="${metrics.dashboardUrl}" style="display:inline-block;padding:11px 26px;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;">Open full business report</a>
       </td></tr>
     </table>
     <p style="margin:0 0 4px;font-size:11px;color:${BRAND.muted};text-align:center;">
@@ -193,6 +210,9 @@ export class ReportRendererService {
     if (metrics.outstanding > 0.005) lines.push(`Outstanding balance: ${fmt(metrics.outstanding, metrics.currency)}`);
     if (metrics.refunds > 0) lines.push(`Refunds: ${fmt(metrics.refunds, metrics.currency)}`);
     lines.push(`Tax collected: ${fmt(metrics.tax, metrics.currency)}`);
+    for (const [label,value] of this.profitabilityRows(metrics)) lines.push(label + ': ' + value);
+    if (metrics.profitability?.reason) lines.push('Profit unavailable: ' + metrics.profitability.reason + '.');
+    if (metrics.profitability?.grossProfit != null) lines.push('Gross profit excludes tax and operating expenses; it is not net profit.');
     if (metrics.discounts > 0) lines.push(`Discounts given: ${fmt(metrics.discounts, metrics.currency)}`);
     lines.push(`Orders: ${metrics.orders} | Items sold: ${metrics.itemsSold}`);
     if (metrics.orders > 0) lines.push(`Average order: ${fmt(metrics.averageOrderValue, metrics.currency)}`);
@@ -219,7 +239,8 @@ export class ReportRendererService {
       for (const i of metrics.insights) lines.push(`  [${i.kind === 'fact' ? 'Fact' : 'Suggestion'}] ${i.text}`);
     }
     lines.push('');
-    lines.push(`Dashboard: ${metrics.dashboardUrl}`);
+    if (metrics.inventoryNote) lines.push(metrics.inventoryNote);
+    lines.push(`Full business report: ${metrics.dashboardUrl}`);
     lines.push(`Manage reports: ${metrics.preferencesUrl}`);
     lines.push(`Generated ${localTime(metrics.generatedAt, metrics.timezone)} (UTC ${metrics.generatedAt.toISOString().slice(11, 16)})`);
     lines.push('Billed sales and collected payments are reported separately; outstanding balances are shown, not hidden.');
@@ -307,6 +328,7 @@ export class ReportRendererService {
       ...(metrics.outstanding > 0.005 ? ([['Outstanding balance', fmt(metrics.outstanding, metrics.currency)]] as Array<[string, string]>) : []),
       ...(metrics.refunds > 0 ? ([['Refunds', fmt(metrics.refunds, metrics.currency)]] as Array<[string, string]>) : []),
       ['Tax collected', fmt(metrics.tax, metrics.currency)],
+      ...this.profitabilityRows(metrics),
       ...(metrics.discounts > 0 ? ([['Discounts given', fmt(metrics.discounts, metrics.currency)]] as Array<[string, string]>) : []),
       ['Orders', String(metrics.orders)],
       ['Items sold', String(metrics.itemsSold)],
@@ -321,6 +343,13 @@ export class ReportRendererService {
       doc.fillColor('#6b7280').fontSize(10).font('Helvetica').text(label, 58, y + 6);
       doc.fillColor('#111827').font('Helvetica-Bold').text(value + (label === 'Billed sales' && change ? `  (${change})` : ''), 48, y + 6, { width: W - 20, align: 'right' });
       y += 22;
+    }
+
+    if (metrics.profitability) {
+      ensureSpace(32);
+      const note = metrics.profitability.reason ? 'Profit unavailable: ' + metrics.profitability.reason + '.' : 'Gross profit excludes tax and operating expenses; it is not net profit.';
+      doc.fillColor('#6b7280').fontSize(9).font('Helvetica').text(note, 48, y + 4, {width: W});
+      y += 32;
     }
 
     // Payments by method
@@ -363,6 +392,12 @@ export class ReportRendererService {
         doc.fillColor('#b91c1c').font('Helvetica-Bold').text(`${p.stock} left`, 48, y, { width: W - 20, align: 'right' });
         y += 18;
       });
+    }
+
+    if (metrics.inventoryNote) {
+      ensureSpace(42);
+      doc.fillColor('#6b7280').fontSize(9).font('Helvetica').text(metrics.inventoryNote, 48, y + 4, {width: W});
+      y += 42;
     }
 
     // Insights
