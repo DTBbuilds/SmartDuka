@@ -80,6 +80,7 @@ const adminNavSections: NavSection[] = [
     title: 'Sales & Customers',
     items: [
       { name: 'Customers', href: '/customers', icon: Users },
+      { name: 'Deni · Balances', href: '/admin/customer-balances', icon: Receipt },
       { name: 'Orders', href: '/orders', icon: Receipt },
       { name: 'Payments', href: '/payments', icon: CreditCard },
     ],
