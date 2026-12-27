@@ -8,6 +8,7 @@ import { POSHomeNotice } from '@/components/pos-home-ui';
 import { config } from '@/lib/config';
 import { CURRENCIES,formatMoney } from '@/lib/currency';
 import { ReceiptText,RefreshCw } from 'lucide-react';
+import { DeniEntry } from '@/components/deni-entry';
 import { CustomerCashRepayment } from '@/components/customer-cash-repayment';
 
 type Row={canRecordCash:boolean;id:string;number:string;customer:string;currency:string|null;total:number|null;recordedPaid:number|null;balance:number|null;recordedDue:number|null;status:string;paymentStatus:string;dueDate:string|null;flags:string[];history:{amount:number|null;method:string;status:string;date:string|null}[];historyTruncated:boolean};
@@ -29,7 +30,11 @@ function ReviewRows({rows,invoice,truncated,onSelect}:{rows:Row[];invoice:boolea
  </section>;
 }
 function Balances(){
- const {token,shop,user,isDemoMode}=useAuth();
+ const {token,shop:profile,user,isDemoMode}=useAuth();
+ const ids=[profile?.id,profile && '_id' in profile ? profile._id : undefined,user?.shopId].filter(Boolean);
+ const shop=profile && new Set(ids).size===1 && user?.shopId ? {...profile,id:user.shopId}:null;
+ const [query,setQuery]=useState('');
+ const [filter,setFilter]=useState('all');
  const [selected,setSelected]=useState<{shopId:string;row:Row}|null>(null),[notice,setNotice]=useState('');
  const [snapshot,setSnapshot]=useState<{shopId:string;data:Snapshot}|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState(false),[refresh,setRefresh]=useState(0);
  const allowed=!!token&&!!shop?.id&&shop.status==='active'&&!isDemoMode&&user?.role==='admin'&&user.shopId===shop.id;
@@ -50,13 +55,21 @@ function Balances(){
  const actor=user?.sub;
  return <main className="min-w-0 bg-background py-6"><div className="container max-w-4xl space-y-4">
  <Link href="/admin" className="text-sm font-semibold text-primary">Back to command centre</Link>
- <header className="flex flex-wrap justify-between items-start gap-3"><div><h1 className="flex items-center gap-2 text-2xl font-bold"><ReceiptText aria-hidden="true" className="h-6 w-6 text-primary"/> Customer balance review</h1><p className="text-sm text-muted-foreground mt-1">Shop-wide recorded invoices and order payment evidence.</p></div><Button variant="outline" disabled={!allowed||loading} onClick={()=>setRefresh(v=>v+1)}><RefreshCw aria-hidden="true" className="mr-2 h-4 w-4"/>Refresh</Button></header>
+ <header className="flex flex-wrap justify-between items-start gap-3"><div><h1 className="flex items-center gap-2 text-2xl font-bold"><ReceiptText aria-hidden="true" className="h-6 w-6 text-primary"/> Deni · Customer balances</h1><p className="text-sm text-muted-foreground mt-1">Find outstanding invoices, check due dates and record cash repayments.</p></div><Button variant="outline" disabled={!allowed||loading} onClick={()=>setRefresh(v=>v+1)}><RefreshCw aria-hidden="true" className="mr-2 h-4 w-4"/>Refresh</Button></header>
  <POSHomeNotice title="Review payment evidence">Recorded amounts are not independent proof of payment or enforceable debt. Only record cash already received against an eligible standalone invoice. Pending POS orders and historical invoices remain review-only.</POSHomeNotice>
  {notice&&<p role="status" className="text-sm font-medium text-primary">{notice}</p>}
  {allowed&&token&&shop?.id&&actor&&<CustomerCashRepayment key={shop.id+':'+actor} token={token} shopId={shop.id} actor={actor} target={current??target} eligible={current?.canRecordCash===true&&!loading&&!error} onClose={()=>setSelected(null)} onRefresh={refreshBalances} onSaved={()=>{refreshBalances();setNotice('Cash repayment recorded and confirmed.');}}/>}
  {!allowed?<POSHomeNotice title="Unavailable">An active shop admin account is required.</POSHomeNotice>:loading?<p role="status">Checking business records…</p>:error||!data?<POSHomeNotice title="Balance records unavailable" tone="warning">Refresh to retry. Unavailable is not zero.</POSHomeNotice>:<>
  <p className="text-sm text-muted-foreground">{data.linkedInvoiceCount} issued order-linked invoices excluded from standalone invoice review to prevent counting order copies twice. No combined debt total is calculated.</p>
- <ReviewRows rows={data.invoices} invoice truncated={data.invoiceTruncated} onSelect={actor&&shop?.id?row=>{setNotice('');setSelected({shopId:shop.id,row});}:undefined}/>
+ {token && shop && (!shop.currency || shop.currency==='KES') && actor && !target && <DeniEntry key={'deni:'+shop.id+':'+actor} token={token} shopId={shop.id} businessName={shop.name} onIssued={number=>{refreshBalances();setFilter('all');setQuery('');setNotice('Deni invoice '+number+' issued. Record cash only after receiving it.');}}/>}
+ <div className="flex flex-wrap gap-2">
+  <input type="search" aria-label="Search invoices by name or invoice number" className="min-w-0 flex-1 rounded-lg border bg-background px-3 py-3 text-sm" placeholder="Customer or invoice number" value={query} onChange={e=>setQuery(e.target.value)}/>
+  <select aria-label="Invoice filter" className="rounded-lg border bg-background p-2 text-sm" value={filter} onChange={e=>setFilter(e.target.value)}>
+   <option value="all">All invoices</option><option value="cash">Can record cash</option><option value="partial">Partly paid</option><option value="overdue">Marked overdue</option>
+  </select>
+ </div>
+ <ReviewRows rows={data.invoices.filter(r=>(r.customer+' '+r.number).toLowerCase().includes(query.trim().toLowerCase()) &&
+  (filter==='all'||(filter==='cash'?r.canRecordCash:filter==='partial'?r.paymentStatus==='partial':r.status==='overdue'||r.paymentStatus==='overdue')))} invoice truncated={data.invoiceTruncated} onSelect={actor&&shop?.id?row=>{setNotice('');setSelected({shopId:shop.id,row});}:undefined}/>
  <ReviewRows rows={data.orders} invoice={false} truncated={data.orderTruncated}/>
  <Link href="/orders" className="inline-block text-sm font-semibold text-primary">Open order history</Link>
  </>}
