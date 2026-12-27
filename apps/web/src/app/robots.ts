@@ -30,7 +30,7 @@ export default function robots(): MetadataRoute.Robots {
           '/users',
           '/payments',
           '/api/',
-          '/_next/',
+          '/pos$',
         ],
       },
     ],

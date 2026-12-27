@@ -37,23 +37,16 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     siteName: 'SmartDuka',
-    title: 'SmartDuka | Run Your Shop Smarter',
-    description: 'Sell faster, manage inventory and see your shop performance in one organised point of sale workspace.',
+    title: 'SmartDuka POS for Kenyan Shops | M-Pesa, Stock & Deni',
+    description: 'Run checkout, track stock by the piece and manage Deni invoices with SmartDuka by DTB Technologies. Explore M-Pesa setup, pricing and Kenyan phone support.',
     locale: 'en_KE',
-    url: 'https://www.smartduka.org',
+    images: ['https://www.smartduka.org/brand-icon'],
   },
   twitter: {
-    card: 'summary_large_image',
-    title: 'SmartDuka | Run Your Shop Smarter',
-    description: 'A better retail routine starts with SmartDuka POS and shop management.',
-  },
-  alternates: {
-    canonical: 'https://www.smartduka.org',
-    languages: {
-      en: 'https://www.smartduka.org',
-      'en-KE': 'https://www.smartduka.org',
-      'x-default': 'https://www.smartduka.org',
-    },
+    card: 'summary',
+    images: ['https://www.smartduka.org/brand-icon'],
+    title: 'SmartDuka POS for Kenyan Shops | M-Pesa, Stock & Deni',
+    description: 'Run checkout, track stock by the piece and manage Deni invoices with SmartDuka by DTB Technologies. Explore M-Pesa setup, pricing and Kenyan phone support.',
   },
   robots: {
     index: true,

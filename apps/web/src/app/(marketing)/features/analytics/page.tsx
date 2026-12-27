@@ -20,7 +20,7 @@ import {
 import { BreadcrumbJsonLd } from '@/components/seo';
 
 export const metadata: Metadata = {
-  title: 'Sales Analytics & Reports - Business Intelligence | SmartDuka',
+  title: 'Sales Reports and Daily Shop Totals',
   description: 'Powerful sales analytics and reporting for retail businesses. Track sales trends, profit margins, employee performance, and inventory turnover with real-time dashboards.',
   keywords: [
     'sales analytics',
@@ -37,7 +37,7 @@ export const metadata: Metadata = {
     title: 'Sales Analytics & Reports | SmartDuka',
     description: 'Real-time sales analytics and reporting for smarter business decisions.',
     type: 'website',
-    locale: 'en_US',
+    locale: 'en_KE',
   },
   alternates: {
     canonical: 'https://www.smartduka.org/features/analytics',
@@ -177,6 +177,7 @@ export default function AnalyticsFeaturePage() {
       {/* Dashboard Preview */}
       <section className="py-12 bg-gray-900">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <p className="mb-4 text-gray-200">Example dashboard · Illustrative figures</p>
           <div className="grid md:grid-cols-4 gap-6">
             {[
               { label: 'Today\'s Sales', value: 'KES 45,230', change: '+12%', icon: ShoppingCart },
@@ -275,7 +276,7 @@ export default function AnalyticsFeaturePage() {
               <div className="bg-gray-900 p-6 rounded-2xl">
                 <div className="flex items-center gap-2 mb-6">
                   <div className="w-3 h-3 bg-green-500 rounded-full animate-pulse"></div>
-                  <span className="text-green-400 font-medium">Live Dashboard</span>
+                  <span className="text-green-400 font-medium">Sample dashboard</span>
                 </div>
                 <div className="space-y-4">
                   <div className="h-32 bg-gradient-to-r from-purple-600/20 to-orange-600/20 rounded-lg flex items-end p-4">
@@ -307,7 +308,7 @@ export default function AnalyticsFeaturePage() {
                 Real-Time Updates as You Sell
               </h2>
               <p className="text-lg text-gray-600 mb-6">
-                Your dashboard updates instantly with every sale. No waiting, no refreshing. 
+                Check the last update time and refresh to review the latest recorded sales. 
                 See your business performance as it happens.
               </p>
               <ul className="space-y-3">

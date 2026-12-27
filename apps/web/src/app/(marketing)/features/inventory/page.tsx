@@ -21,7 +21,7 @@ import {
 import { BreadcrumbJsonLd } from '@/components/seo';
 
 export const metadata: Metadata = {
-  title: 'Inventory Management Software - Real-Time Stock Tracking | SmartDuka',
+  title: 'Stock Control and Carton Purchases for Kenyan Shops',
   description: 'Complete inventory management for retail businesses. Real-time stock tracking, low stock alerts, supplier management, multi-branch sync, and detailed reports. Start free!',
   keywords: [
     'inventory management software',
@@ -38,7 +38,7 @@ export const metadata: Metadata = {
     title: 'Inventory Management Software | SmartDuka',
     description: 'Real-time stock tracking with low stock alerts for retail businesses.',
     type: 'website',
-    locale: 'en_US',
+    locale: 'en_KE',
   },
   alternates: {
     canonical: 'https://www.smartduka.org/features/inventory',
@@ -49,12 +49,12 @@ const inventoryFeatures = [
   {
     icon: Package,
     title: 'Real-time Stock Tracking',
-    description: 'Know exactly what you have in stock at any moment. Automatic updates with every sale and purchase.',
+    description: 'Know exactly what you have in stock at any moment. Stock updates as you receive orders and sell products.',
   },
   {
     icon: Bell,
     title: 'Low Stock Alerts',
-    description: 'Get notified when products are running low. Never miss a sale due to stockouts.',
+    description: 'Get notified when products are running low. Review items that need reordering.',
   },
   {
     icon: Tags,
@@ -94,27 +94,9 @@ const inventoryFeatures = [
 ];
 
 const benefits = [
-  {
-    icon: AlertTriangle,
-    title: 'Reduce Stockouts',
-    description: 'Automated alerts ensure you never run out of popular products.',
-    stat: '95%',
-    statLabel: 'Reduction in stockouts',
-  },
-  {
-    icon: TrendingUp,
-    title: 'Increase Sales',
-    description: 'Always have what customers want. No more "sorry, out of stock".',
-    stat: '23%',
-    statLabel: 'Average sales increase',
-  },
-  {
-    icon: RefreshCcw,
-    title: 'Save Time',
-    description: 'Automated tracking eliminates manual stock counts and paperwork.',
-    stat: '10hrs',
-    statLabel: 'Saved per week',
-  },
+  { icon: AlertTriangle, stat: '2 × 24', statLabel: 'Example purchase', description: 'Order two cartons of 24 for a product sold by the piece.' },
+  { icon: TrendingUp, stat: '48', statLabel: 'Pieces received', description: 'Receive the full order to add 48 pieces to your inventory.' },
+  { icon: RefreshCcw, stat: '47', statLabel: 'Pieces remaining', description: 'Starting from zero stock, sell one piece at checkout and 47 remain.' },
 ];
 
 export default function InventoryFeaturePage() {
@@ -171,7 +153,7 @@ export default function InventoryFeaturePage() {
             
             <p className="text-xl text-gray-600 mb-8">
               Track stock in real-time, get low stock alerts, manage suppliers, and sync 
-              inventory across multiple branches. Never lose a sale to stockouts again.
+              inventory across multiple branches. Receive cartons as individual pieces and check low-stock alerts.
             </p>
             
             <div className="flex flex-col sm:flex-row items-center justify-center gap-4">

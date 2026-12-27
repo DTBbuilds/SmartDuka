@@ -1,4 +1,4 @@
-import { OrganizationJsonLd, SoftwareApplicationJsonLd, WebSiteJsonLd, LocalBusinessJsonLd } from '@/components/seo';
+import { OrganizationJsonLd, SoftwareApplicationJsonLd, WebSiteJsonLd } from '@/components/seo';
 
 export default function MarketingLayout({
   children,
@@ -10,7 +10,6 @@ export default function MarketingLayout({
       <OrganizationJsonLd />
       <SoftwareApplicationJsonLd />
       <WebSiteJsonLd />
-      <LocalBusinessJsonLd />
       {children}
     </>
   );

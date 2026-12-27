@@ -1,7 +1,7 @@
 {
-  "name": "SmartDuka – Free POS",
+  "name": "SmartDuka POS",
   "short_name": "SmartDuka",
-  "description": "Free, open source Point of Sale & Inventory Management. No subscriptions, no data collected.",
+  "description": "Point of sale, inventory, Deni invoices and sales reports for retail shops by DTB Technologies.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",
