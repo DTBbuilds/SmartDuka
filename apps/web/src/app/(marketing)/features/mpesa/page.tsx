@@ -18,8 +18,8 @@ import {
 import { BreadcrumbJsonLd } from '@/components/seo';
 
 export const metadata: Metadata = {
-  title: 'M-Pesa POS Integration Kenya - Accept Mobile Payments | SmartDuka',
-  description: 'Accept M-Pesa payments in your POS system with STK push. Instant payment confirmation, automatic reconciliation, and detailed transaction reports for Kenyan businesses.',
+  title: 'M-Pesa STK Push for Kenyan Shops',
+  description: 'Learn how Kenyan shops use SmartDuka to request an M-Pesa STK Push, check payment status and review pending transactions.',
   keywords: [
     'M-Pesa POS integration',
     'M-Pesa payment system Kenya',
@@ -32,7 +32,7 @@ export const metadata: Metadata = {
   ],
   openGraph: {
     title: 'M-Pesa POS Integration Kenya | SmartDuka',
-    description: 'Accept M-Pesa payments with instant STK push confirmation. Built for Kenyan retailers.',
+    description: 'See how SmartDuka handles M-Pesa prompts and payment status.',
     type: 'website',
     locale: 'en_KE',
   },
@@ -49,13 +49,13 @@ const mpesaFeatures = [
   },
   {
     icon: Clock,
-    title: 'Instant Confirmation',
-    description: 'Payment status updates in real-time. Know immediately if payment succeeded or failed.',
+    title: 'Check payment status',
+    description: 'Wait for the result. A prompt on the phone does not confirm payment.',
   },
   {
     icon: RefreshCcw,
-    title: 'Automatic Reconciliation',
-    description: 'All M-Pesa payments automatically matched with sales. No manual reconciliation needed.',
+    title: 'Review payments',
+    description: 'Compare your sales records with M-Pesa transactions when closing the day.',
   },
   {
     icon: Receipt,
@@ -79,8 +79,8 @@ const mpesaFeatures = [
   },
   {
     icon: Shield,
-    title: 'Secure & Compliant',
-    description: 'Fully compliant with Safaricom M-Pesa requirements. Bank-grade security.',
+    title: 'Merchant setup',
+    description: 'Configure your shop’s M-Pesa account before requesting payments.',
   },
 ];
 
@@ -102,8 +102,8 @@ const howItWorks = [
   },
   {
     step: 4,
-    title: 'Instant Confirmation',
-    description: 'Payment confirmed instantly in SmartDuka. Print receipt and complete sale.',
+    title: 'Check payment status',
+    description: 'Confirm the payment status in SmartDuka before completing the sale.',
   },
 ];
 
@@ -157,12 +157,11 @@ export default function MpesaFeaturePage() {
               </div>
               
               <h1 className="text-4xl sm:text-5xl font-bold mb-6">
-                Accept <span className="text-green-200">M-Pesa Payments</span> Instantly
+                Accept <span className="text-green-200">M-Pesa Payments</span>
               </h1>
               
               <p className="text-xl text-green-100 mb-8">
-                Seamless M-Pesa integration with STK push technology. Your customers 
-                pay directly from their phones with instant confirmation in your POS.
+                Set up your shop’s M-Pesa credentials and connect to the internet. Customers approve the STK Push on their own phones.
               </p>
               
               <div className="flex flex-col sm:flex-row gap-4 mb-8">
@@ -188,7 +187,7 @@ export default function MpesaFeaturePage() {
                 </div>
                 <div className="flex items-center gap-2">
                   <CheckCircle className="h-5 w-5" />
-                  No Extra Fees
+                  Requires shop setup
                 </div>
               </div>
             </div>
@@ -199,7 +198,7 @@ export default function MpesaFeaturePage() {
                   <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
                     <Smartphone className="h-8 w-8 text-green-600" />
                   </div>
-                  <h3 className="text-gray-900 font-bold text-lg">M-Pesa Payment</h3>
+                  <h3 className="text-gray-900 font-bold text-lg">Example M-Pesa payment</h3>
                   <p className="text-gray-500 text-sm">Amount: KES 2,500</p>
                 </div>
                 
@@ -295,16 +294,15 @@ export default function MpesaFeaturePage() {
                 Why M-Pesa Integration Matters
               </h2>
               <p className="text-lg text-gray-300 mb-8">
-                M-Pesa is the most popular payment method in Kenya. By accepting M-Pesa 
-                in your POS, you make it easy for customers to pay and increase your sales.
+                Check the status in SmartDuka before releasing goods or sending a second request.
               </p>
               
               <div className="grid sm:grid-cols-2 gap-6">
                 {[
-                  { stat: '95%', label: 'of Kenyans use M-Pesa' },
-                  { stat: '3 sec', label: 'average payment time' },
-                  { stat: '0%', label: 'extra fees' },
-                  { stat: '24/7', label: 'payment availability' },
+                  { stat: 'Sent', label: 'Ask the customer to check their phone' },
+                  { stat: 'Pending', label: 'Wait and check the original request' },
+                  { stat: 'Paid', label: 'Check the amount and complete the sale' },
+                  { stat: 'Failed', label: 'Verify the result before retrying' },
                 ].map((item, index) => (
                   <div key={index} className="bg-gray-800 p-4 rounded-lg">
                     <div className="text-3xl font-bold text-green-400 mb-1">{item.stat}</div>
@@ -316,11 +314,10 @@ export default function MpesaFeaturePage() {
             
             <div className="space-y-4">
               {[
-                'Faster checkout = more sales',
-                'No cash handling = reduced theft',
-                'Automatic records = easier accounting',
-                'Customer convenience = loyalty',
-                'Real-time tracking = better control',
+                'Check the phone number and amount',
+                'Let the customer enter their PIN privately',
+                'Review pending requests before retrying',
+                'Compare receipts with payment records',
               ].map((benefit, index) => (
                 <div key={index} className="flex items-center gap-3 p-4 bg-gray-800 rounded-lg">
                   <CheckCircle className="h-6 w-6 text-green-400 flex-shrink-0" />

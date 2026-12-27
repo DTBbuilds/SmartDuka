@@ -1,110 +1,43 @@
 import Script from 'next/script';
 
-// Organization Schema
-export function OrganizationJsonLd() {
-  const schema = {
-    '@context': 'https://schema.org',
-    '@type': 'Organization',
-    '@id': 'https://www.smartduka.org/#organization',
-    name: 'DTB Technologies',
-    alternateName: ['DTB Tech', 'DTBTech'],
-    description: 'DTB Technologies builds SmartDuka, a free and open source point of sale and inventory management system, free during our introductory period.',
-    url: 'https://www.dtbtech.org',
-    logo: {
-      '@type': 'ImageObject',
-      '@id': 'https://www.smartduka.org/#logo',
-      url: 'https://www.smartduka.org/icons/icon.svg',
-      width: 512,
-      height: 512,
-      caption: 'SmartDuka Logo',
-    },
-    brand: {
-      '@type': 'Brand',
-      name: 'SmartDuka',
-      url: 'https://www.smartduka.org',
-    },
-    sameAs: [
-      'https://www.dtbtech.org',
-      'https://twitter.com/smartduka',
-      'https://facebook.com/smartduka',
-      'https://linkedin.com/company/smartduka',
-    ],
-    contactPoint: {
-      '@type': 'ContactPoint',
-      telephone: '+254-729-983-567',
-      contactType: 'customer service',
-      availableLanguage: ['English', 'Swahili'],
-    },
-    knowsAbout: ['Free Point of Sale Software', 'Open Source POS', 'Inventory Management', 'Retail Technology', 'Free POS Systems'],
-  };
+const site = 'https://www.smartduka.org/';
+const publisher = { '@id': site + '#organization' };
 
-  return (
-    <Script
-      id="organization-jsonld"
-      type="application/ld+json"
-      dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }}
-    />
-  );
+function Entity({ data }: { data: Record<string, unknown> }) {
+  const json = JSON.stringify({ '@context': 'https://schema.org', ...data }).replace(/</g, '\\u003c');
+  return <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: json }} />;
 }
 
-// Software Application Schema
-export function SoftwareApplicationJsonLd() {
-  const schema = {
-    '@context': 'https://schema.org',
-    '@type': 'SoftwareApplication',
-    '@id': 'https://www.smartduka.org/#software',
-    name: 'SmartDuka',
-    alternateName: ['SmartDuka POS', 'Smart Duka', 'SmartDuka Point of Sale', 'SmartDuka Inventory'],
-    description: 'Free, open source point of sale and inventory management software, free during our introductory period. Real-time stock tracking, sales reports, barcode scanning, M-Pesa integration, and multi-store support.',
-    applicationCategory: 'BusinessApplication',
-    applicationSubCategory: 'Point of Sale Software',
-    operatingSystem: 'Web, Android',
-    url: 'https://www.smartduka.org',
-    offers: {
-      '@type': 'Offer',
-      price: '0',
-      priceCurrency: 'KES',
-      availability: 'https://schema.org/InStock',
-      description: 'Free during the SmartDuka introductory period. No payment required now.',
+export function OrganizationJsonLd() {
+  return <Entity data={{
+    '@type': 'Organization', ...publisher,
+    name: 'DTB Technologies', url: 'https://www.dtbtech.org/',
+    brand: { '@type': 'Brand', name: 'SmartDuka', url: site, logo: site + 'brand-icon' },
+    contactPoint: {
+      '@type': 'ContactPoint', contactType: 'SmartDuka customer support',
+      areaServed: 'KE', telephone: '+254727068107', email: 'smartdukainfo@gmail.com',
+      url: site + 'contact',
     },
-    featureList: [
-      'Free Point of Sale (POS) System',
-      'Free Inventory and Stock Management',
-      'Real-time Sales Tracking',
-      'Sales Reports and Analytics',
-      'Barcode Scanner and Camera Integration',
-      'Multi-user and Multi-store Support',
-      'Cloud-based Web POS System',
-      'M-Pesa Payment Integration',
-      'Open Source Software',
-      'Shop Data Isolation',
-    ],
-    screenshot: 'https://www.smartduka.org/screenshots/pos-desktop.svg',
-    softwareVersion: '2.0',
-    downloadUrl: 'https://www.smartduka.org/register-shop',
-    installUrl: 'https://www.smartduka.org/register-shop',
-    author: {
-      '@type': 'Organization',
-      '@id': 'https://www.smartduka.org/#organization',
-    },
-    maintainer: {
-      '@type': 'Organization',
-      '@id': 'https://www.smartduka.org/#organization',
-    },
-    datePublished: '2024-01-01',
-    dateModified: '2026-02-06',
-    inLanguage: 'en',
-    isAccessibleForFree: true,
-    sameAs: 'https://www.smartduka.org',
-  };
+  }} />;
+}
 
-  return (
-    <Script
-      id="software-jsonld"
-      type="application/ld+json"
-      dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }}
-    />
-  );
+export function WebSiteJsonLd() {
+  return <Entity data={{
+    '@type': 'WebSite', '@id': site + '#website', name: 'SmartDuka',
+    alternateName: 'SmartDuka POS', url: site, publisher, inLanguage: 'en-KE',
+  }} />;
+}
+
+export function SoftwareApplicationJsonLd() {
+  return <Entity data={{
+    '@type': 'WebApplication', '@id': site + '#software', name: 'SmartDuka',
+    alternateName: 'SmartDuka POS', applicationCategory: 'BusinessApplication',
+    operatingSystem: 'Web browser', url: site, image: site + 'brand-icon',
+    publisher, provider: publisher,
+    description: 'Retail point of sale and stock management for Kenyan shops by DTB Technologies.',
+    featureList: ['Barcode checkout', 'M-Pesa STK Push for configured shops', 'Carton-to-piece purchases',
+      'Standalone KES Deni invoices and partial cash repayments', 'Sales reports'],
+  }} />;
 }
 
 // FAQ Schema
@@ -203,41 +136,6 @@ export function BreadcrumbJsonLd({ items }: { items: BreadcrumbItem[] }) {
   );
 }
 
-// WebSite Schema with SearchAction
-export function WebSiteJsonLd() {
-  const schema = {
-    '@context': 'https://schema.org',
-    '@type': 'WebSite',
-    '@id': 'https://www.smartduka.org/#website',
-    name: 'SmartDuka',
-    alternateName: ['SmartDuka POS', 'Smart Duka', 'SmartDuka.org'],
-    description: 'Free, open source Point of Sale & Inventory Management Software by DTB Technologies. Free during our introductory period.',
-    url: 'https://www.smartduka.org',
-    publisher: {
-      '@type': 'Organization',
-      '@id': 'https://www.smartduka.org/#organization',
-    },
-    potentialAction: {
-      '@type': 'SearchAction',
-      target: {
-        '@type': 'EntryPoint',
-        urlTemplate: 'https://www.smartduka.org/?q={search_term_string}',
-      },
-      'query-input': 'required name=search_term_string',
-    },
-    inLanguage: 'en',
-  };
-
-  return (
-    <Script
-      id="website-jsonld"
-      type="application/ld+json"
-      dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }}
-    />
-  );
-}
-
-// Local Business Schema for global targeting
 export function WebPageJsonLd({ name, description, url }: { name: string; description: string; url: string }) {
   const schema = {
     '@context': 'https://schema.org',
@@ -261,51 +159,6 @@ export function WebPageJsonLd({ name, description, url }: { name: string; descri
   return (
     <Script
       id="webpage-jsonld"
-      type="application/ld+json"
-      dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }}
-    />
-  );
-}
-
-export function LocalBusinessJsonLd() {
-  const schema = {
-    '@context': 'https://schema.org',
-    '@type': 'SoftwareCompany',
-    '@id': 'https://www.smartduka.org/#company',
-    name: 'DTB Technologies',
-    alternateName: 'SmartDuka',
-    description: 'DTB Technologies builds SmartDuka, a free and open source point of sale and inventory management system, free during our introductory period.',
-    url: 'https://www.smartduka.org',
-    telephone: '+61-450-275-013',
-    email: 'smartdukainfo@gmail.com',
-    address: {
-      '@type': 'PostalAddress',
-      addressLocality: 'Sydney',
-      addressRegion: 'NSW',
-      postalCode: '2000',
-      addressCountry: 'AU',
-    },
-    geo: {
-      '@type': 'GeoCoordinates',
-      latitude: -33.8688,
-      longitude: 151.2093,
-    },
-    areaServed: [
-      { '@type': 'Country', name: 'Australia' },
-      { '@type': 'Country', name: 'Kenya' },
-    ],
-    priceRange: 'Free',
-    openingHoursSpecification: {
-      '@type': 'OpeningHoursSpecification',
-      dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
-      opens: '08:00',
-      closes: '18:00',
-    },
-  };
-
-  return (
-    <Script
-      id="localbusiness-jsonld"
       type="application/ld+json"
       dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }}
     />
@@ -341,7 +194,7 @@ export function ArticleJsonLd({ article }: { article: ArticleProps }) {
       name: 'SmartDuka',
       logo: {
         '@type': 'ImageObject',
-        url: 'https://www.smartduka.org/icons/icon.svg',
+        url: 'https://www.smartduka.org/brand-icon',
       },
     },
     mainEntityOfPage: {

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 
 export const metadata: Metadata = {
-  title: 'SmartDuka Features - POS, Inventory Management & Sales Analytics',
+  title: 'Retail POS Features for Kenyan Shops',
   description: 'Explore SmartDuka features: Fast POS checkout, real-time inventory management, sales analytics, multi-store support, and employee management for retail businesses.',
   keywords: [
     'POS features',
@@ -28,7 +28,7 @@ export const metadata: Metadata = {
     title: 'SmartDuka Features | POS, Inventory & Analytics',
     description: 'Complete feature overview of SmartDuka POS and inventory management system.',
     type: 'website',
-    locale: 'en_US',
+    locale: 'en_KE',
   },
   alternates: {
     canonical: 'https://www.smartduka.org/features',
@@ -53,7 +53,7 @@ const featureCategories = [
   {
     icon: Smartphone,
     title: 'M-Pesa Integration',
-    description: 'Accept M-Pesa payments with STK push and automatic reconciliation.',
+    description: 'Configure M-Pesa STK Push and review the payment status at checkout.',
     href: '/features/mpesa',
     color: 'emerald',
   },
@@ -111,8 +111,7 @@ export default function FeaturesPage() {
             Powerful Features for Your Business
           </h1>
           <p className="text-xl text-gray-600 max-w-3xl mx-auto">
-            SmartDuka combines everything you need to run a successful retail business in Kenya. 
-            From fast checkout to detailed analytics, we&apos;ve got you covered.
+            SmartDuka by DTB Technologies helps Kenyan shops track sales, stock and customer credit. Record Deni outside POS with standalone KES invoices, due dates and partial cash repayments.
           </p>
         </div>
       </section>
@@ -151,7 +150,7 @@ export default function FeaturesPage() {
       <section className="py-20 bg-gray-50">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <h2 className="text-3xl font-bold text-gray-900 text-center mb-12">
-            Plus Many More Features
+            More tools for shop owners
           </h2>
           
           <div className="grid md:grid-cols-3 lg:grid-cols-4 gap-6">
@@ -160,8 +159,8 @@ export default function FeaturesPage() {
               { icon: Store, title: 'Multi-Branch Support' },
               { icon: Package, title: 'Stock Transfers' },
               { icon: BarChart3, title: 'Custom Reports' },
-              { icon: ShoppingCart, title: 'Customer Loyalty' },
-              { icon: Smartphone, title: 'Mobile App' },
+              { icon: ShoppingCart, title: 'Deni invoices' },
+              { icon: Smartphone, title: 'Carton purchasing' },
               { icon: Package, title: 'Supplier Management' },
               { icon: BarChart3, title: 'Profit Tracking' },
             ].map((feature, index) => (

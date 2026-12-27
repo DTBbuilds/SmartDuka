@@ -7,7 +7,7 @@ import { SmartDukaLogo } from '@/components/brand/smartduka-logo';
 import { FAQJsonLd, ProductJsonLd } from '@/components/seo';
 
 export const metadata: Metadata = {
-  title: 'SmartDuka Plans | Start Your Shop at No Cost',
+  title: 'POS Pricing and Introductory Access',
   description: 'Start using SmartDuka for your sales, inventory and receipts at no cost during the introductory period. Explore the proposed Free, Starter and Growth plans.',
   alternates: { canonical: 'https://www.smartduka.org/pricing' },
   openGraph: {

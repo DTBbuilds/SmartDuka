@@ -1,17 +1,20 @@
-'use client';
-
-import { useEffect } from 'react';
+import type { Metadata } from 'next';
+import { HomeSession } from '@/components/home-session';
+import { OrganizationJsonLd, SoftwareApplicationJsonLd, WebSiteJsonLd } from '@/components/seo';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import {
   ArrowRight, BarChart3, CheckCircle2, ChevronRight, Clock3, Headphones,
   Layers3, Package, ReceiptText, ScanLine, ShieldCheck, ShoppingCart,
   Store, TrendingUp, Users,
 } from 'lucide-react';
 import { SmartDukaLogo } from '@/components/brand/smartduka-logo';
-import { CartLoader } from '@/components/ui/cart-loader';
 import { ThemeToggleOutline } from '@/components/theme-toggle';
-import { useAuth } from '@/lib/auth-context';
+
+export const metadata: Metadata = {
+  title: { absolute: 'SmartDuka POS for Kenyan Shops | M-Pesa, Stock & Deni' },
+  description: 'Run checkout, track stock by the piece and manage Deni invoices with SmartDuka by DTB Technologies. Explore M-Pesa setup, pricing and Kenyan phone support.',
+  alternates: { canonical: 'https://www.smartduka.org/' },
+};
 
 const highlights = [
   { icon: ShoppingCart, title: 'Sell with fewer steps', detail: 'Search, scan, build a cart and finish the sale in your POS workspace.' },
@@ -43,7 +46,7 @@ function InterfacePreview() {
             </span>
             <div>
               <p className="text-sm font-extrabold leading-none">Your shop</p>
-              <p className="mt-1 text-[11px] text-slate-500">Point of sale workspace</p>
+              <p className="mt-1 text-[11px] text-slate-500">Example checkout</p>
             </div>
           </div>
           <span className="rounded-full bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700">Ready to sell</span>
@@ -92,20 +95,12 @@ function InterfacePreview() {
 }
 
 export default function Home() {
-  const router = useRouter();
-  const { user, loading, isAuthenticated } = useAuth();
-
-  useEffect(() => {
-    if (loading || !isAuthenticated || !user) return;
-    if (user.role === 'admin') router.replace('/admin');
-    if (user.role === 'cashier') router.replace('/cashier/dashboard');
-    if (user.role === 'super_admin') router.replace('/super-admin');
-  }, [user, loading, isAuthenticated, router]);
-
-  if (loading || (isAuthenticated && user)) return <CartLoader fullScreen title="Opening SmartDuka" description="Preparing your workspace." />;
-
   return (
+    <HomeSession>
     <div className="min-h-screen bg-background text-foreground">
+      <OrganizationJsonLd />
+      <WebSiteJsonLd />
+      <SoftwareApplicationJsonLd />
       <a href="#main" className="sr-only rounded-md bg-background p-3 focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-[70]">
         Skip to main content
       </a>
@@ -134,14 +129,14 @@ export default function Home() {
           <div className="mx-auto grid max-w-7xl items-center gap-10 px-4 sm:px-6 lg:grid-cols-[1.1fr_0.9fr] lg:gap-12 lg:px-8">
             <div className="relative">
               <p className="mb-5 inline-flex items-center gap-2 rounded-full border border-orange-200/80 bg-orange-50 px-3 py-2 text-xs font-bold tracking-wide text-orange-800 dark:border-orange-700/40 dark:bg-orange-900/20 dark:text-orange-200">
-                <Store aria-hidden="true" className="h-4 w-4" /> A smarter way to run your shop
+                <Store aria-hidden="true" className="h-4 w-4" /> SmartDuka by DTB Technologies
               </p>
               <h1 className="max-w-2xl text-[clamp(2.6rem,7vw,4.9rem)] font-extrabold leading-[1.04] tracking-[-0.045em]">
-                Run your shop smarter.
-                <span className="mt-2 block text-orange-600 dark:text-orange-400">Sell faster. Grow with confidence.</span>
+                SmartDuka POS{' '}
+                <span className="mt-2 block text-orange-600 dark:text-orange-400">for Kenyan shops</span>
               </h1>
               <p className="mt-6 max-w-xl text-base leading-relaxed text-muted-foreground sm:text-lg">
-                Bring your sales, stock, staff and daily numbers together in one easy-to-use point of sale workspace. Spend less time juggling records and more time serving customers.
+                Scan products, take cash or configured M-Pesa payments, and check stock from your phone or computer. Track Deni invoices and see what customers still owe.
               </p>
               <div className="mt-8 grid gap-3 sm:flex sm:flex-wrap">
                 <Link href="/register-shop" className="inline-flex min-h-14 w-full items-center justify-center gap-3 rounded-2xl bg-orange-600 px-7 text-base font-bold text-white shadow-lg shadow-orange-600/20 transition-colors hover:bg-orange-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 sm:w-auto">
@@ -168,7 +163,7 @@ export default function Home() {
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="max-w-2xl">
               <p className="mb-3 text-sm font-bold uppercase tracking-[0.16em] text-orange-600">Your daily operations, connected</p>
-              <h2 className="text-3xl font-extrabold tracking-tight sm:text-4xl">Everything starts with a better selling day.</h2>
+              <h2 className="text-3xl font-extrabold tracking-tight sm:text-4xl">Run your shop smarter.</h2>
               <p className="mt-4 text-base leading-relaxed text-muted-foreground">One organised place for the tasks retailers return to every day.</p>
             </div>
             <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -207,6 +202,24 @@ export default function Home() {
               ))}
             </div>
           </div>
+        </section>
+
+        <section aria-labelledby="shop-questions" className="mx-auto max-w-4xl px-4 pt-14 sm:px-6">
+          <h2 id="shop-questions" className="mb-6 text-3xl font-extrabold tracking-tight">Before you choose SmartDuka</h2>
+          {[
+            ['How does M-Pesa work at the counter?', 'Once your shop has configured M-Pesa, the cashier can request an STK Push. The customer enters their PIN on their phone. Check the payment status before completing the sale.', '/features/mpesa', 'See the M-Pesa steps'],
+            ['How do I track Deni?', 'An admin can issue a standalone KES invoice for credit given outside POS. On a KSh 800 invoice, recording KSh 500 received in cash leaves KSh 300 due. Avoid entering the same sale twice.', '/features', 'Explore shop features'],
+            ['Can I buy cartons and sell single items?', 'Yes. For a product sold by the piece, enter the carton count, pieces per carton and purchase cost. Receiving two cartons of 24 adds 48 pieces to stock.', '/features/inventory', 'See inventory tools'],
+            ['What happens if the internet drops?', 'Supported offline sales queue on the device. Reconnect and check the sync status before closing your shift. M-Pesa confirmation requires a connection.', '/features/pos', 'Review checkout options'],
+            ['Does SmartDuka send invoices to KRA?', 'SmartDuka does not submit receipts or Deni invoices to eTIMS. Shop owners handle eTIMS separately.', 'https://etims.kra.go.ke/', 'Visit the KRA portal'],
+            ['Who builds and supports SmartDuka?', 'DTB Technologies develops SmartDuka. Call Kenya support on 0727 068 107 or email smartdukainfo@gmail.com for help with your shop.', '/contact', 'Contact SmartDuka'],
+          ].map(([question,answer,href,label])=>(
+            <details className="border-b border-border py-4" key={question}>
+              <summary className="cursor-pointer font-semibold">{question}</summary>
+              <p className="mt-3 leading-relaxed text-muted-foreground">{answer}</p>
+              <a className="mt-3 inline-block font-semibold text-primary underline underline-offset-4" href={href}>{label}</a>
+            </details>
+          ))}
         </section>
 
         <section id="plans" className="py-16 sm:py-20">
@@ -281,7 +294,7 @@ export default function Home() {
             <div>
               <h3 className="font-bold">Explore</h3>
               <div className="mt-3 flex flex-col gap-3 text-sm text-muted-foreground">
-                <a href="#features" className="hover:text-foreground">Features</a>
+                <a href="/features" className="hover:text-foreground">Features</a>
                 <Link href="/pricing" className="hover:text-foreground">Plans and current terms</Link>
                 <Link href="/login" className="hover:text-foreground">Shop sign in</Link>
                 <Link href="/register-shop" className="hover:text-foreground">Create a shop</Link>
@@ -307,5 +320,6 @@ export default function Home() {
         </div>
       </footer>
     </div>
+    </HomeSession>
   );
 }

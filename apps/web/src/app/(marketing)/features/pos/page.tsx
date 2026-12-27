@@ -22,7 +22,7 @@ import {
 import { BreadcrumbJsonLd } from '@/components/seo';
 
 export const metadata: Metadata = {
-  title: 'POS System - Fast Point of Sale Software | SmartDuka',
+  title: 'Barcode Checkout and Offline Sales in Kenya',
   description: 'SmartDuka POS system for retail businesses. Fast checkout, barcode scanning, multiple payment methods, offline mode, and receipt printing. Start using SmartDuka free today!',
   keywords: [
     'POS system',
@@ -39,7 +39,7 @@ export const metadata: Metadata = {
     title: 'POS System - Fast Point of Sale Software | SmartDuka',
     description: 'Fast, reliable POS system for retail businesses. Barcode scanning, offline mode, multi-payment support.',
     type: 'website',
-    locale: 'en_US',
+    locale: 'en_KE',
   },
   alternates: {
     canonical: 'https://www.smartduka.org/features/pos',
@@ -60,12 +60,12 @@ const posFeatures = [
   {
     icon: Smartphone,
     title: 'M-Pesa Integration',
-    description: 'Accept M-Pesa payments with STK push. Customers pay directly from their phones with instant confirmation.',
+    description: 'Accept M-Pesa payments with STK push. Check the payment status before handing over goods.',
   },
   {
     icon: CreditCard,
     title: 'Multiple Payment Methods',
-    description: 'Accept cash, M-Pesa, cards, and split payments. Flexible options for every customer.',
+    description: 'Take cash or choose a mobile payment method configured by your shop.',
   },
   {
     icon: WifiOff,
@@ -156,7 +156,7 @@ export default function POSFeaturePage() {
             
             <p className="text-xl text-gray-600 mb-8">
               Process sales quickly with barcode scanning, M-Pesa payments, and offline support. 
-              SmartDuka POS works on any device and keeps your business running 24/7.
+              Use your phone or computer and check queued sales after reconnecting.
             </p>
             
             <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
@@ -182,7 +182,7 @@ export default function POSFeaturePage() {
       <section className="py-12 bg-gray-900">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-8">
-            <h2 className="text-xl font-semibold text-white">Works on Any Device</h2>
+            <h2 className="text-xl font-semibold text-white">Choose your checkout device</h2>
           </div>
           <div className="flex flex-wrap justify-center gap-8">
             {deviceSupport.map((device, index) => (
@@ -237,25 +237,25 @@ export default function POSFeaturePage() {
                 Keyboard Shortcuts for Lightning-Fast Checkout
               </h2>
               <p className="text-lg text-gray-600 mb-6">
-                Train your cashiers to use keyboard shortcuts and process sales 50% faster. 
+                Use keyboard shortcuts to keep your hands on the register. 
                 Every second saved means more customers served.
               </p>
               <ul className="space-y-3">
                 <li className="flex items-center gap-3">
                   <kbd className="px-2 py-1 bg-gray-200 rounded text-sm font-mono">F2</kbd>
-                  <span className="text-gray-700">Quick search products</span>
+                  <span className="text-gray-700">Open checkout</span>
                 </li>
                 <li className="flex items-center gap-3">
-                  <kbd className="px-2 py-1 bg-gray-200 rounded text-sm font-mono">F4</kbd>
+                  <kbd className="px-2 py-1 bg-gray-200 rounded text-sm font-mono">F7</kbd>
                   <span className="text-gray-700">Apply discount</span>
                 </li>
                 <li className="flex items-center gap-3">
                   <kbd className="px-2 py-1 bg-gray-200 rounded text-sm font-mono">F8</kbd>
-                  <span className="text-gray-700">Complete sale</span>
+                  <span className="text-gray-700">Sales history</span>
                 </li>
                 <li className="flex items-center gap-3">
-                  <kbd className="px-2 py-1 bg-gray-200 rounded text-sm font-mono">F10</kbd>
-                  <span className="text-gray-700">M-Pesa payment</span>
+                  <kbd className="px-2 py-1 bg-gray-200 rounded text-sm font-mono">F5</kbd>
+                  <span className="text-gray-700">Scan barcode</span>
                 </li>
               </ul>
             </div>
@@ -290,18 +290,17 @@ export default function POSFeaturePage() {
             </div>
             <div className="order-1 lg:order-2">
               <h2 className="text-3xl font-bold text-gray-900 mb-4">
-                Never Miss a Sale - Even Offline
+                What happens when the connection drops?
               </h2>
               <p className="text-lg text-gray-600 mb-6">
-                Internet down? No problem. SmartDuka works offline and automatically 
-                syncs your sales when you&apos;re back online. Your business never stops.
+                Supported offline sales are queued on this device. Reconnect and check that the queue clears before you close your shift.
               </p>
               <ul className="space-y-3">
                 {[
                   'Sales saved locally when offline',
                   'Automatic sync when connection restored',
                   'No duplicate transactions',
-                  'Full functionality without internet',
+                  'M-Pesa confirmation requires a connection',
                 ].map((item, index) => (
                   <li key={index} className="flex items-center gap-3">
                     <CheckCircle className="h-5 w-5 text-green-500" />

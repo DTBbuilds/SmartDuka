@@ -5,6 +5,18 @@ const origin = 'http://127.0.0.1:3000';
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
+    // The public product information must be available before hydration or API access.
+    const publicPage = await browser.newPage({ javaScriptEnabled: false });
+    await publicPage.goto(origin, { waitUntil: 'domcontentloaded' });
+    await publicPage.getByRole('heading', { level: 1, name: 'SmartDuka POS for Kenyan shops' }).waitFor();
+    assert.match(await publicPage.title(), /SmartDuka.*Kenyan Shops/);
+    const entities = await publicPage.locator('script[type="application/ld+json"]').allTextContents();
+    const records = entities.map(value => JSON.parse(value));
+    assert.equal(records.find(x => x['@type'] === 'WebSite')?.name, 'SmartDuka');
+    assert.equal(records.find(x => x['@type'] === 'Organization')?.contactPoint?.telephone, '+254727068107');
+    assert.equal(records.find(x => x['@type'] === 'WebApplication')?.name, 'SmartDuka');
+    await publicPage.close();
+
     for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
       const context = await browser.newContext({ viewport, serviceWorkers: 'block', reducedMotion: viewport.width === 390 ? 'reduce' : 'no-preference' });
       const page = await context.newPage();

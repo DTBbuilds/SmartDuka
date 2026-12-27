@@ -6,6 +6,5 @@ export {
   BreadcrumbJsonLd,
   WebSiteJsonLd,
   WebPageJsonLd,
-  LocalBusinessJsonLd,
   ArticleJsonLd,
 } from './json-ld';
