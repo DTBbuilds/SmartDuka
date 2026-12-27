@@ -132,7 +132,7 @@ export default function Home() {
                 <Store aria-hidden="true" className="h-4 w-4" /> SmartDuka by DTB Technologies
               </p>
               <h1 className="max-w-2xl text-[clamp(2.6rem,7vw,4.9rem)] font-extrabold leading-[1.04] tracking-[-0.045em]">
-                SmartDuka POS
+                SmartDuka POS{' '}
                 <span className="mt-2 block text-orange-600 dark:text-orange-400">for Kenyan shops</span>
               </h1>
               <p className="mt-6 max-w-xl text-base leading-relaxed text-muted-foreground sm:text-lg">
