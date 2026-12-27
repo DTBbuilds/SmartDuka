@@ -16,6 +16,7 @@ interface ShopSelectorProps {
   shops: Array<Shop>;
   selectedShopId: string;
   onShopChange: (shopId: string) => void;
+  managedPreference?: boolean;
   disabled?: boolean;
   label?: string;
   placeholder?: string;
@@ -25,6 +26,7 @@ export function ShopSelector({
   shops,
   selectedShopId,
   onShopChange,
+  managedPreference = false,
   disabled,
   label = 'Select Your Shop',
   placeholder = 'Choose a shop...',
@@ -39,7 +41,7 @@ export function ShopSelector({
 
   // Load last used shop from localStorage
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (managedPreference || typeof window === 'undefined') return;
     
     const saved = localStorage.getItem('smartduka:lastShop');
     if (saved && shops.find(s => s.id === saved)) {
@@ -82,7 +84,7 @@ export function ShopSelector({
   // Save shop selection to localStorage
   const handleShopChange = (shopId: string) => {
     onShopChange(shopId);
-    if (typeof window !== 'undefined') {
+    if (!managedPreference && typeof window !== 'undefined') {
       localStorage.setItem('smartduka:lastShop', shopId);
     }
     setLastUsedShopId(shopId);

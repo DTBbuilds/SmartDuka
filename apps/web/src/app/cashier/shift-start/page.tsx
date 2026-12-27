@@ -53,15 +53,11 @@ function ShiftStartContent() {
 
       const shift = data;
 
-      // Store shift in localStorage
-      localStorage.setItem('smartduka:shift', JSON.stringify(shift));
-
+      // A storage failure cannot undo a confirmed clock-in.
+      try { localStorage.setItem('smartduka:shift', JSON.stringify(shift)); } catch {}
       setSuccess(true);
-
-      // Redirect after 1 second
-      setTimeout(() => {
-        router.push('/cashier/dashboard');
-      }, 1000);
+      const fromPos = new URLSearchParams(window.location.search).get('from') === 'pos';
+      router.replace(fromPos ? '/pos' : '/cashier/dashboard');
     } catch (err: any) {
       setError(err.message || 'Failed to start shift');
     } finally {
@@ -93,7 +89,7 @@ function ShiftStartContent() {
               </div>
               <div>
                 <h3 className="font-semibold text-green-900">Shift Started!</h3>
-                <p className="text-sm text-green-700 mt-1">Redirecting to dashboard...</p>
+                <p className="text-sm text-green-700 mt-1">Opening your workspace…</p>
               </div>
             </div>
           ) : (

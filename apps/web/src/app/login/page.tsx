@@ -15,12 +15,18 @@ import { CashierLoginForm } from '@/components/login-forms/cashier-login';
 import { LoginWorkspaceIntro } from '@/components/login-forms/login-workspace-intro';
 import { safeLoginRedirect } from '@/lib/safe-login-redirect';
 import { ThemeToggleOutline } from '@/components/theme-toggle';
-import { getPreferredShop, getRecentShops, getPreferredRole } from '@/lib/device-memory';
+import { getPreferredShop, getRecentShops, getPreferredRole, setPreferredRole, shouldAutoSelectShop } from '@/lib/device-memory';
 
 export default function LoginPage() {
   // The initial render is stable across SSR/hydration; device role is restored after mount.
+  const [preferredId, setPreferredId] = useState<string>();
   const [role, setRole] = useState<'admin' | 'cashier'>('admin');
   useEffect(() => {
+    try {
+      if (shouldAutoSelectShop()) {
+        setPreferredId(localStorage.getItem('smartduka:lastShop') || getPreferredShop()?.id);
+      }
+    } catch { /* Private browsing can disable storage. */ }
     const savedRole = getPreferredRole();
     if (savedRole === 'admin' || savedRole === 'cashier') setRole(savedRole);
   }, []);
@@ -58,13 +64,13 @@ export default function LoginPage() {
   const logoutReason = searchParams.get('reason');
 
   useEffect(() => {
-    if (authLoading) return;
+    if (authLoading || isLoading || loginSuccess) return;
     
     if (isAuthenticated && user) {
       const redirectTo = safeLoginRedirect(searchParams.get('redirect'), user.role === 'cashier' ? '/pos' : user.role === 'super_admin' ? '/super-admin' : '/admin');
       router.replace(redirectTo);
     }
-  }, [isAuthenticated, user, authLoading, router, searchParams]);
+  }, [isAuthenticated, user, authLoading, isLoading, loginSuccess, router, searchParams]);
 
   // Handle Google OAuth OTP redirect — OAUTH-SEC2: the user/shop
   // details arrive via a one-time exchange ticket (no personal
@@ -332,18 +338,26 @@ export default function LoginPage() {
     return () => clearInterval(timer);
   }, [otpResendCooldown]);
 
+  function rememberWorkspace(shopId: string, role: 'admin' | 'cashier') {
+    try {
+      setPreferredRole(role);
+      if (shouldAutoSelectShop()) localStorage.setItem('smartduka:lastShop', shopId);
+    } catch { /* Preferences must never block sign-in. */ }
+  }
+
   const handleAdminLogin = async (email: string, password: string, shopId: string) => {
     setError('');
     setIsLoading(true);
     try {
       await login(email, password, 'admin', shopId);
+      rememberWorkspace(shopId, 'admin');
       const selectedShop = shops.find(s => s.id === shopId);
       if (selectedShop?.status === 'pending' || selectedShop?.demoMode) {
         enterDemoMode(selectedShop as any);
       }
       setLoginSuccess(true);
       const redirectTo = safeLoginRedirect(searchParams.get('redirect'), '/admin');
-      window.location.href = redirectTo;
+      router.replace(redirectTo);
     } catch (err: any) {
       // Handle email verification requirement
       if (err.requiresEmailVerification) {
@@ -369,6 +383,7 @@ export default function LoginPage() {
     setIsLoading(true);
     try {
       await loginWithPin(pin, shopId);
+      rememberWorkspace(shopId, 'cashier');
       const selectedShop = shops.find(s => s.id === shopId);
       if (selectedShop?.status === 'pending' || selectedShop?.demoMode) {
         // Pass the shop directly since state might not be updated yet
@@ -377,8 +392,7 @@ export default function LoginPage() {
       // Mark login as successful and redirect immediately
       setLoginSuccess(true);
       const redirectTo = safeLoginRedirect(searchParams.get('redirect'), '/pos');
-      // Use window.location for more reliable redirect after state changes
-      window.location.href = redirectTo;
+      router.replace(redirectTo);
     } catch (err: any) {
       const errorInfo = getLoginErrorMessage(err.message || 'Login failed', 'cashier');
       setError(`${errorInfo.title}: ${errorInfo.message}`);
@@ -597,7 +611,7 @@ export default function LoginPage() {
                 {role === 'cashier' ? 'Ready for your shift?' : 'Welcome back to your shop'}
               </CardTitle>
               <CardDescription className="text-sm leading-relaxed">
-                {role === 'cashier' ? 'Choose your shop and enter your staff PIN to access the POS.' : 'Choose your shop and sign in to manage the day’s business.'}
+                {role === 'cashier' ? 'Check your shop and enter your staff PIN.' : 'Choose your shop and sign in to manage the day’s business.'}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-5">
@@ -638,12 +652,12 @@ export default function LoginPage() {
               <section aria-labelledby="login-role-label" className="space-y-2">
                 <p id="login-role-label" className="text-sm font-semibold text-foreground">Sign in as</p>
                 <div role="group" aria-labelledby="login-role-label" className="flex w-full gap-1 rounded-xl bg-muted p-1">
-                  <button type="button" aria-pressed={role === 'admin'}
+                  <button type="button" disabled={isLoading} aria-pressed={role === 'admin'}
                     onClick={() => { setRole('admin'); setError(''); }}
                     className={`flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${role === 'admin' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-                    <UserRound aria-hidden="true" className="h-4 w-4" /> Shop owner
+                    <UserRound aria-hidden="true" className="h-4 w-4" /> Owner / Admin
                   </button>
-                  <button type="button" aria-pressed={role === 'cashier'}
+                  <button type="button" disabled={isLoading} aria-pressed={role === 'cashier'}
                     onClick={() => { setRole('cashier'); setError(''); }}
                     className={`flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${role === 'cashier' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
                     <ScanLine aria-hidden="true" className="h-4 w-4" /> Cashier
@@ -657,15 +671,16 @@ export default function LoginPage() {
                   shops={shops} 
                   onSubmit={handleAdminLogin} 
                   isLoading={isLoading}
-                  preferredShopId={getPreferredShop()?.id}
+                  preferredShopId={preferredId}
                   recentShops={getRecentShops()}
                 />
               ) : (
-                <CashierLoginForm 
+                <CashierLoginForm
+                  googleConfigured={googleConfigured}
                   shops={shops} 
                   onSubmit={handleCashierLogin} 
                   isLoading={isLoading}
-                  preferredShopId={getPreferredShop()?.id}
+                  preferredShopId={preferredId}
                   recentShops={getRecentShops()}
                 />
               )}
