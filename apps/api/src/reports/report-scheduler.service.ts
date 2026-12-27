@@ -15,6 +15,10 @@ import { Shop } from '../shops/schemas/shop.schema';
 import { OwnerEmailActionsService } from './owner-email-actions.service';
 import { ReplenishmentReviewService } from '../reorder/replenishment-review.service';
 import { NotFoundException } from '@nestjs/common';
+import { ProfitEvidenceService } from '../financial/profit-evidence.service';
+import { CashbookService } from '../financial/cashbook.service';
+import { digestFinancialEvidence } from './digest-financial-evidence';
+import { CURRENCIES } from '../common/currency';
 
 /**
  * EMAIL-REPORTS-CORE1 (Phase D) — DURABLE, IDEMPOTENT REPORT SCHEDULER.
@@ -63,6 +67,8 @@ export class ReportSchedulerService implements OnModuleInit {
     private readonly emailService: EmailService,
     @Optional() private readonly ownerActions?: OwnerEmailActionsService,
     @Optional() private readonly replenishment?: ReplenishmentReviewService,
+    @Optional() private readonly profitEvidence?: ProfitEvidenceService,
+    @Optional() private readonly cashbook?: CashbookService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -453,7 +459,7 @@ export class ReportSchedulerService implements OnModuleInit {
                 collectedPayments: metrics.collectedPayments, outstanding: metrics.outstanding,
                 refunds: metrics.refunds, tax: metrics.tax, discounts: metrics.discounts,
                 orders: metrics.orders, itemsSold: metrics.itemsSold, averageOrderValue: metrics.averageOrderValue,
-                profitability: metrics.profitability, previousPeriod: metrics.previousPeriod,
+                profitability: metrics.profitability, financialEvidence: metrics.financialEvidence, previousPeriod: metrics.previousPeriod,
                 paymentMethods: metrics.paymentMethods, topProducts: metrics.topProducts,
                 lowStock: metrics.lowStock, inventoryNote: metrics.inventoryNote, insights: metrics.insights,
               },
@@ -501,8 +507,8 @@ export class ReportSchedulerService implements OnModuleInit {
     // UTC instants).
     const orders = await this.reportsService.factsForRange(shopId, run.periodStart, run.periodEnd);
     // Never collapse mixed currency sales into a single shop currency.
-    if (orders.currencies.size > 1) throw new Error('Mixed or ambiguous sale currencies; digest requires review');
-    base.profitability = orders.profitability;
+    if (orders.currencies.size > 1 || (orders.orders > 0 && (orders.currencies.size !== 1 || [...orders.currencies.keys()].some(k=>!Object.prototype.hasOwnProperty.call(CURRENCIES,k))))) throw new Error('Mixed or ambiguous sale currencies; digest requires review');
+    // Profit figures come only from the dedicated financial evidence service.
     base.billedRevenue = orders.billedRevenue;
     base.collectedPayments = orders.collectedPayments;
     base.outstanding = Math.round((orders.billedRevenue - orders.collectedPayments) * 100) / 100;
@@ -520,6 +526,13 @@ export class ReportSchedulerService implements OnModuleInit {
       .sort((a, b) => b.revenue - a.revenue)
       .slice(0, 10);
     base.currency = (Array.from(orders.currencies.entries()).filter(([c]) => c !== '(unlabelled)').sort((a, b) => b[1] - a[1])[0]?.[0]) || shop.currency;
+
+    const [profit,movements]=await Promise.all([
+      this.profitEvidence?.readPeriod(shopId,run.periodStart,run.periodEnd).catch(()=>null)??Promise.resolve(null),
+      this.cashbook?.readPeriod(shopId,run.periodStart,run.periodEnd).catch(()=>null)??Promise.resolve(null),
+    ]);
+    base.financialEvidence=digestFinancialEvidence(base.currency,base.orders,profit,movements);
+    base.profitability={costOfGoodsSold:base.financialEvidence.costOfGoodsSold,grossProfit:base.financialEvidence.grossProfit,grossMargin:base.financialEvidence.grossMargin,reason:base.financialEvidence.reason,costedLines:orders.profitability?.costedLines??0,totalLines:orders.profitability?.totalLines??0};
 
     // Previous comparable period for the change indicator.
     const span = run.periodEnd.getTime() - run.periodStart.getTime();
