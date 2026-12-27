@@ -1,10 +1,10 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Button, Input } from '@smartduka/ui';
 import { ShopSelector } from '../shop-selector';
 import { Lock, Loader2, ArrowRight, Star, Clock, Sparkles, AlertTriangle } from 'lucide-react';
-import { getPreferredShop, type RecentShop } from '@/lib/device-memory';
+import { type RecentShop } from '@/lib/device-memory';
 import { config } from '@/lib/config';
 import { resolveCashierShopChoice } from '@/lib/login-workspace-state';
 
@@ -21,6 +21,7 @@ interface CashierLoginFormProps {
   shops: Shop[];
   onSubmit: (pin: string, shopId: string) => Promise<void>;
   isLoading?: boolean;
+  googleConfigured?: boolean;
   preferredShopId?: string;
   recentShops?: RecentShop[];
 }
@@ -29,25 +30,15 @@ export function CashierLoginForm({
   shops,
   onSubmit,
   isLoading = false,
+  googleConfigured = false,
   preferredShopId,
 }: CashierLoginFormProps) {
-  const [initialChoice] = useState(() =>
-    resolveCashierShopChoice(shops, preferredShopId, getPreferredShop()?.id),
-  );
-  const [shopId, setShopId] = useState(initialChoice.shopId);
+  const [selection, setSelection] = useState<{ shopId: string; step: 'shop' | 'pin' } | null>(null);
+  const remembered = resolveCashierShopChoice(shops, preferredShopId, undefined);
+  const { shopId, step } = selection ?? (remembered.step === 'pin' ? remembered : { shopId: '', step: 'shop' });
+  const setStep = (next: 'shop' | 'pin') => setSelection({ shopId, step: next });
   const [pin, setPin] = useState('');
   const [validationError, setValidationError] = useState('');
-  const [googleConfigured, setGoogleConfigured] = useState(false);
-
-  // Check if Google OAuth is configured
-  useEffect(() => {
-    fetch(`${config.apiUrl}/auth/google/status`)
-      .then(res => res.json())
-      .then(data => setGoogleConfigured(!!data?.configured))
-      .catch(() => setGoogleConfigured(false));
-  }, []);
-  
-  const [step, setStep] = useState<'shop' | 'pin'>(initialChoice.step);
   const hasPreferredShop = !!shopId && shops.some(shop => shop.id === shopId) && step === 'pin';
 
   const handlePinChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -117,7 +108,7 @@ export function CashierLoginForm({
           </div>
           <button
             type="button"
-            onClick={() => setStep('shop')}
+            onClick={() => { setPin(''); setStep('shop'); }}
             className="min-h-11 rounded-lg px-2 text-sm font-semibold text-primary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
           >
             Change
@@ -127,15 +118,14 @@ export function CashierLoginForm({
 
       {/* Step 1: Shop Selection */}
       <div className={step === 'pin' ? 'hidden' : ''}>
-        <ShopSelector
+        <ShopSelector managedPreference
           shops={shops}
           selectedShopId={shopId}
           onShopChange={(id) => {
             // Keep a prior shop's PIN out of the next shop's sign-in attempt.
             setPin('');
             setValidationError('');
-            setShopId(id);
-            if (id) setStep('pin');
+            setSelection({ shopId: id, step: id ? 'pin' : 'shop' });
           }}
           disabled={isLoading}
           label="1. Choose your shop"
@@ -172,6 +162,8 @@ export function CashierLoginForm({
               </div>
               <Input
                 id="pin"
+                autoFocus
+                enterKeyHint="go"
                 type="password"
                 inputMode="numeric"
                 pattern="[0-9]*"
@@ -211,7 +203,7 @@ export function CashierLoginForm({
           {/* Back to shop selection */}
           <button
             type="button"
-            onClick={() => setStep('shop')}
+            onClick={() => { setPin(''); setStep('shop'); }}
             className="min-h-11 w-full rounded-lg text-center text-sm font-semibold text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
           >
             ← Change shop
