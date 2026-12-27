@@ -26,7 +26,16 @@ export class CashbookService{
   if(!shop||shop.status!=='active')throw new ForbiddenException('Active shop required');
   const timezone=shopTimezone(shop as {timezone?:string;country?:string}),today=localYmd(new Date(),timezone),day=date??today;
   try{if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day)||day>today)throw new Error();addCalendarDays(day,0);}catch{throw new BadRequestException('Invalid cashbook date');}
-  const {start,end}=shopDayRangeUtc(day,timezone),range={$gte:start,$lt:end};
+  const {start,end}=shopDayRangeUtc(day,timezone);
+  return {date:day,today,timezone,scope:'shop',asOf:new Date().toISOString(),sources:await this.readPeriod(shopId,start,end)};
+ }
+ /** Same evidence and bounded source caps as the daily cashbook; no inferred balance. */
+ async readPeriod(shopId:string,start:Date,end:Date){
+  const tenant=requireShopObjectId(shopId);
+  if(!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||end<=start||end.getTime()-start.getTime()>32*86400000)throw new BadRequestException('Invalid cashbook period');
+  const active=await this.shops.findOne({_id:tenant,status:'active'}).select('_id').lean().exec();
+  if(!active)throw new ForbiddenException('Active shop required');
+  const range={$gte:start,$lt:end};
   const source=async(name:CashbookSource,read:()=>Promise<{rows:CashbookEntry[];limited:boolean}>)=>{
    try{
     const {rows,limited}=await read();
@@ -86,6 +95,6 @@ export class CashbookService{
     return {rows,limited:docs.length>LIMIT};
    }),
   ]);
-  return {date:day,today,timezone,scope:'shop',asOf:new Date().toISOString(),sources};
+  return sources;
  }
 }
