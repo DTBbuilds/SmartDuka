@@ -15,11 +15,11 @@ import { useAuth } from '@/lib/auth-context';
 
 const highlights = [
   { icon: ShoppingCart, title: 'Sell with fewer steps', detail: 'Search, scan, build a cart and finish the sale in your POS workspace.' },
-  { icon: Package, title: 'Know what is in stock', detail: 'Organise your products, adjust inventory and catch low-stock items.' },
+  { icon: Package, title: 'Buy cartons, sell pieces', detail: 'Order two cartons of 24 and receive 48 individual units. Sell one piece at a time and track what’s left.' },
   { icon: BarChart3, title: 'Understand each day', detail: 'See orders, sales performance and the activity behind your numbers.' },
   { icon: Users, title: 'Give your team a clear role', detail: 'Set up cashier access and keep the selling experience focused.' },
   { icon: ReceiptText, title: 'Keep a usable sales history', detail: 'Find order details and receipts when a customer needs help.' },
-  { icon: Store, title: 'Grow beyond one counter', detail: 'Manage your shop today and explore more advanced operations as you grow.' },
+  { icon: Store, title: 'Manage Deni in KES', detail: 'Record credit given outside the till, find invoices by customer name and track partial cash repayments. Each invoice keeps its own payment history.' },
 ];
 
 const dailyFlow = [
@@ -292,6 +292,9 @@ export default function Home() {
               <div className="mt-3 flex flex-col gap-3 text-sm text-muted-foreground">
                 <a href="mailto:smartdukainfo@gmail.com" className="inline-flex items-center gap-2 hover:text-foreground"><Headphones aria-hidden="true" className="h-4 w-4" /> smartdukainfo@gmail.com</a>
                 <Link href="/support" className="hover:text-foreground">Help and support</Link>
+                <a className="hover:text-foreground" href="tel:+254727068107">Kenya support · 0727 068 107</a>
+                <p className="text-sm text-muted-foreground">Shop owners handle eTIMS separately. SmartDuka receipts and Deni invoices are not submitted to KRA.</p>
+                <a href="https://etims.kra.go.ke/" className="hover:text-foreground">KRA eTIMS portal</a>
                 <Link href="/privacy" className="hover:text-foreground">Privacy policy</Link>
                 <Link href="/terms" className="hover:text-foreground">Terms of service</Link>
               </div>
