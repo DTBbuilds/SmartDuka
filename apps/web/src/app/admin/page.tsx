@@ -38,7 +38,14 @@ type PaymentPause = {
 };
 
 function AdminDashboardContent() {
-  const { user, shop, token, isDemoMode } = useAuth();
+  const { user, shop: profile, token, isDemoMode } = useAuth();
+  // Restored shop profiles may have Mongo's _id instead of id. Never mix
+  // records from a stale profile with a different authenticated shop.
+  const ids = [user?.shopId, profile?.id, profile && '_id' in profile ? profile._id : undefined]
+    .filter((id): id is string => typeof id === 'string' && !!id.trim())
+    .map(id => id.trim());
+  const shopId = new Set(ids).size === 1 ? ids[0] : '';
+  const shop = profile && { ...profile, id: shopId };
   const { currentBranch, branches, loading: branchesLoading, error: branchesError, refreshBranches } = useBranch();
   const branchSelectionRequired = useBranchSelectionRequired();
   const [branchModalOpen, setBranchModalOpen] = useState(false);
@@ -113,7 +120,7 @@ function AdminDashboardContent() {
     setLastUpdated(null);
     setPaymentPause(null);
     if (!token || !shop?.id || isDemoMode || !isOnline) {
-      setSalesError(!isOnline ? 'unavailable' : null);
+      setSalesError(!isOnline ? 'unavailable' : isDemoMode ? null : 'session');
       setInventoryError(!isOnline);
       setSales(null);
       setInventory(null);
@@ -127,10 +134,11 @@ function AdminDashboardContent() {
     const api = config.apiUrl;
     setSales(null);
     setInventory(null);
-    setSalesError(null);
+    setSalesError(!branchesLoading && !reportingScopeReady && branchesError ? 'scope' : null);
     setInventoryError(false);
     setInventoryLoading(true);
 
+    setLastUpdated(null);
     setSalesLoading(reportingScopeReady || branchesLoading);
     if (reportingScopeReady) {
       void readDashboardJson(
@@ -170,7 +178,7 @@ function AdminDashboardContent() {
       .catch(() => { if (!signal.aborted) setPaymentPause(null); });
 
     return () => controller.abort();
-  }, [token, shop?.id, branchId, refreshKey, isDemoMode, isOnline, branchesLoading, reportingScopeReady]);
+  }, [token, shop?.id, branchId, refreshKey, isDemoMode, isOnline, branchesLoading, reportingScopeReady, branchesError]);
 
   const productCount = inventory?.totalProducts;
   const isNewShop = shouldShowFirstProductOnboarding(productCount ?? null);
@@ -243,7 +251,7 @@ function AdminDashboardContent() {
           </div>
           <p className="mb-3 text-xs text-muted-foreground">{sales ? sales.date + ' · ' + sales.timezone : 'Shop-local business day'} · {currentBranch?.name || 'All branches'}. Figures reflect orders created today, not all payment events occurring today.</p>
           {salesError && <div className="mb-3"><POSHomeNotice title="Today’s figures couldn’t load" tone="warning">
-            {salesError === 'session' ? 'Your session needs to be refreshed. Sign out and sign in again if Retry doesn’t restore the figures.' :
+            {salesError === 'session' ? 'We couldn’t verify your shop session. Sign out and sign back in if Retry doesn’t restore the figures.' :
               salesError === 'scope' ? 'Your session could not access this shop or branch. Check the selected branch and try again.' :
               'Retry data to check the sales records. Dashes mean unavailable, not zero.'}
           </POSHomeNotice></div>}
