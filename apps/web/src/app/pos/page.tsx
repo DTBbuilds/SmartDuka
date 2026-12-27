@@ -2211,7 +2211,7 @@ function POSContent() {
   /> : null;
 
   return (
-    <main className="bg-background flex flex-col min-h-screen lg:min-h-0 lg:h-[calc(100dvh-var(--admin-top,0px))]">
+    <main data-register={isCheckingOut ? "processing" : cartItems.length ? "cart" : "empty"} className="bg-background flex flex-col min-h-screen lg:min-h-0 lg:h-[calc(100dvh-var(--admin-top,0px))]">
 
       
       {/* Quantity Pad Modal */}

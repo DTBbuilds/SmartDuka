@@ -167,3 +167,19 @@
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
 }
+
+
+/* One shared height keeps the last row and the checkout summary above the dock. */
+@media (max-width: 1023px) {
+  .workspace-with-dock {
+    --dock-space: calc(4rem + env(safe-area-inset-bottom, 0px));
+    padding-bottom: var(--dock-space);
+  }
+  .workspace-dock {
+    height: var(--dock-space, calc(4rem + env(safe-area-inset-bottom, 0px)));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  html:has(.workspace-dock) { scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px)); }
+  .workspace-with-dock #workspace-menu { bottom: var(--dock-space); }
+}
+@media print { .workspace-dock { display: none !important; } }

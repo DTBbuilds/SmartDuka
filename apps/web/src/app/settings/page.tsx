@@ -7,7 +7,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useRefreshEvent } from '@/lib/refresh-events';
 import { config } from "@/lib/config";
 import { CartLoader } from '@/components/ui/cart-loader';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle, Tabs, TabsContent, TabsList, TabsTrigger, Input, Label, Button, Textarea, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@smartduka/ui";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label, Button, Textarea } from "@smartduka/ui";
 import { Switch } from "@/components/ui/switch";
 import { Store, User, Lock, Settings as SettingsIcon, ShieldAlert, CreditCard, Crown, TrendingUp, Users, Package, Receipt, AlertCircle, Check, Clock, X, Phone, Smartphone, ChevronRight, ChevronLeft, Menu, FileText, Calendar, CreditCard as CardIcon, CheckCircle2, XCircle, ArrowRight, Info, Shield, Zap, Eye, Download, RefreshCw, ExternalLink, Copy, Banknote, Loader2, Keyboard } from "lucide-react";
 import { TableSkeleton } from "@/components/shared/loading-skeleton";
@@ -26,22 +26,18 @@ import { ReportPreferencesSettings } from "@/components/settings/report-preferen
 
 import { PosReceiptSettings } from "@/components/settings/pos-receipt-settings";
 
+function SettingsPanel({active, value, children}:{active:string; value:string; children:React.ReactNode}) {
+  return active === value ? <section aria-labelledby="current-settings-heading" className="min-w-0">{children}</section> : null;
+}
+
 export default function SettingsPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, shop, token, loading, updateShop } = useAuth();
 
-  // Get initial tab from URL query parameter
-  const initialTab = searchParams.get('tab') || 'shop';
-  const [activeTab, setActiveTab] = useState(initialTab);
-
-  // Update active tab when URL params change (e.g., from redirect)
-  useEffect(() => {
-    const tabFromUrl = searchParams.get('tab');
-    if (tabFromUrl && tabFromUrl !== activeTab) {
-      setActiveTab(tabFromUrl);
-    }
-  }, [searchParams]);
+  const [sectionSearch, setSectionSearch] = useState('');
+  const requestedTab = searchParams.get('tab');
+  const receiptShopId = shop?.id || (shop && '_id' in shop && typeof shop._id === 'string' ? shop._id : user?.shopId);
 
   // Settings navigation items - M-Pesa only for KES shops
   const airtelShopId = airtelShopScope(user?.shopId, shop);
@@ -61,6 +57,37 @@ export default function SettingsPage() {
     { id: 'reports', label: 'Reports', icon: FileText, description: 'Business report emails' },
   ];
 
+  const groups = [
+    {name:'Shop & sales', ids:['shop','receipts','shortcuts']},
+    {name:'Payments', ids:['mpesa','airtel','stripe']},
+    {name:'Business', ids:['reports','subscription']},
+    {name:'Account', ids:['profile','security']},
+  ];
+  const query = sectionSearch.trim().toLowerCase();
+  const visibleGroups = groups.map(group=>({
+    name: group.name,
+    items: settingsNavItems.filter(item=>group.ids.includes(item.id) &&
+      (group.name+' '+item.label+' '+item.description).toLowerCase().includes(query))
+  })).filter(group=>group.items.length);
+  const selected = settingsNavItems.find(item=>item.id===requestedTab);
+  const activeTab = selected?.id ?? 'shop';
+  const detail = Boolean(selected);
+  function setActiveTab(id:string) {
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete('autoOpen');
+    params.delete('action');
+    if (id) params.set('tab', id); else params.delete('tab');
+    const url = '/settings' + (params.size ? '?'+params.toString() : '');
+    if (!id && window.history.state?.fromSettingsIndex) {
+      window.history.back();
+      return;
+    }
+    if (id) window.history.pushState({fromSettingsIndex:!detail},'',url);
+    else window.history.replaceState({},'',url);
+    window.scrollTo({top:0,behavior:'instant'});
+  }
+
+
   // Role-based access control - only admin can access settings
   const isAdmin = user?.role === 'admin';
   const isCashier = user?.role === 'cashier';
@@ -68,6 +95,8 @@ export default function SettingsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  useEffect(()=>{ setMessage(null); },[requestedTab]);
 
   // Shop settings
   const [shopData, setShopData] = useState({
@@ -424,76 +453,39 @@ export default function SettingsPage() {
         </div>
       )}
 
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-        {/* Mobile: one section picker, not a second competing icon grid. */}
-        <div className="md:hidden space-y-2">
-          <label id="mobile-settings-section-label" className="block text-sm font-semibold text-foreground">
-            Settings section
+      {requestedTab && !selected && <p role="status" className="mb-4 rounded-xl border p-3 text-sm">This section is unavailable for your shop. Choose another section below.</p>}
+      <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[16rem_minmax(0,1fr)]">
+        <nav aria-label="Settings sections" className={detail ? 'hidden lg:block' : 'block'}>
+          <label className="block">
+            <span className="sr-only">Search settings</span>
+            <input type="search" placeholder="Search settings" value={sectionSearch} onChange={e=>setSectionSearch(e.target.value)}
+              className="min-h-12 w-full rounded-xl border bg-muted/40 px-4 text-base focus-visible:outline-primary" />
           </label>
-          <Select value={activeTab} onValueChange={setActiveTab}>
-            <SelectTrigger
-              aria-labelledby="mobile-settings-section-label"
-              className="w-full min-h-14 h-auto px-3 py-2 text-left"
-            >
-              <SelectValue>
-                {(() => {
-                  const item = settingsNavItems.find((entry) => entry.id === activeTab);
-                  if (!item) return 'Choose a section';
-                  const Icon = item.icon;
-                  return (
-                    <span className="flex min-w-0 items-center gap-3">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                        <Icon aria-hidden="true" className="h-5 w-5" />
-                      </span>
-                      <span className="min-w-0 text-left">
-                        <span className="block truncate text-sm font-semibold">{item.label}</span>
-                        <span className="block truncate text-xs text-muted-foreground">{item.description}</span>
-                      </span>
-                    </span>
-                  );
-                })()}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent className="max-h-[65dvh]">
-              {settingsNavItems.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <SelectItem key={item.id} value={item.id} className="py-3 data-[state=checked]:text-primary-foreground">
-                    <span className="flex items-center gap-3">
-                      <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
-                      <span className="min-w-0">
-                        <span className="block text-sm font-semibold">{item.label}</span>
-                        <span className="block text-xs text-current opacity-75">{item.description}</span>
-                      </span>
-                    </span>
-                  </SelectItem>
-                );
-              })}
-            </SelectContent>
-          </Select>
-          <p className="text-xs text-muted-foreground">
-            Choose a section to manage your shop, account or payment preferences.
-          </p>
-        </div>
-
-        {/* Desktop Navigation - Horizontal Tabs */}
-        <TabsList className="hidden md:flex flex-wrap h-auto p-1 bg-muted/50">
-          {settingsNavItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <TabsTrigger
-                key={item.id}
-                value={item.id}
-                className="flex items-center gap-2 px-4 py-2.5 data-[state=active]:bg-background data-[state=active]:shadow-sm"
-              >
-                <Icon className="h-4 w-4" />
-                <span>{item.label}</span>
-              </TabsTrigger>
-            );
-          })}
-        </TabsList>
-
-        <TabsContent value="shop">
+          {visibleGroups.length===0 && <p className="py-6 text-sm text-muted-foreground" role="status">No settings found. Try another name.</p>}
+          {visibleGroups.map(group=><div key={group.name} className="mt-5">
+            <h2 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">{group.name}</h2>
+            <div className="divide-y overflow-hidden rounded-2xl border bg-card">
+              {group.items.map(({id,icon:Icon,label,description})=><button key={id} type="button" disabled={isSaving}
+                aria-current={selected?.id===id?'page':undefined}
+                onClick={()=>setActiveTab(id)}
+                className={'flex w-full items-center gap-3 p-3 text-left hover:bg-muted focus-visible:outline-offset-[-3px] focus-visible:outline-primary '+
+                  (activeTab===id?'lg:bg-primary/10':'')}>
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-orange-700 dark:text-orange-300">
+                  <Icon className="h-[18px] w-[18px]" aria-hidden="true"/>
+                </span>
+                <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{label}</span>
+                  <span className="block text-xs leading-5 text-muted-foreground">{description}</span></span>
+                <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground"/>
+              </button>)}
+            </div>
+          </div>)}
+        </nav>
+        <div className={detail ? 'min-w-0' : 'hidden min-w-0 lg:block'}>
+          <button type="button" className="mb-3 inline-flex min-h-11 items-center gap-1 rounded-lg pr-3 text-sm font-semibold lg:hidden" onClick={()=>setActiveTab('')}>
+            <ChevronLeft aria-hidden="true" className="h-4 w-4"/>All settings
+          </button>
+          <h2 id="current-settings-heading" className="sr-only">{selected?.label ?? 'Shop Settings'}</h2>
+        <SettingsPanel active={activeTab} value="shop">
           <Card>
             <CardHeader>
               <CardTitle>Shop Information</CardTitle>
@@ -600,22 +592,22 @@ export default function SettingsPage() {
               </div>
             </CardContent>
           </Card>
-        </TabsContent>
+        </SettingsPanel>
 
-        {shop?.id && (
-          <TabsContent value="receipts">
-            <PosReceiptSettings key={shop.id} shopId={shop.id} name={shopData.name || shop.name}
+        <SettingsPanel active={activeTab} value="receipts">
+          {shop && receiptShopId && receiptShopId === user?.shopId ? (
+            <PosReceiptSettings key={receiptShopId} shopId={receiptShopId} name={shopData.name || shop.name}
               address={shopData.address} phone={shopData.phone} email={shopData.email} currency={shop.currency} />
-          </TabsContent>
-        )}
+          ) : <p role="alert">Sign in to your shop again to load receipt settings.</p>}
+        </SettingsPanel>
 
         {isKes && (
-        <TabsContent value="mpesa">
+        <SettingsPanel active={activeTab} value="mpesa">
           <MpesaSettings token={token || ''} onMessage={setMessage} />
-        </TabsContent>
+        </SettingsPanel>
         )}
 
-        <TabsContent value="airtel">
+        <SettingsPanel active={activeTab} value="airtel">
           {isKes && airtelShopId && token && user?.role === 'admin' ? (
             <AirtelTillSettings key={airtelShopId} shopId={airtelShopId} token={token} />
           ) : (
@@ -627,20 +619,20 @@ export default function SettingsPage() {
               <Button variant="outline" onClick={() => setActiveTab('shop')}>View shop settings</Button>
             </CardContent></Card>
           )}
-        </TabsContent>
+        </SettingsPanel>
 
-        <TabsContent value="stripe">
+        <SettingsPanel active={activeTab} value="stripe">
           <StripeConnectSettings
             token={token || ''}
             onMessage={setMessage}
           />
-        </TabsContent>
+        </SettingsPanel>
 
-        <TabsContent value="subscription">
+        <SettingsPanel active={activeTab} value="subscription">
           <SubscriptionSettingsTab />
-        </TabsContent>
+        </SettingsPanel>
 
-        <TabsContent value="profile">
+        <SettingsPanel active={activeTab} value="profile">
           <ProfileSettings
             initialData={{
               name: profileData.name,
@@ -657,9 +649,9 @@ export default function SettingsPage() {
             }}
             isSaving={isSaving}
           />
-        </TabsContent>
+        </SettingsPanel>
 
-        <TabsContent value="security">
+        <SettingsPanel active={activeTab} value="security">
           <SecuritySettings
             userEmail={user?.email || ''}
             onPasswordChange={async ({ currentPassword, newPassword, otpCode }) => {
@@ -670,15 +662,16 @@ export default function SettingsPage() {
             onRequestOtp={requestPasswordChangeOtp}
             isLoading={isSaving}
           />
-        </TabsContent>
+        </SettingsPanel>
 
-        <TabsContent value="reports">
+        <SettingsPanel active={activeTab} value="reports">
           <ReportPreferencesSettings />
-        </TabsContent>
-        <TabsContent value="shortcuts">
+        </SettingsPanel>
+        <SettingsPanel active={activeTab} value="shortcuts">
           <KeyboardShortcutsPanel />
-        </TabsContent>
-      </Tabs>
+        </SettingsPanel>
+        </div>
+      </div>
     </div>
   );
 }

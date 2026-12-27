@@ -1,8 +1,10 @@
 'use client';
 
+import { usePathname } from 'next/navigation';
+import { useEffect, useState, type MouseEvent } from 'react';
 import Link from 'next/link';
 import type { LucideIcon } from 'lucide-react';
-import { ArrowRight, Home, Menu, ReceiptText, ShoppingCart } from 'lucide-react';
+import { ArrowRight, Home, Menu, Settings, Clock, ReceiptText, ShoppingCart } from 'lucide-react';
 
 type HomeAction = {
   label: string;
@@ -127,43 +129,68 @@ export function POSHomeNotice({
   );
 }
 
-// Only render on role-specific *home* pages, never inside the POS checkout.
 // Cashier tabs intentionally scope receipts to the cashier dashboard.
+export function guardRegisterLink(event: MouseEvent<HTMLElement>) {
+  const link = (event.target as Element).closest('a');
+  if (!link || event.metaKey || event.ctrlKey || event.shiftKey || link.pathname === '/pos') return;
+  const state = document.querySelector('[data-register]')?.getAttribute('data-register');
+  if (state === 'processing' || (state === 'cart' &&
+      !window.confirm('Leave this sale? Items in your cart will be lost. Cancel to keep selling.'))) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}
+
 export function POSHomeBottomNav({
-  role,
-  posHref,
-  posLabel = 'POS',
-  disablePOS = false,
+  role, posHref, posLabel = 'POS', disablePOS = false, menuOpen = false, onMenu, onNavigate,
 }: {
-  role: 'admin' | 'cashier';
-  posHref: string;
-  posLabel?: string;
-  disablePOS?: boolean;
+  role: 'admin' | 'cashier'; posHref: string; posLabel?: string; disablePOS?: boolean;
+  menuOpen?: boolean; onMenu?: () => void; onNavigate?: () => void;
 }) {
+  const path = usePathname() || '';
+  const [hash, setHash] = useState('');
+  useEffect(() => {
+    const sync = () => setHash(location.hash);
+    sync();
+    window.addEventListener('hashchange',sync);
+    window.addEventListener('popstate',sync);
+    return () => {
+      window.removeEventListener('hashchange',sync);
+      window.removeEventListener('popstate',sync);
+    };
+  }, [path]);
+  const admin = role === 'admin';
+  const home = admin ? '/admin' : '/cashier/dashboard';
   const tabs = [
-    { label: 'Home', href: role === 'admin' ? '/admin' : '/cashier/dashboard', icon: Home },
-    { label: posLabel, href: posHref, icon: ShoppingCart, isPrimary: true },
-    { label: role === 'admin' ? 'Orders' : 'My sales', href: role === 'admin' ? '/orders' : '/cashier/dashboard#recent-sales', icon: ReceiptText },
-    { label: role === 'admin' ? 'More' : 'Shift', href: role === 'admin' ? '/settings' : '/cashier/dashboard#shift-details', icon: Menu },
+    { label: 'Home', href: home, icon: Home },
+    { label: posLabel, href: posHref, icon: ShoppingCart },
+    { label: admin ? 'Orders' : 'My sales', href: admin ? '/orders' : home+'#recent-sales', icon: ReceiptText },
+    { label: admin ? 'Settings' : 'Shift', href: admin ? '/settings' : home+'#shift-details', icon: admin ? Settings : Clock },
   ];
-  return (
-    <nav aria-label="Dashboard quick navigation" className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
-      <div className="mx-auto grid max-w-lg grid-cols-4 gap-1 px-2 pt-1">
-        {tabs.map(({ label, href, icon: Icon, isPrimary }, index) => {
-          const className = 'flex min-h-[58px] flex-col items-center justify-center gap-1 rounded-lg px-1 text-[11px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ' +
-            (isPrimary ? 'text-primary' : index === 0 ? 'text-foreground' : 'text-muted-foreground');
-          const body = <>
-            <span className={isPrimary ? 'rounded-lg bg-primary px-3 py-1.5 text-primary-foreground' : ''}>
-              <Icon aria-hidden="true" className="h-5 w-5" />
-            </span>
-            <span>{label}</span>
-          </>;
-          if (isPrimary && disablePOS) {
-            return <span key={index} aria-label="POS unavailable during break or while shift status is unknown" className={className + ' cursor-not-allowed opacity-50'}>{body}</span>;
-          }
-          return <Link key={index} href={href} aria-current={index === 0 ? 'page' : undefined} className={className}>{body}</Link>;
-        })}
-      </div>
-    </nav>
-  );
+  const matches = (route:string) => path === route || path.startsWith(route+'/');
+  const active = menuOpen ? 4 : matches('/pos') ? 1 :
+    admin ? (matches('/orders') ? 2 : matches('/settings') ? 3 : path === home ? 0 : 4) :
+    hash === '#recent-sales' ? 2 : hash === '#shift-details' ? 3 : 0;
+  const style = (index:number) => 'flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold focus-visible:outline focus-visible:outline-primary active:bg-muted ' +
+    (active === index ? 'text-orange-700 dark:text-orange-300' : 'text-muted-foreground');
+  const item = (Icon:LucideIcon,label:string,index:number) => <>
+    <span className={'grid h-8 w-12 place-items-center rounded-full motion-safe:transition-colors '+
+      (active === index ? 'bg-orange-100 dark:bg-orange-500/20' : '')}>
+      <Icon aria-hidden="true" className="h-5 w-5" />
+    </span>
+    <span>{label}</span>
+  </>;
+  return <nav aria-label="Dashboard quick navigation" onClickCapture={guardRegisterLink}
+    className="workspace-dock fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background shadow-[0_-4px_18px_rgba(0,0,0,0.04)] lg:hidden">
+    <div className={'mx-auto grid h-full max-w-xl px-1 '+(admin?'grid-cols-5':'grid-cols-4')}>
+      {tabs.map(({label,href,icon},i)=>i===1 && disablePOS ?
+        <span key={i} aria-disabled="true" className={style(i)+' opacity-50'}>{item(icon,label,i)}</span> :
+        <Link key={i} href={href} replace={menuOpen} aria-current={active===i?'page':undefined}
+          className={style(i)} onClick={()=>{setHash(href.includes('#')?'#'+href.split('#')[1]:'');onNavigate?.();}}>
+          {item(icon,label,i)}
+        </Link>)}
+      {admin && <button type="button" className={style(4)} aria-expanded={menuOpen}
+        aria-controls={menuOpen?'workspace-menu':undefined} onClick={onMenu}>{item(Menu,'More',4)}</button>}
+    </div>
+  </nav>;
 }

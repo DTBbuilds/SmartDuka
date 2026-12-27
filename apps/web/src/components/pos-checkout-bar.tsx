@@ -195,7 +195,7 @@ export function POSCheckoutBar({
       {/* Mobile: fixed checkout summary only. Scanner and receipts live in the
           sticky POS header, so they no longer cover the product grid. */}
       {cartItemsCount > 0 && (
-        <div className="lg:hidden fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] shadow-lg backdrop-blur">
+        <div className="lg:hidden fixed inset-x-0 bottom-[var(--dock-space,0px)] z-30 border-t border-border bg-background/95 px-3 pt-2 pb-2 shadow-lg backdrop-blur">
           <button
             type="button"
             onClick={() => handleButtonPress('mobile-checkout', onCheckout)}
