@@ -19,7 +19,19 @@ interface Product {
   sku: string;
 }
 
+type Pack = { cartons: string; pieces: string; price: string };
+
+function expandPack(pack: Pack) {
+  const cartons = Number(pack.cartons), pieces = Number(pack.pieces);
+  const cents = Math.round(Number(pack.price) * 100);
+  if (![pack.cartons,pack.pieces].every(x=>/^[1-9]\d{0,5}$/.test(x)) ||
+      !/^\d{1,9}(?:\.\d{1,2})?$/.test(pack.price) || cents <= 0 ||
+      !Number.isSafeInteger(cartons*cents) || cartons*pieces>1e9) return null;
+  return { quantity: cartons * pieces, unitCost: cents / (100 * pieces) };
+}
+
 interface LineItem {
+  pack?: Pack;
   productId: string;
   productName: string;
   quantity: number;
@@ -49,9 +61,10 @@ export default function NewPurchasePage() {
   const [addingSupplier, setAddingSupplier] = useState(false);
 
   useEffect(() => {
+    if (!token) return;
     fetchSuppliers();
-    fetchProducts();
-  }, []);
+
+  }, [token]);
 
   const fetchSuppliers = async () => {
     try {
@@ -102,21 +115,28 @@ export default function NewPurchasePage() {
     }
   };
 
-  const fetchProducts = async () => {
-    try {
-      const res = await fetch(`${config.apiUrl}/inventory/products`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const prodText = await res.text();
-      const data = prodText ? JSON.parse(prodText) : [];
-      
-      if (res.ok) {
-        setProducts(data);
+  const [search,setSearch] = useState('');
+  const [searchStatus,setSearchStatus] = useState('');
+  useEffect(() => {
+    if (!token) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setSearchStatus('Finding products…');
+      try {
+        const response = await fetch(config.apiUrl+'/inventory/products?limit=100&q='+encodeURIComponent(search.trim()), {
+          headers:{Authorization:'Bearer '+token}, signal:controller.signal, cache:'no-store',
+        });
+        if (!response.ok) throw new Error();
+        const list:Product[] = await response.json();
+        if (!Array.isArray(list) || controller.signal.aborted) return;
+        setProducts(list);
+        setSearchStatus(list.length===100?'Showing 100 matches. Narrow your search.':list.length+' matches');
+      } catch {
+        if (!controller.signal.aborted) setSearchStatus('Could not load products. Check your connection and search again.');
       }
-    } catch (error) {
-      console.error("Failed to fetch products:", error);
-    }
-  };
+    },search ? 300 : 0);
+    return ()=>{window.clearTimeout(timer);controller.abort();};
+  }, [token,search]);
 
   const addLineItem = () => {
     setLineItems([...lineItems, { productId: "", productName: "", quantity: 1, unitCost: 0 }]);
@@ -135,12 +155,20 @@ export default function NewPurchasePage() {
     // If product changed, update product name
     if (field === "productId") {
       const product = products.find((p) => p._id === value);
+      if (updated[index].pack) updated[index] = { ...updated[index], pack: undefined, quantity: 1, unitCost: 0 };
       if (product) {
         updated[index].productName = product.name;
       }
     }
 
     setLineItems(updated);
+  };
+
+  const changePack = (index: number, pack?: Pack) => {
+    const result = pack && expandPack(pack);
+    setLineItems(rows => rows.map((row,i) => i !== index ? row : {
+      ...row, pack, quantity: result?.quantity ?? (pack ? 0 : 1), unitCost: result?.unitCost ?? 0,
+    }));
   };
 
   const calculateTotal = () => {
@@ -178,7 +206,8 @@ export default function NewPurchasePage() {
             unitCost: item.unitCost,
           })),
           expectedDeliveryDate: formData.expectedDeliveryDate || undefined,
-          notes: formData.notes || undefined,
+          notes: [formData.notes, ...lineItems.map((row,i)=>row.pack ?
+            'Line '+(i+1)+': '+row.pack.cartons+' cartons × '+row.pack.pieces+' pieces at KES '+row.pack.price+' per carton' : '')].filter(Boolean).join('\n') || undefined,
           status: "pending",
         }),
       });
@@ -296,8 +325,28 @@ export default function NewPurchasePage() {
           </CardHeader>
           <CardContent>
             <div className="space-y-4">
+              <label className="block text-sm">Find products by name, SKU or barcode
+                <Input type="search" value={search} maxLength={100} onKeyDown={e=>{if(e.key==='Enter') e.preventDefault();}} onChange={e=>setSearch(e.target.value)}/>
+              </label>
+              <p role="status" className="text-xs text-muted-foreground">{searchStatus}</p>
               {lineItems.map((item, index) => (
                 <div key={index} className="border rounded-lg p-3 md:p-4 space-y-3 md:space-y-0">
+                  <label className="flex min-h-11 items-center gap-2 text-sm font-semibold">
+                    <input type="checkbox" checked={!!item.pack} disabled={!item.productId}
+                      onChange={e=>changePack(index,e.target.checked ? {cartons:'1',pieces:'',price:''} : undefined)}/>
+                    Buy cartons and receive pieces
+                  </label>
+                  {item.pack && <div className="mb-3 space-y-2 rounded-lg border bg-muted/30 p-3 text-sm">
+                    <p>Use a product sold by the piece. Receive this order in pieces.</p>
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      {(['cartons','pieces','price'] as const).map(field=><label key={field}>
+                        {{cartons:'Cartons',pieces:'Pieces per carton',price:'Cost per carton (KES)'}[field]}
+                        <Input required inputMode={field==='price'?'decimal':'numeric'} value={item.pack![field]}
+                          onChange={e=>changePack(index,{...item.pack!,[field]:e.target.value})}/>
+                      </label>)}
+                    </div>
+                    <p role="status">{item.quantity ? item.quantity+' pieces · KES '+item.unitCost.toFixed(4)+' per piece (approx.)' : 'Enter whole carton and piece counts and a positive cost with up to two decimal places.'}</p>
+                  </div>}
                   {/* Mobile: Stacked layout */}
                   <div className="md:hidden space-y-3">
                     <div className="flex items-center justify-between">
@@ -322,6 +371,7 @@ export default function NewPurchasePage() {
                         className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                       >
                         <option value="">Select product</option>
+                        {item.productId && !products.some(p=>p._id===item.productId) && <option value={item.productId}>{item.productName}</option>}
                         {products.map((product) => (
                           <option key={product._id} value={product._id}>
                             {product.name} ({product.sku})
@@ -335,7 +385,7 @@ export default function NewPurchasePage() {
                         <Input
                           type="number"
                           min="1"
-                          value={item.quantity}
+                          readOnly={!!item.pack} value={item.quantity}
                           onChange={(e) => updateLineItem(index, "quantity", parseInt(e.target.value) || 0)}
                           required
                           className="h-10"
@@ -347,7 +397,7 @@ export default function NewPurchasePage() {
                           type="number"
                           min="0"
                           step="0.01"
-                          value={item.unitCost}
+                          readOnly={!!item.pack} value={item.pack ? Number(item.unitCost.toFixed(6)) : item.unitCost}
                           onChange={(e) => updateLineItem(index, "unitCost", parseFloat(e.target.value) || 0)}
                           required
                           className="h-10"
@@ -373,6 +423,7 @@ export default function NewPurchasePage() {
                         className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                       >
                         <option value="">Select product</option>
+                        {item.productId && !products.some(p=>p._id===item.productId) && <option value={item.productId}>{item.productName}</option>}
                         {products.map((product) => (
                           <option key={product._id} value={product._id}>
                             {product.name} ({product.sku})
@@ -386,7 +437,7 @@ export default function NewPurchasePage() {
                       <Input
                         type="number"
                         min="1"
-                        value={item.quantity}
+                        readOnly={!!item.pack} value={item.quantity}
                         onChange={(e) => updateLineItem(index, "quantity", parseInt(e.target.value) || 0)}
                         required
                       />
@@ -398,7 +449,7 @@ export default function NewPurchasePage() {
                         type="number"
                         min="0"
                         step="0.01"
-                        value={item.unitCost}
+                        readOnly={!!item.pack} value={item.pack ? Number(item.unitCost.toFixed(6)) : item.unitCost}
                         onChange={(e) => updateLineItem(index, "unitCost", parseFloat(e.target.value) || 0)}
                         required
                       />
