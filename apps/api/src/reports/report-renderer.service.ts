@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import PDFDocument from 'pdfkit';
 import { formatMoney } from '../common/currency';
+import type { FinancialEvidence } from './digest-financial-evidence';
 
 /**
  * EMAIL-REPORTS-CORE1 (Phase E) — PROFESSIONAL REPORT PRESENTATION.
@@ -36,6 +37,7 @@ export interface ReportMetrics {
   topProducts: Array<{ productName: string; quantity: number; revenue: number }>;
   lowStock: Array<{ name: string; stock: number; reorderPoint: number }>;
   profitability?: { costOfGoodsSold: number | null; grossProfit: number | null; grossMargin: number | null; costedLines: number; totalLines: number; reason: string | null };
+  financialEvidence?: FinancialEvidence;
   inventoryNote?: string;
   previousPeriod?: { billedRevenue: number; orders: number } | null;
   insights: Array<{ kind: 'fact' | 'suggestion'; text: string }>;
@@ -76,6 +78,17 @@ export class ReportRendererService {
     ];
   }
 
+  private financialRows(metrics:ReportMetrics):Array<[string,string]> {
+    const e=metrics.financialEvidence;
+    if(!e)return [];
+    const labels={pos:'Period POS payment records',repayment:'Period invoice repayments',refund:'Period completed refunds',expense:'Period expense movements'};
+    return [
+      ['Recorded operating expenses',e.recordedExpenses===null?'Unavailable':fmt(e.recordedExpenses,e.currency??undefined)],
+      ...e.movements.map(m=>[labels[m.source],m.status==='complete'?(m.totals.length?m.totals.map(t=>fmt(t.amount,t.currency)).join(' / '):'No recorded movements'):m.status==='review'?'Requires review':'Unavailable'] as [string,string]),
+      ['Net profit','Not established'],
+    ];
+  }
+
   private kpiTable(metrics: ReportMetrics): string {
     const row = (label: string, value: string, note = '') =>
       `<tr>
@@ -90,6 +103,7 @@ export class ReportRendererService {
       ${metrics.refunds > 0 ? row('Refunds', fmt(metrics.refunds, metrics.currency)) : ''}
       ${row('Tax collected', fmt(metrics.tax, metrics.currency))}
       ${this.profitabilityRows(metrics).map(([label, value]) => row(label, value)).join('')}
+      ${this.financialRows(metrics).map(([label, value]) => row(label, value)).join('')}
       ${metrics.discounts > 0 ? row('Discounts given', fmt(metrics.discounts, metrics.currency)) : ''}
       ${row('Orders', String(metrics.orders))}
       ${row('Items sold', String(metrics.itemsSold))}
@@ -172,6 +186,7 @@ export class ReportRendererService {
   </td></tr>
   <tr><td style="padding:16px 20px;">
     ${this.kpiTable(metrics)}
+    ${metrics.financialEvidence ? '<p style="font-size:12px;color:#6b7280;">Period movements use recorded event dates. Order-cohort payments reflect the generation-time records for sales in the period. Expenses are recorded only, not a complete accounting ledger.</p>' : ''}
     ${this.paymentMethodsTable(metrics)}
     ${this.topProductsTable(metrics)}
     ${metrics.profitability?.reason ? '<p style="font-size:12px;color:#6b7280;">Profit unavailable: ' + escapeHtml(metrics.profitability.reason) + '.</p>' : ''}
@@ -211,6 +226,8 @@ export class ReportRendererService {
     if (metrics.refunds > 0) lines.push(`Refunds: ${fmt(metrics.refunds, metrics.currency)}`);
     lines.push(`Tax collected: ${fmt(metrics.tax, metrics.currency)}`);
     for (const [label,value] of this.profitabilityRows(metrics)) lines.push(label + ': ' + value);
+    for (const [label,value] of this.financialRows(metrics)) lines.push(label + ': ' + value);
+    if(metrics.financialEvidence)lines.push('Period movements use event dates, not the sale order date. Recorded expenses are not proof of a complete expense ledger.');
     if (metrics.profitability?.reason) lines.push('Profit unavailable: ' + metrics.profitability.reason + '.');
     if (metrics.profitability?.grossProfit != null) lines.push('Gross profit excludes tax and operating expenses; it is not net profit.');
     if (metrics.discounts > 0) lines.push(`Discounts given: ${fmt(metrics.discounts, metrics.currency)}`);
@@ -329,6 +346,7 @@ export class ReportRendererService {
       ...(metrics.refunds > 0 ? ([['Refunds', fmt(metrics.refunds, metrics.currency)]] as Array<[string, string]>) : []),
       ['Tax collected', fmt(metrics.tax, metrics.currency)],
       ...this.profitabilityRows(metrics),
+      ...this.financialRows(metrics),
       ...(metrics.discounts > 0 ? ([['Discounts given', fmt(metrics.discounts, metrics.currency)]] as Array<[string, string]>) : []),
       ['Orders', String(metrics.orders)],
       ['Items sold', String(metrics.itemsSold)],
