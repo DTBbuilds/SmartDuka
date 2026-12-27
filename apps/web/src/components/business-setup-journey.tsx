@@ -18,14 +18,15 @@ export function BusinessSetupJourney({ journey, loading, error, retry, branchRea
     current?.id === 'sale' && branchReady ? '/pos' :
     current?.id === 'close' ? '/admin/reconciliation' : undefined;
   return (
-    <section aria-labelledby="business-setup-title" className="rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h2 id="business-setup-title" className="text-base font-bold">Your business setup</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Shop-wide progress from your saved business records.</p>
-        </div>
-        {journey && !error && online && <span className="text-sm font-semibold text-primary">{complete} of {steps.length} confirmed</span>}
-      </div>
+    <details className="rounded-2xl border border-border bg-card px-4 shadow-sm">
+      <summary className="cursor-pointer py-4 font-bold focus-visible:outline-primary">
+        <span id="business-setup-title">Your business setup</span>
+        <span className="ml-2 inline-block text-sm font-medium text-muted-foreground">
+          {loading ? 'Checking…' : error || !journey || !online ? 'Unavailable · View details' :
+            complete + ' of ' + steps.length + ' confirmed'}
+        </span>
+      </summary>
+      <div className="pb-4">
       {loading ? <p role="status" className="mt-3 text-sm text-muted-foreground">Checking setup progress…</p> :
         error || !journey || !online ? <div className="mt-3 space-y-2">
           <p role="status" className="text-sm text-muted-foreground">Setup progress unavailable. Reconnect or retry to check your records.</p>
@@ -45,6 +46,7 @@ export function BusinessSetupJourney({ journey, loading, error, retry, branchRea
           {journey.approved && current?.id === 'sale' && !branchReady && <p className="mt-4 text-sm text-muted-foreground">Select your operating branch and check available stock before selling.</p>}
           {href && <Link href={href} className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">{current?.id === 'product' ? 'Add product' : current?.id === 'sale' ? 'Open POS' : 'Review reconciliation'}<ArrowRight aria-hidden="true" className="h-4 w-4" /></Link>}
         </>}
-    </section>
+      </div>
+    </details>
   );
 }
