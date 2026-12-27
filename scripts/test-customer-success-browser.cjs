@@ -85,14 +85,14 @@ async function run(){
    assert.equal(writes.length,1);
    await page.getByRole('button',{name:'Start CSV import'}).click();
    const dialog=page.getByRole('dialog');
-   await dialog.getByRole('heading',{name:'Import your products'}).waitFor();
+   await dialog.getByRole('heading',{name:'Import products',exact:true}).waitFor();
    await dialog.locator('input[type=file]').setInputFiles({name:'fixture.csv',mimeType:'text/csv',buffer:Buffer.from('name,price,stock\nFixture adapter,250,2\nInvalid item,,1\n')});
    await dialog.getByText('Fixture adapter',{exact:true}).waitFor();
-   const submit=dialog.getByRole('button',{name:'Import 1 Products'});
+   const submit=dialog.getByRole('button',{name:'Import 1 Product',exact:true});
    assert.ok(await submit.isDisabled(),'must review before import');
    await dialog.getByText(/I reviewed the file and import options/).click();
    await submit.click();
-   await dialog.getByText('Import results',{exact:true}).waitFor();
+   await dialog.getByRole('heading',{name:'Import results',exact:true}).waitFor();
    assert.equal(writes.length,2);assert.equal(writes[1].body.products.length,1);
    await dialog.getByRole('button',{name:'Done'}).click();
    await page.goto(origin+'/admin',{waitUntil:'domcontentloaded'});
