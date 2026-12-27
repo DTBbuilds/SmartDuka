@@ -1,0 +1,55 @@
+'use client';
+import {useEffect,useState} from 'react';
+import {useParams} from 'next/navigation';
+import Link from 'next/link';
+import {AuthGuard} from '@/components/auth-guard';
+import {useAuth} from '@/lib/auth-context';
+import {config} from '@/lib/config';
+import {formatMoney,CURRENCIES} from '@/lib/currency';
+
+type Digest = {
+ version:number;shopName:string;periodLabel:string;currency?:string;generatedAt:string;
+ billedRevenue:number;collectedPayments:number;outstanding:number;tax:number;refunds:number;discounts:number;
+ orders:number;itemsSold:number;averageOrderValue:number;
+ profitability?:{costOfGoodsSold:number|null;grossProfit:number|null;grossMargin:number|null;costedLines:number;totalLines:number;reason:string|null};
+ previousPeriod?:{billedRevenue:number;orders:number};
+ paymentMethods:{method:string;amount:number}[];topProducts:{productName:string;quantity:number;revenue:number}[];
+ lowStock:{name:string;stock:number;reorderPoint:number}[];inventoryNote?:string;insights:{kind:string;text:string}[];
+};
+type Snapshot={frequency:string;periodKey:string;periodStart:string;periodEnd:string;timezone:string;digest:Digest};
+function DigestView(){
+ const params=useParams<{id:string}>();const id=params.id;
+ const {token,user,shop,isDemoMode}=useAuth();
+ const shopId=user?.shopId;
+ const allowed=!!token&&!!shopId&&!!shop&&user?.role==='admin'&&shop.status==='active'&&!isDemoMode;
+ const [result,setResult]=useState<{shopId:string;id:string;data:Snapshot}|null>(null);
+ const [error,setError]=useState(false);
+ useEffect(()=>{
+  setResult(null);setError(false);
+  if(!allowed||!shopId||!id)return;
+  const c=new AbortController();
+  fetch(config.apiUrl+'/reports/digest/'+encodeURIComponent(id),{headers:{Authorization:'Bearer '+token},cache:'no-store',signal:c.signal})
+   .then(async r=>{if(!r.ok)throw Error();const x=await r.json();if(x?.digest?.version!==1)throw Error();return x as Snapshot;})
+   .then(data=>{if(!c.signal.aborted)setResult({shopId,id,data});})
+   .catch(()=>{if(!c.signal.aborted)setError(true);});
+  return()=>c.abort();
+ },[allowed,shopId,id,token]);
+ const data=allowed&&result?.shopId===shopId&&result?.id===id?result.data:null;
+ const d=data?.digest;
+ const money=(n:number|null|undefined)=>typeof n==='number'&&Number.isFinite(n)&&d?.currency&&Object.prototype.hasOwnProperty.call(CURRENCIES,d.currency)?formatMoney(n,d.currency):'Unavailable';
+ const tile=(name:string,value:string)=> <div key={name} className="min-w-0 rounded-xl border border-border bg-card p-4"><p className="text-xs text-muted-foreground">{name}</p><p className="mt-2 break-words text-xl font-bold">{value}</p></div>;
+ return <main className="min-w-0 bg-background py-6"><div className="container max-w-4xl space-y-5">
+  <Link href="/admin/reports" className="text-sm font-semibold text-primary">All reports</Link>
+  <header><p className="text-xs font-semibold uppercase tracking-wider text-primary">SmartDuka business intelligence</p><h1 className="mt-1 text-2xl font-bold sm:text-3xl">Business report</h1>{d&&data&&<p className="text-sm text-muted-foreground mt-2">{d.shopName} · {d.periodLabel} · {data.timezone}</p>}</header>
+  {!allowed?<p className="text-sm">An active shop administrator account is required.</p>:error?<p role="alert" className="text-sm">Report unavailable. Check that you are signed into the correct shop or return to Reports.</p>:!d?<p role="status" className="text-sm">Loading report…</p>:<>
+   <p className="text-xs text-muted-foreground">Saved digest snapshot. Sales relate to orders created in the period; payment and refund records reflect the generation time. Inventory is a current review, not a historical closing balance. Generated {new Date(d.generatedAt).toLocaleString()}.</p>
+   <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">{tile('Billed sales',money(d.billedRevenue))}{tile('Payments recorded',money(d.collectedPayments))}{tile('Billed less collected',money(d.outstanding))}{tile('Gross profit',money(d.profitability?.grossProfit))}{tile('Gross margin',d.profitability?.grossMargin==null?'Unavailable':d.profitability.grossMargin.toFixed(1)+'%')}{tile('Cost of goods',money(d.profitability?.costOfGoodsSold))}{tile('Orders',String(d.orders))}{tile('Items sold',String(d.itemsSold))}{tile('Average order',money(d.averageOrderValue))}{tile('Refunds',money(d.refunds))}{tile('Tax recorded',money(d.tax))}{tile('Discounts',money(d.discounts))}</section>
+   <p className="text-xs text-muted-foreground">{d.profitability?.reason?'Profit unavailable: '+d.profitability.reason+'.':'Gross profit excludes tax and operating expenses; it is not net profit.'}</p>
+   <section className="rounded-2xl border border-border bg-card p-4 space-y-3"><h2 className="font-bold">Payments by method</h2>{d.paymentMethods.length===0?<p className="text-sm text-muted-foreground">No completed payment records.</p>:d.paymentMethods.map((p,i)=><div key={i} className="flex justify-between gap-2 text-sm"><span>{p.method.replace(/_/g,' ')}</span><span className="font-semibold">{money(p.amount)}</span></div>)}</section>
+   <section className="rounded-2xl border border-border bg-card p-4 space-y-3"><h2 className="font-bold">Best-selling products by revenue</h2>{d.topProducts.length===0?<p className="text-sm text-muted-foreground">No completed sales.</p>:d.topProducts.map((p,i)=><div key={i} className="flex justify-between gap-2 text-sm"><div className="min-w-0 break-words">{p.productName}<p className="text-xs text-muted-foreground">{p.quantity} sold</p></div><span className="font-semibold">{money(p.revenue)}</span></div>)}</section>
+   <section className="rounded-2xl border border-border bg-card p-4 space-y-3"><h2 className="font-bold">Inventory attention</h2><p className="text-xs text-muted-foreground">{d.inventoryNote||'Stock review not recorded.'}</p>{d.lowStock.map((p,i)=><div key={i} className="flex justify-between gap-2 text-sm"><span>{p.name}</span><span className="font-semibold">{p.stock} left</span></div>)}<Link href="/admin/replenishment" className="text-sm font-semibold text-primary">Review replenishment</Link></section>
+   <section className="rounded-2xl border border-border bg-card p-4 space-y-3"><h2 className="font-bold">Insights & reminders</h2>{d.insights.map((x,i)=><p key={i} className="text-sm"><strong>{x.kind==='suggestion'?'Suggestion':'Recorded insight'}:</strong> {x.text}</p>)}<Link href="/settings?tab=reports" className="text-sm font-semibold text-primary">Manage email preferences</Link></section>
+  </>}
+ </div></main>;
+}
+export default function BusinessDigestPage(){return <AuthGuard requiredRole="admin"><DigestView/></AuthGuard>;}
