@@ -51,16 +51,19 @@ export class ReportNarrativeService {
       if (metrics.lowStock.length > 0) {
         insights.push({
           kind: 'fact',
-          text: `${metrics.lowStock.length} product${metrics.lowStock.length === 1 ? ' is' : 's are'} at or below the reorder level.`,
+          text: `The report lists ${metrics.lowStock.length} low or out-of-stock product records for review.`,
         });
       }
     }
 
+    if (metrics.profitability?.reason && metrics.orders > 0) {
+      insights.push({ kind: 'suggestion', text: 'Review recorded product costs, currency and refunds before relying on profit figures.' });
+    }
     // ---- SUGGESTIONS (actionable, grounded in the facts above) ----
     if (metrics.orders === 0) {
       insights.push({
         kind: 'suggestion',
-        text: 'No sales to analyse yet — focus on getting the first checkout completed this week.',
+        text: 'No completed sales in this period — check whether the shop traded and whether transactions have been recorded.',
       });
     } else {
       if (metrics.outstanding > 0.005) {
@@ -72,7 +75,7 @@ export class ReportNarrativeService {
       if (metrics.lowStock.length > 0) {
         insights.push({
           kind: 'suggestion',
-          text: `Reorder ${metrics.lowStock[0].name} first — it has the least stock remaining.`,
+          text: `Review availability and pending purchases for ${metrics.lowStock[0].name} before reordering.`,
         });
       }
       if (metrics.topProducts.length > 0 && metrics.orders > 0) {
