@@ -124,6 +124,13 @@ export class ReportPreferencesController {
     };
   }
 
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Get('digest/:id')
+  async digest(@CurrentUser() user: any, @Param('id') id: string) {
+    return this.scheduler.shopDigest(user.shopId, id);
+  }
+
   // ==================== SUPER-ADMIN MONITORING SURFACE ====================
 
   @UseGuards(JwtAuthGuard, RolesGuard)
