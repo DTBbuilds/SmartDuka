@@ -31,13 +31,8 @@ export function AdminLoginForm({
 }: AdminLoginFormProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  // Use preferred shop if available and exists in shops list, otherwise first shop
-  const [shopId, setShopId] = useState(() => {
-    if (preferredShopId && shops.some(s => s.id === preferredShopId)) {
-      return preferredShopId;
-    }
-    return shops[0]?.id || '';
-  });
+  const [choice, setShopId] = useState<string | null>(null);
+  const shopId = choice ?? shops.find(shop => shop.id === preferredShopId)?.id ?? '';
   const [showPassword, setShowPassword] = useState(false);
 
   const [validationError, setValidationError] = useState('');
@@ -93,7 +88,7 @@ export function AdminLoginForm({
         <p className="flex items-center gap-2 text-sm font-semibold text-foreground">
           <Store aria-hidden="true" className="h-4 w-4 text-primary" /> 1. Choose your shop
         </p>
-        <ShopSelector
+        <ShopSelector managedPreference
           shops={shops}
           selectedShopId={shopId}
           onShopChange={(id) => {
@@ -135,6 +130,7 @@ export function AdminLoginForm({
               onChange={(e) => setPassword(e.target.value)}
               disabled={isLoading}
               autoComplete="current-password"
+              enterKeyHint="go"
               required
               className="min-h-12 rounded-xl pr-14"
             />
