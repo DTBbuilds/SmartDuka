@@ -187,6 +187,12 @@ export class AuthController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Get('register-lock-availability')
+  async registerLockAvailability(@CurrentUser() user:any){
+    return this.authService.registerLockAvailability(user);
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Post('register-lock')
   @Throttle({default:{limit:5,ttl:60000}})
   async lockRegister(@CurrentUser() user:any){
