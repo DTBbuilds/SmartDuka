@@ -99,25 +99,12 @@ class TabVisibilityManager {
     if (token) {
       // Check if token is expired
       if (sessionMonitor.isTokenExpired(token)) {
-        // Token expired while tab was inactive - trigger logout
-        this.handleExpiredSession();
+        // Reload through the normal authenticated startup path. It attempts
+        // server renewal within the existing idle window before rendering.
+        window.location.reload();
       } else {
         // Reinitialize session monitor
         sessionMonitor.initialize(token);
-      }
-    }
-  }
-
-  private handleExpiredSession() {
-    // Clear auth data
-    if (typeof window !== 'undefined') {
-      window.localStorage.removeItem('smartduka:token');
-      window.localStorage.removeItem('smartduka:shop');
-      document.cookie = 'smartduka_token=; path=/; max-age=0';
-
-      // Redirect to login with expired flag
-      if (!window.location.pathname.includes('/login')) {
-        window.location.href = '/login?expired=true';
       }
     }
   }
