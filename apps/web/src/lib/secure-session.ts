@@ -43,7 +43,8 @@ export function storeToken(token: string, sessionId?: string, expiresIn?: number
   
   // Store access token in localStorage for client-side access
   // The actual secure token is in httpOnly cookie set by server
-  localStorage.setItem(TOKEN_KEY, token);
+  // Publish the access token only after its refresh credential and metadata.
+  // The storage event is used by other tabs to observe a coherent session.
   
   // Store refresh token as fallback for cross-origin cookie issues
   // This is less secure but necessary when cookies don't work
@@ -62,6 +63,7 @@ export function storeToken(token: string, sessionId?: string, expiresIn?: number
     expiresAt: expiresIn ? Date.now() + (expiresIn * 1000) : undefined,
   };
   localStorage.setItem(SESSION_META_KEY, JSON.stringify(meta));
+  localStorage.setItem(TOKEN_KEY, token);
 }
 
 /** First-party route marker used by the Next.js proxy. The API continues
@@ -265,7 +267,7 @@ export function isTokenAboutToExpire(token: string): boolean {
 }
 
 // Single-flight refresh prevents multiple same-tab consumers from racing token rotation.
-// The server remains responsible for cross-device/cross-tab session validity.
+// Web Locks serialize cooperating tabs; the server fences all refresh requests.
 let refreshAttempts=0;
 let lastRefreshAttempt=0;
 const REFRESH_COOLDOWN_MS=5000;
@@ -279,7 +281,19 @@ export function refreshToken():Promise<{accessToken:string;csrfToken:string}|nul
  const cooldown=Math.min(60000,REFRESH_COOLDOWN_MS*Math.max(1,refreshAttempts));
  if(now-lastRefreshAttempt<cooldown)return Promise.resolve(null);
  lastRefreshAttempt=now;refreshAttempts=Math.min(12,refreshAttempts+1);
- refreshInFlight=performRefresh(source).finally(()=>{refreshInFlight=null;});
+ const run=async()=>{
+  const latest=getToken();
+  if(latest!==source){
+   // Reuse a renewal from another tab, never a different account/session.
+   return latest&&sameRenewedSession(parseToken(source),parseToken(latest),Date.now())
+    ? {accessToken:latest,csrfToken:getCsrfToken()||''}:null;
+  }
+  return performRefresh(source);
+ };
+ const task=navigator.locks
+  ? navigator.locks.request('smartduka-session-renewal',{signal:AbortSignal.timeout(18000)},run)
+  : run();
+ refreshInFlight=task.catch(()=>null).finally(()=>{refreshInFlight=null;});
  return refreshInFlight;
 }
 async function performRefresh(source:string):Promise<{accessToken:string;csrfToken:string}|null>{
@@ -294,6 +308,9 @@ async function performRefresh(source:string):Promise<{accessToken:string;csrfTok
   // A logout, login, or another tab's token update must never be overwritten.
   if(getToken()!==source)return null;
   if(response.status===401){clearSession();resetRefreshAttempts();return null;}
+  // A concurrent request may have consumed the old credential. Do not
+  // erase the other tab's session merely because this request lost the race.
+  if(response.status===409)return null;
   if(!response.ok)return null; // network/server/rate-limit failure is not revocation
   const data=await response.json(), next=data.tokens?.accessToken;
   if(getToken()!==source)return null;
@@ -301,9 +318,9 @@ async function performRefresh(source:string):Promise<{accessToken:string;csrfTok
    clearSession();return null;
   }
   const previousMeta=getSessionMeta();
+  if(data.tokens.csrfToken)storeCsrfToken(data.tokens.csrfToken);
   storeToken(next,data.tokens.sessionId,data.tokens.expiresIn,data.tokens.refreshToken);
   syncWorkspaceRoutingCookie(next);
-  if(data.tokens.csrfToken)storeCsrfToken(data.tokens.csrfToken);
   const meta=getSessionMeta();
   if(meta&&previousMeta){meta.createdAt=previousMeta.createdAt;meta.lastActivityAt=previousMeta.lastActivityAt;meta.refreshCount=previousMeta.refreshCount+1;localStorage.setItem(SESSION_META_KEY,JSON.stringify(meta));}
   resetRefreshAttempts();
@@ -336,6 +353,22 @@ export function clearSession(): void {
   // Clear client-side cookies (httpOnly cookies cleared by server on logout)
   document.cookie = 'smartduka_token=; path=/; max-age=0';
   document.cookie = 'smartduka_csrf=; path=/; max-age=0';
+}
+
+/** Local sign-out is immediate; online revocation uses the existing authenticated endpoint.
+ * A network failure is not proof of server revocation.
+ */
+export async function signOutCurrentSession():Promise<boolean>{
+ const source=getToken(), csrf=getCsrfToken();
+ clearSession();
+ if(!source||typeof window==='undefined')return false;
+ try{
+  const response=await fetch(`${config.apiUrl}/auth/logout`,{
+   method:'POST',credentials:'include',keepalive:true,signal:AbortSignal.timeout(5000),
+   headers:{Authorization:`Bearer ${source}`,...(csrf?{'X-CSRF-Token':csrf}:{})},
+  });
+  return response.ok;
+ }catch{return false;}
 }
 
 /**
