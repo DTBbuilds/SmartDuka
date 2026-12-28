@@ -2,7 +2,8 @@
 export const PERSONAL_SESSION_DAYS = 30;
 export const PERSONAL_IDLE_DAYS = 7;
 export const PERSONAL_MAX_ROTATIONS = 3000;
-export const PERSONAL_REFRESH_COOKIE = 'smartduka_personal_refresh';
+// __Host- prevents sibling subdomains from injecting a Domain-scoped cookie of the same name.
+export const PERSONAL_REFRESH_COOKIE = '__Host-smartduka_personal_refresh';
 export const PERSONAL_ORIGIN = 'https://www.smartduka.org';
 export const PERSONAL_API_HOST = 'api.smartduka.org';
 
