@@ -70,6 +70,8 @@ export function storeToken(token: string, sessionId?: string, expiresIn?: number
   };
   localStorage.setItem(SESSION_META_KEY, JSON.stringify(meta));
   localStorage.setItem(TOKEN_KEY, token);
+  // Every successful sign-in or renewal must establish the first-party route marker.
+  syncWorkspaceRoutingCookie(token);
 }
 
 /** First-party route marker used by the Next.js proxy. The API continues
