@@ -10,7 +10,7 @@ import { hotDataManager } from './hot-data-manager';
 import { recordShopLogin, getPreferredShop, getRecentShops, getDeviceId, type RecentShop } from './device-memory';
 import { storeToken, storeShop, storeUser, clearSession, validateSessionIntegrity, shouldRefreshToken, refreshToken as refreshAuthToken, storeCsrfToken, getCsrfToken, resetRefreshAttempts, syncWorkspaceRoutingCookie, signOutCurrentSession } from './secure-session';
 
-import { canResumeRetailSession, sameRenewedSession, classifySessionRecovery } from './retail-session-policy';
+import { canAttemptSessionRecovery, sameRenewedSession, classifySessionRecovery } from './retail-session-policy';
 import { decodeWorkspaceClaims, RegistrationResultError, type RegistrationDestination, registrationDestination } from './registration-handoff';
 
 export type AuthUser = {
@@ -109,7 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const isExpired = decoded.exp && Date.now() >= decoded.exp * 1000;
           if (isExpired) {
             const lastActivity=window.localStorage.getItem('smartduka:lastActivity');
-            if(decoded.role==='super_admin'||!canResumeRetailSession(lastActivity,Date.now())){
+            if(!canAttemptSessionRecovery(decoded,lastActivity,Date.now())){
               clearSession();finishRecovery();return;
             }
             const renewed=await refreshAuthToken();
