@@ -6,7 +6,7 @@ export interface MpesaCheckoutStatus {
 }
 
 export type AirtelCheckoutStatus = 'setup' | 'checking' | 'unavailable' | 'ready';
-export type PaymentSetupTab = 'mpesa' | 'airtel' | 'stripe';
+export type PaymentSetupTab = 'mpesa' | 'airtel' | 'pochi' | 'stripe';
 export type PaymentBlock = { label: string; detail: string; tab?: PaymentSetupTab };
 
 export function mpesaCheckoutBlock(status: MpesaCheckoutStatus | null | undefined): PaymentBlock | null {
@@ -31,4 +31,12 @@ export function cardCheckoutBlock(ready: boolean | undefined): PaymentBlock | nu
   if (ready === true) return null;
   if (ready === false) return { label: 'Setup required', detail: 'Connect or finish configuring the shop’s Stripe account before accepting card payments.', tab: 'stripe' };
   return { label: 'Status unavailable', detail: 'SmartDuka couldn’t confirm card payment availability. Refresh payment options or choose another method.' };
+}
+
+export function pochiCheckoutBlock(status:AirtelCheckoutStatus,restriction?:string):PaymentBlock|null{
+ if(restriction)return {label:'Unavailable for this sale',detail:restriction};
+ if(status==='ready')return null;
+ if(status==='setup')return {label:'Setup required',detail:'Configure the shop-owned Pochi destination in Payment settings.',tab:'pochi'};
+ if(status==='checking')return {label:'Checking availability',detail:'Checking Pochi recording capability.'};
+ return {label:'Currently unavailable',detail:'Pochi recording capability is not confirmed. Refresh payment options.'};
 }
