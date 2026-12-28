@@ -138,7 +138,7 @@ export class ReportSchedulerService implements OnModuleInit {
     const tenant=await this.activeArchiveShop(shopId);
     if(frequency!==undefined&&!['daily','weekly','monthly'].includes(frequency))throw new BadRequestException('Invalid report frequency');
     if(before!==undefined&&!/^[a-f0-9]{24}$/i.test(before))throw new BadRequestException('Invalid report cursor');
-    const filter={shopId:tenant,status:{$in:['accepted','delivered']},'metricsSummary.digest.version':1,
+    const filter={shopId:tenant,status:{$in:['accepted','delivered'] as ('accepted'|'delivered')[]},'metricsSummary.digest.version':1,
       ...(frequency?{frequency}:{}),...(before?{_id:{$lt:new Types.ObjectId(before)}}:{})};
     const docs=await this.runModel.find(filter).select('frequency periodKey periodStart periodEnd timezone status metricsSummary.digest.periodLabel metricsSummary.digest.generatedAt metricsSummary.digest.currency metricsSummary.digest.billedRevenue metricsSummary.digest.orders metricsSummary.digest.profitability.grossProfit metricsSummary.digest.intelligence.actions.priority').sort({_id:-1}).limit(26).lean().exec();
     const visible=docs.slice(0,25);
