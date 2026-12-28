@@ -306,7 +306,7 @@ export class OtpService {
     // Send OTP via email (single provider to avoid duplicates)
     const emailResult = await this.emailService.sendEmail({
       to: normalizedEmail,
-      subject: `Your SmartDuka Login Verification Code: ${code}`,
+      subject: purpose==='super_admin_personal' ? 'SmartDuka service provider device verification' : `Your SmartDuka Login Verification Code: ${code}`,
       html: this.getLoginOtpEmailTemplate(code, userName, this.OTP_EXPIRY_MINUTES),
       text: `Your SmartDuka login verification code is: ${code}. This code expires in ${this.OTP_EXPIRY_MINUTES} minutes.`,
       category: 'authentication',
@@ -318,6 +318,7 @@ export class OtpService {
 
     if (!emailResult.success) {
       this.logger.error(`Failed to send login OTP email to ${normalizedEmail}: ${emailResult.error}`);
+      if(purpose==='super_admin_personal') return {success:false,message:'Could not send verification code'};
     }
 
     this.logger.log(`Login OTP sent to ${normalizedEmail}`);
