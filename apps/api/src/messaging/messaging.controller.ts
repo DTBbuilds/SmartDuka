@@ -30,22 +30,22 @@ export class MessagingController {
   // Create a new conversation (shop admin)
   @Post('conversations')
   @UseGuards(RolesGuard)
-  @Roles('admin')
+  @Roles('admin','cashier')
   async createConversation(@Request() req: any, @Body() dto: CreateConversationDto) {
     const conversation = await this.messagingService.createConversation(
       req.user.shopId,
       req.user.sub,
       dto,
+      req.user.role,
     );
-
-
+    this.supportEmail.kick();
     return conversation;
   }
 
   // Get admin's conversations
   @Get('conversations')
   @UseGuards(RolesGuard)
-  @Roles('admin')
+  @Roles('admin','cashier')
   async getAdminConversations(
     @Request() req: any,
     @Query('status') status?: string,
@@ -56,29 +56,30 @@ export class MessagingController {
       status,
       page: page ? parseInt(page) : 1,
       limit: limit ? parseInt(limit) : 20,
-    });
+    },req.user.sub,req.user.role);
   }
 
   // Send a message (shop admin)
   @Post('messages')
   @UseGuards(RolesGuard)
-  @Roles('admin')
+  @Roles('admin','cashier')
   async sendAdminMessage(@Request() req: any, @Body() dto: SendMessageDto) {
     const message = await this.messagingService.sendMessage(
       req.user.shopId,
       req.user.sub,
-      'admin',
+      req.user.role,
       dto,
     );
 
 
+    this.supportEmail.kick();
     return message;
   }
 
   // Get messages for a conversation (shop admin)
   @Get('conversations/:id/messages')
   @UseGuards(RolesGuard)
-  @Roles('admin')
+  @Roles('admin','cashier')
   async getAdminMessages(
     @Request() req: any,
     @Param('id') conversationId: string,
@@ -88,7 +89,7 @@ export class MessagingController {
     return this.messagingService.getMessages(
       conversationId,
       req.user.sub,
-      'admin',
+      req.user.role,
       req.user.shopId,
       { page: page ? parseInt(page) : 1, limit: limit ? parseInt(limit) : 50 },
     );
@@ -97,9 +98,9 @@ export class MessagingController {
   // Mark messages as read (shop admin)
   @Post('conversations/:id/read')
   @UseGuards(RolesGuard)
-  @Roles('admin')
+  @Roles('admin','cashier')
   async markAdminMessagesRead(@Request() req: any, @Param('id') conversationId: string) {
-    const result = await this.messagingService.markAsRead(conversationId, req.user.sub, 'admin', req.user.shopId);
+    const result = await this.messagingService.markAsRead(conversationId, req.user.sub, req.user.role, req.user.shopId);
     
     
     return result;
@@ -108,9 +109,9 @@ export class MessagingController {
   // Get unread count (shop admin)
   @Get('unread-count')
   @UseGuards(RolesGuard)
-  @Roles('admin')
+  @Roles('admin','cashier')
   async getAdminUnreadCount(@Request() req: any) {
-    return this.messagingService.getUnreadCount(req.user.sub, 'admin', req.user.shopId);
+    return this.messagingService.getUnreadCount(req.user.sub, req.user.role, req.user.shopId);
   }
 
   // ============ SUPER ADMIN ENDPOINTS ============
@@ -152,6 +153,7 @@ export class MessagingController {
     );
 
 
+    this.supportEmail.kick();
     return message;
   }
 
