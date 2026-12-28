@@ -74,6 +74,15 @@ export class ReportRun {
   claimedBy?: string;
 
   @Prop({ required: false })
+  claimToken?: string;
+
+  @Prop({ required: false, enum: ['preparing','dispatching','accepted','uncertain'] })
+  dispatchStage?: 'preparing'|'dispatching'|'accepted'|'uncertain';
+
+  @Prop({ required: false })
+  dispatchStartedAt?: Date;
+
+  @Prop({ required: false })
   lastAttemptAt?: Date;
 
   @Prop({ required: false })
