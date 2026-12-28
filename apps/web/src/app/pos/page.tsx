@@ -149,6 +149,7 @@ type PendingOrderRow = {
 
 const paymentOptions = [
   { id: 'airtel_money', label: 'Airtel Money', icon: Smartphone },
+  { id: 'pochi_la_biashara',label:'Pochi la Biashara',icon:Smartphone },
   { id: "mpesa", label: "M-Pesa STK", icon: Smartphone },
   { id: "send_money", label: "Send Money", icon: Smartphone },
   { id: "cash", label: "Cash", icon: HandCoins },
@@ -212,7 +213,8 @@ function POSContent() {
   const [apiSupportsQuoteIntegrity, setApiSupportsQuoteIntegrity] = useState(false);
   const [airtelSetup, setAirtelSetup] = useState<{ shopId: string; till: string } | null>(null);
   const [airtelProbe, setAirtelProbe] = useState<{ shopId: string; token: string; request: number; available: boolean } | null>(null);
-  const airtelAttempt = useRef<{ reference: string; till: string; submitted: boolean; shopId: string } | null>(null);
+  const [pochiProbe,setPochiProbe]=useState<{shopId:string;token:string;request:number;available:boolean}|null>(null);
+  const airtelAttempt = useRef<{ reference: string; till: string; submitted: boolean; shopId: string; method?:string; token?:string } | null>(null);
   const [airtelUnresolved, setAirtelUnresolved] = useState(false);
   const [businessTypeConfig, setBusinessTypeConfig] = useState<any>(null);
   const [orderType, setOrderType] = useState<string>('standard');
@@ -507,6 +509,9 @@ function POSContent() {
     airtelProbe.request === settingsRequest ? airtelProbe : null;
   const airtelStatus: AirtelCheckoutStatus = !airtelShopId ? 'unavailable' : !shopSettings ? 'checking' : !airtelTillConfigured ? 'setup' :
     !currentAirtelProbe ? 'checking' : currentAirtelProbe.available ? 'ready' : 'unavailable';
+  const pochiDestination=typeof shopSettings?.pochiBusinessPhone==='string'&&/^\+254[17]\d{8}$/.test(shopSettings.pochiBusinessPhone)?shopSettings.pochiBusinessPhone:undefined;
+  const currentPochiProbe=pochiProbe&&pochiProbe.shopId===shopId&&pochiProbe.token===token&&pochiProbe.request===settingsRequest?pochiProbe:null;
+  const pochiStatus:AirtelCheckoutStatus=!airtelShopId?'unavailable':!shopSettings?'checking':!pochiDestination?'setup':!currentPochiProbe?'checking':currentPochiProbe.available?'ready':'unavailable';
   const settingsFailure = !token ? 'session' : !shopId ? 'access' : activeSettings?.failure;
   const retrySettings = () => setSettingsRequest((current) => current + 1);
 
@@ -829,6 +834,7 @@ function POSContent() {
     const controller = new AbortController();
     setAirtelSetup(null);
     setAirtelProbe(null);
+    setPochiProbe(null);
     setBusinessTypeConfig(null);
     setOrderType('standard');
     setApiSupportsQuoteIntegrity(false);
@@ -868,6 +874,9 @@ function POSContent() {
         if (bt.posConfig?.defaultOrderType) setOrderType(bt.posConfig.defaultOrderType);
       }).catch(() => { /* optional profile */ });
 
+      if(airtelShopId===shopId&&/^\+254[17]\d{8}$/.test(data.pochiBusinessPhone||'')){
+        void fetchSetting('/sales/manual-pochi-availability').then(async res=>{const body=res.ok?await res.json():null;if(!controller.signal.aborted)setPochiProbe({...scope,available:body?.available===true});}).catch(()=>{if(!controller.signal.aborted)setPochiProbe({...scope,available:false});});
+      }
       if (airtelShopId === shopId && /^[0-9]{5,12}$/.test(data.airtelMoneyTill || '')) {
         void fetchSetting('/sales/manual-airtel-availability').then(async (res) => {
           const body = res.ok ? await res.json() : null;
@@ -1256,7 +1265,7 @@ function POSContent() {
   const handleCheckout = (): boolean => {
     if (customerDialogOpen || isCheckingOut) return false;
     if (airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shopId) {
-      setSelectedPaymentMethod('airtel_money');
+      setSelectedPaymentMethod(airtelAttempt.current.method||'airtel_money');
       setShowPaymentConfirmation(true);
       return true;
     }
@@ -1389,7 +1398,11 @@ function POSContent() {
     }
     setSelectedPaymentMethod(paymentMethod);
 
-    if (paymentMethod === 'airtel_money') {
+    if(paymentMethod==='pochi_la_biashara'){
+      if(pochiStatus!=='ready'||!pochiDestination||!airtelShopId||!token||!referenceOrPhone||pendingOrderId||loyaltyPointsToRedeem||navigator.onLine===false){setSelectedPaymentMethod(null);toast({type:'error',title:'Pochi recording unavailable',message:'Review existing payment evidence.'});return;}
+      airtelAttempt.current={method:paymentMethod,reference:referenceOrPhone,till:pochiDestination,submitted:false,shopId:airtelShopId,token};
+      setIsCheckoutMode(true);setCheckoutStep(1);setShowPaymentConfirmation(true);
+    } else if (paymentMethod === 'airtel_money') {
       if (shop?.currency !== 'KES' || airtelStatus !== 'ready' || !airtelSetup || airtelSetup.shopId !== airtelShopId || !referenceOrPhone || pendingOrderId || loyaltyPointsToRedeem || navigator.onLine === false) {
         setSelectedPaymentMethod(null);
         toast({ type: 'error', title: 'Airtel sale cannot be recorded', message: 'Check the existing payment before taking another.' });
@@ -1679,7 +1692,8 @@ function POSContent() {
   };
 
   const handleConfirmPayment = async () => {
-    const recordingAirtel = selectedPaymentMethod === 'airtel_money';
+    const recordingPochi=selectedPaymentMethod==='pochi_la_biashara';
+    const recordingAirtel = selectedPaymentMethod === 'airtel_money'||recordingPochi;
     if (isCheckingOut || (!recordingAirtel && airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shopId)) return;
     let replayPayload: Parameters<typeof addPendingOrder>[1]['payload'] | undefined;
     try {
@@ -1726,7 +1740,13 @@ function POSContent() {
         if (navigator.onLine === false) throw new Error('Reconnect, then record the same Airtel receipt. Do not take payment again.');
         if (loyaltyPointsToRedeem) throw new Error('Manual Airtel is not available with loyalty redemption.');
         paymentDetails.reference = attempt.reference;
-        paymentDetails.manualAirtelTill = attempt.till;
+        if(recordingPochi){
+          if(attempt.method!=='pochi_la_biashara'||attempt.token!==token||pochiStatus!=='ready'||attempt.till!==pochiDestination)throw new Error('Pochi configuration or session changed. Review existing payment evidence.');
+          paymentDetails.manualPochiDestination=attempt.till;
+        }else{
+          if(attempt.method==='pochi_la_biashara')throw new Error('Payment method changed.');
+          paymentDetails.manualAirtelTill = attempt.till;
+        }
         paymentDetails.cashierConfirmedReceipt = true;
         attempt.submitted = true;
       }
@@ -1922,7 +1942,7 @@ function POSContent() {
         setCheckoutStep(1);
         setFeedbackType('error');
         setFeedbackMessage(message);
-        toast({ type: 'error', title: 'Airtel receipt not confirmed', message });
+        toast({ type: 'error', title: recordingPochi?'Pochi receipt not confirmed':'Airtel receipt not confirmed', message });
         return;
       }
       if (reviewRejectedStock(err)) return;
@@ -2676,6 +2696,9 @@ function POSContent() {
         airtelTill={airtelSetup && airtelSetup.shopId === airtelShopId && !pendingOrderId && !loyaltyPointsToRedeem &&
           (typeof navigator === 'undefined' || navigator.onLine) ? airtelSetup.till : undefined}
         airtelStatus={airtelStatus}
+        pochiStatus={pochiStatus}
+        pochiDestination={pochiDestination}
+        pochiRestriction={pendingOrderId?'Review pending payment first.':loyaltyPointsToRedeem?'Pochi cannot be combined with loyalty redemption.':typeof navigator!=='undefined'&&!navigator.onLine?'Online recording required.':undefined}
         airtelRestriction={pendingOrderId ? 'Check the pending payment before accepting another payment for this sale.' :
           loyaltyPointsToRedeem ? 'This Airtel checkout cannot be combined with loyalty redemption.' :
           typeof navigator !== 'undefined' && navigator.onLine === false ? 'Reconnect before accepting Airtel Money.' : undefined}
