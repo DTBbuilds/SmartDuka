@@ -20,6 +20,13 @@ describe('Hyper Engine report intelligence',()=>{
   const m=comparisonWindows(new Date('2026-11-01T00:00:00Z'),new Date('2026-12-01T00:00:00Z'),'UTC','monthly',now)!;
   expect(m.map(x=>x.days)).toEqual([30,31,30,31,31]);
  });
+ it('reports older server-recorded reconciliation cases without claiming visibility of device-only sales',()=>{
+  const m={orders:0,outstanding:0,cashOutboxReviewCount:1,cashReviewBacklog:{count:3,limited:true,olderThanHour:2,stockReview:2,paymentReview:1,asOf:now.toISOString()}} as unknown as ReportMetrics;
+  const result=analyseDigest(m,unavailableComparison('Insufficient history'));
+  expect(result.actions.find(x=>x.id==='cash-backlog')?.evidence).toContain('At least 3');
+  expect(result.actions.find(x=>x.id==='cash-period-review')?.priority).toBe('high');
+  expect(result.limitations.some(x=>x.includes('Device-only'))).toBe(true);
+ });
  it('prioritises observed negative gross and stockout evidence, never treats an unsupported source as zero',()=>{
   const m={currency:'KES',orders:2,billedRevenue:100,outstanding:10,financialEvidence:{grossProfit:-5,movements:[]},inventoryDigest:{signals:{stockouts:2,stockLimited:true,expiry:null,expiryLimited:true,noSales:3,demandLimited:false,coverageRisk:null,writeoffs:null,lossLimited:true,costUnknown:null}}} as unknown as ReportMetrics;
   const a=analyseDigest(m,unavailableComparison('Insufficient history'));
