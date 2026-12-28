@@ -72,6 +72,8 @@ describe('QUALITY-CORE1 checkout financial integrity', () => {
       findOneResult?: any;
       airtelIndexReady?: boolean;
       duplicateAirtelReceipt?: boolean;
+      duplicatePochiReceipt?:boolean;
+      projectionFailure?:boolean;
     } = {},
   ) {
     orderCtorArgs = [];
@@ -94,6 +96,7 @@ describe('QUALITY-CORE1 checkout financial integrity', () => {
         _id: '507f1f77bcf86cd799439060',
         ...arg,
         save: jest.fn().mockImplementation(async () => {
+          if(overrides.duplicatePochiReceipt)throw Object.assign(new Error('duplicate receipt'),{code:11000,keyPattern:{pochiReceiptKey:1}});
           if (overrides.duplicateAirtelReceipt) {
             throw Object.assign(new Error('duplicate receipt'), { code: 11000, keyPattern: { airtelReceiptKey: 1 } });
           }
@@ -107,6 +110,7 @@ describe('QUALITY-CORE1 checkout financial integrity', () => {
       name: 'shop_airtel_receipt_unique', key: { shopId: 1, airtelReceiptKey: 1 }, unique: true,
       partialFilterExpression: { airtelReceiptKey: { $type: 'string' } },
     }] : [] }) };
+    mockOrderModel.updateOne=jest.fn().mockResolvedValue({modifiedCount:1});
     mockOrderModel.find = jest.fn().mockReturnThis();
     mockOrderModel.findOne = jest
       .fn()
@@ -150,6 +154,7 @@ describe('QUALITY-CORE1 checkout financial integrity', () => {
           provide: PaymentTransactionService,
           useValue: {
             createTransaction: jest.fn().mockImplementation(async (dto: any) => {
+              if(overrides.projectionFailure)throw new Error('projection unavailable');
               paymentTxnArgs.push(dto);
               return {};
             }),
@@ -233,9 +238,26 @@ describe('QUALITY-CORE1 checkout financial integrity', () => {
     const dto=()=>({items:incidentItems(),idempotencyKey:'pochi-checkout-test',expectedTotal:INCIDENT_TOTAL,payments:[{method:'pochi_la_biashara',amount:INCIDENT_TOTAL,reference:' test12345 ',manualPochiDestination:'+254700000001',cashierConfirmedReceipt:true}]});
     it('records separate merchant-confirmed evidence',async()=>{
       await boot({settings});jest.spyOn(service,'manualPochiAvailable').mockResolvedValue(true);
-      await service.checkout(SHOP,USER_A,undefined as any,dto());
-      expect(orderCtorArgs[0]).toMatchObject({pochiReceiptKey:'TEST12345',paymentStatus:'paid',payments:[{method:'pochi_la_biashara',reference:'TEST12345',manualPochiDestination:'+254700000001',pochiVerification:'merchant_confirmed'}]});
+      const saved=await service.checkout(SHOP,USER_A,undefined as any,dto());
+      expect(saved.status).toBe('completed');expect(saved.pochiCompletion).toBe('complete');
+      expect(orderCtorArgs[0]).toMatchObject({pochiReceiptKey:'TEST12345',pochiCompletion:'recording',status:'pending',paymentStatus:'paid',payments:[{method:'pochi_la_biashara',reference:'TEST12345',manualPochiDestination:'+254700000001',pochiVerification:'merchant_confirmed'}]});
       expect(paymentTxnArgs[0]).toMatchObject({paymentMethod:'pochi_la_biashara',referenceNumber:'TEST12345',status:'completed'});
+    });
+    it('rejects duplicate receipts without repeating stock or payment projection',async()=>{
+      await boot({settings,duplicatePochiReceipt:true});jest.spyOn(service,'manualPochiAvailable').mockResolvedValue(true);
+      await expect(service.checkout(SHOP,USER_A,undefined as any,dto())).rejects.toThrow('already recorded');
+      expect(inventoryService.updateStock).not.toHaveBeenCalled();expect(paymentTxnArgs).toHaveLength(0);
+    });
+    it('withholds completion on stock failure',async()=>{
+      await boot({settings});jest.spyOn(service,'manualPochiAvailable').mockResolvedValue(true);
+      inventoryService.updateStock.mockResolvedValue(null);
+      await expect(service.checkout(SHOP,USER_A,undefined as any,dto())).rejects.toThrow(ConflictException);
+      expect(orderCtorArgs[0].status).toBe('pending');expect(paymentTxnArgs).toHaveLength(0);
+    });
+    it('withholds completion on payment projection failure',async()=>{
+      await boot({settings,projectionFailure:true});jest.spyOn(service,'manualPochiAvailable').mockResolvedValue(true);
+      await expect(service.checkout(SHOP,USER_A,undefined as any,dto())).rejects.toThrow(ConflictException);
+      expect(orderCtorArgs[0].status).toBe('pending');
     });
     it('fails closed when unavailable or destination changed',async()=>{
       await boot({settings});jest.spyOn(service,'manualPochiAvailable').mockResolvedValue(false);
