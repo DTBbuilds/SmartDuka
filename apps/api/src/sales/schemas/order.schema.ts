@@ -257,6 +257,15 @@ export class Order {
   @Prop()
   pochiReceiptKey?: string;
 
+  @Prop({enum:['recording','review','complete']})
+  pochiCompletion?: 'recording'|'review'|'complete';
+
+  @Prop()
+  pochiReviewReason?: string;
+
+  @Prop()
+  pochiCompletedAt?: Date;
+
   @Prop({ required: true, unique: true, index: true })
   orderNumber: string;
 
