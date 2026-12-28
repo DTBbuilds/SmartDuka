@@ -119,7 +119,7 @@ export class ReportRendererService {
     if (metrics.paymentMethods.length === 0) return '';
     const rows = metrics.paymentMethods
       .map((m) => `<tr>
-        <td style="padding:6px 12px;font-size:13px;color:#374151;border-bottom:1px solid ${BRAND.line};text-transform:capitalize;">${m.method.replace(/_/g, ' ')}</td>
+        <td style="padding:6px 12px;font-size:13px;color:#374151;border-bottom:1px solid ${BRAND.line};text-transform:capitalize;">${escapeHtml(m.method.replace(/_/g, ' '))}</td>
         <td style="padding:6px 12px;font-size:13px;font-weight:600;color:${BRAND.dark};border-bottom:1px solid ${BRAND.line};text-align:right;">${fmt(m.amount, metrics.currency)}</td>
       </tr>`)
       .join('');
@@ -181,6 +181,16 @@ export class ReportRendererService {
     return [comparison,...i.actions.slice(0,8).flatMap(a=>[a.priority.toUpperCase()+': '+a.title,a.evidence,'Action: '+a.action]),...(i.actions.length===0?['No matching actions returned; not a guarantee that every issue is resolved.']:[]),...i.limitations.map(t=>'Coverage: '+t)];
   }
 
+  private emailOverview(metrics:ReportMetrics):string{
+    const p=metrics.profitability;
+    const tile=(label:string,value:string)=>'<td width="50%" valign="top" style="padding:12px;border:1px solid #e5e7eb;"><p style="margin:0;color:#6b7280;font-size:12px;">'+escapeHtml(label)+'</p><p style="margin:5px 0 0;font-size:19px;font-weight:700;color:#111827;overflow-wrap:anywhere;">'+escapeHtml(value)+'</p></td>';
+    const actions=metrics.intelligence?.actions??[];
+    const focus=actions.slice(0,3).map(a=>'<tr><td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;"><p style="margin:0 0 4px;font-size:11px;font-weight:700;color:#9a3412;">'+escapeHtml(a.priority.toUpperCase())+'</p><p style="margin:0 0 4px;font-size:14px;font-weight:700;">'+escapeHtml(a.title)+'</p><p style="margin:0;font-size:12px;color:#374151;">'+escapeHtml(a.action)+'</p></td></tr>').join('');
+    return '<p style="font-size:14px;color:#374151;">Your '+metrics.frequency+' business overview. Review your recorded performance and the actions that need attention.</p><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>'+tile('Billed sales',fmt(metrics.billedRevenue,metrics.currency))+tile('Gross profit',p?.grossProfit==null?'Unavailable':fmt(p.grossProfit,metrics.currency))+'</tr><tr>'+tile('Completed orders',String(metrics.orders))+tile('Payments linked to sales',fmt(metrics.collectedPayments,metrics.currency))+'</tr></table>'+
+      (focus?'<p style="font-size:14px;font-weight:700;color:#111827;margin:18px 0 8px;">Your priority actions</p><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#fff7ed;border:1px solid #fed7aa;">'+focus+'</table>':'')+
+      '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0;"><tr><td align="center" style="background:#c2410c;border-radius:8px;"><a href="'+escapeHtml(metrics.dashboardUrl)+'" style="display:block;padding:14px 12px;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;">Open full business report</a></td></tr></table>';
+  }
+
   html(metrics: ReportMetrics): string {
     const generatedLocal = localTime(metrics.generatedAt, metrics.timezone);
     return `<!DOCTYPE html>
@@ -196,6 +206,8 @@ export class ReportRendererService {
     <p style="margin:2px 0 0;font-size:12px;color:#9ca3af;">${escapeHtml(metrics.periodLabel)} &middot; ${escapeHtml(metrics.timezone)}</p>
   </td></tr>
   <tr><td style="padding:16px 20px;">
+    ${this.emailOverview(metrics)}
+    <h3 style="font-size:14px;color:#111827;">Detailed financial summary</h3>
     ${this.kpiTable(metrics)}
     ${metrics.financialEvidence ? '<p style="font-size:12px;color:#6b7280;">Period movements use recorded event dates. Order-cohort payments reflect the generation-time records for sales in the period. Expenses are recorded only, not a complete accounting ledger.</p>' : ''}
     ${this.paymentMethodsTable(metrics)}
@@ -209,7 +221,7 @@ export class ReportRendererService {
     ${this.insightsSection(metrics)}
     <table role="presentation" cellpadding="0" cellspacing="0" style="margin:16px auto;">
       <tr><td style="background-color:${BRAND.dark};border-radius:6px;text-align:center;">
-        <a href="${metrics.dashboardUrl}" style="display:inline-block;padding:11px 26px;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;">Open full business report</a>
+        <a href="${escapeHtml(metrics.dashboardUrl)}" style="display:inline-block;padding:11px 26px;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;">Open full business report</a>
       </td></tr>
     </table>
     <p style="margin:0 0 4px;font-size:11px;color:${BRAND.muted};text-align:center;">
@@ -217,8 +229,8 @@ export class ReportRendererService {
     </p>
     <p style="margin:0;font-size:11px;color:${BRAND.muted};text-align:center;">
       Figures are billed sales vs collected payments — outstanding balances are shown separately.
-      Manage reports: <a href="${metrics.preferencesUrl}" style="color:${BRAND.accent};">preferences</a> &middot;
-      <a href="${metrics.preferencesUrl}?unsubscribe=1" style="color:${BRAND.accent};">unsubscribe</a>
+      Manage reports: <a href="${escapeHtml(metrics.preferencesUrl)}" style="color:${BRAND.accent};">preferences</a> &middot;
+      <a href="${escapeHtml(metrics.preferencesUrl+(metrics.preferencesUrl.includes('?')?'&':'?')+'unsubscribe=1')}" style="color:${BRAND.accent};">unsubscribe</a>
     </p>
   </td></tr>
 </table>
