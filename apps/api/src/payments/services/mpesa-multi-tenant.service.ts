@@ -1014,8 +1014,8 @@ export class MpesaMultiTenantService {
     return this.shopModel.findByIdAndUpdate(
       shopId,
       { $set: updateData },
-      { new: true },
-    );
+      { returnDocument: 'after' },
+    ).exec();
   }
 
   /**
