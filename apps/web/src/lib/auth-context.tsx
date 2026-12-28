@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { activityTracker } from './activity-tracker';
 import { statusManager } from './status-manager';
 import { config } from './config';
@@ -10,7 +10,7 @@ import { hotDataManager } from './hot-data-manager';
 import { recordShopLogin, getPreferredShop, getRecentShops, getDeviceId, type RecentShop } from './device-memory';
 import { storeToken, storeShop, storeUser, clearSession, validateSessionIntegrity, shouldRefreshToken, refreshToken as refreshAuthToken, storeCsrfToken, getCsrfToken, resetRefreshAttempts, syncWorkspaceRoutingCookie, signOutCurrentSession } from './secure-session';
 
-import { canResumeRetailSession, sameRenewedSession } from './retail-session-policy';
+import { canResumeRetailSession, sameRenewedSession, classifySessionRecovery } from './retail-session-policy';
 import { decodeWorkspaceClaims, RegistrationResultError, type RegistrationDestination, registrationDestination } from './registration-handoff';
 
 export type AuthUser = {
@@ -75,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isDemoMode, setIsDemoMode] = useState(false);
   const [sessionRecoveryPending, setSessionRecoveryPending] = useState(false);
   const [sessionRecoveryAttempt, setSessionRecoveryAttempt] = useState(0);
+  const recoveryBusy = useRef(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -86,6 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
     };
     const initializeSession = async () => {
+      recoveryBusy.current = true;
       let storedToken = window.localStorage.getItem('smartduka:token');
       const storedShop = window.localStorage.getItem('smartduka:shop');
       const storedDemoMode = window.localStorage.getItem(DEMO_MODE_KEY);
@@ -116,13 +118,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             // blocked until a fresh token for the same server session is available.
             const current=window.localStorage.getItem('smartduka:token');
             if (!renewed || current!==renewed.accessToken) {
-              if (current===storedToken) {
+              let currentClaims=null;
+              try { if(current && current!==storedToken) currentClaims=decodeWorkspaceClaims(current); } catch { /* malformed replacement cannot resume */ }
+              const disposition=classifySessionRecovery(storedToken,current,decoded,currentClaims,Date.now());
+              if (disposition==='retry') {
                 setSessionRecoveryPending(true);
                 return;
               }
-              if (!current || !sameRenewedSession(decoded,decodeWorkspaceClaims(current),Date.now())) {
-                finishRecovery();return;
-              }
+              if (disposition!=='resume' || !current) {finishRecovery();return;}
               storedToken=current;
             } else {
               storedToken=renewed.accessToken;
@@ -172,19 +175,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       finishRecovery();
     };
     
-    void initializeSession();
-    return () => { cancelled = true; };
+    void initializeSession().finally(() => { if(!cancelled) recoveryBusy.current=false; });
+    return () => { cancelled = true; recoveryBusy.current=false; };
   }, [sessionRecoveryAttempt]);
 
   // Mobile browsers suspend timers while backgrounded. Retry only while a
   // previous credential is present and let the server decide whether it lives.
   useEffect(() => {
     if (!sessionRecoveryPending) return;
-    const retry = () => { if (navigator.onLine !== false && document.visibilityState === 'visible') setSessionRecoveryAttempt(n => n+1); };
-    const timer = window.setTimeout(retry, 10000);
+    const retry = () => { if (!recoveryBusy.current && navigator.onLine !== false && document.visibilityState === 'visible') setSessionRecoveryAttempt(n => n+1); };
+    const timer = window.setInterval(retry, 10000);
     window.addEventListener('online', retry);
     document.addEventListener('visibilitychange', retry);
-    return () => { window.clearTimeout(timer); window.removeEventListener('online',retry); document.removeEventListener('visibilitychange',retry); };
+    return () => { window.clearInterval(timer); window.removeEventListener('online',retry); document.removeEventListener('visibilitychange',retry); };
   }, [sessionRecoveryPending, sessionRecoveryAttempt]);
 
   // Proactive token refresh - check every 2 minutes for 15-minute tokens
@@ -664,7 +667,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           <div className="w-full max-w-sm space-y-4 text-center">
             <h1 className="text-xl font-semibold">Restoring your workspace</h1>
             <p role="status" className="text-sm text-muted-foreground">Your session could not be refreshed yet. Reconnect or retry to securely resume.</p>
-            <button type="button" className="rounded-lg bg-primary px-4 py-2 text-primary-foreground" onClick={() => setSessionRecoveryAttempt(n => n+1)}>Retry connection</button>
+            <button type="button" className="rounded-lg bg-primary px-4 py-2 text-primary-foreground" onClick={() => { if(!recoveryBusy.current) setSessionRecoveryAttempt(n => n+1); }}>Retry connection</button>
             <button type="button" className="block w-full text-sm underline" onClick={async () => { const revoked=await signOutCurrentSession(); window.location.replace(revoked?'/login':'/login?reason=local-signout'); }}>Sign out</button>
           </div>
         </main>
