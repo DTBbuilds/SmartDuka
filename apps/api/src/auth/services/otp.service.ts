@@ -150,7 +150,7 @@ export class OtpService {
     }
 
     // Consume an OTP exactly once. Compare-and-set also bounds concurrent guesses.
-    const match = { _id: otp._id, used: false, attempts: otp.attempts, expiresAt: { $gt: new Date() } };
+    const match = { _id: otp._id, used: false, attempts: { $lt: otp.maxAttempts }, expiresAt: { $gt: new Date() } };
     if (otp.code !== normalizedCode) {
       await this.otpModel.updateOne(match, { $inc: { attempts: 1 } });
       throw new UnauthorizedException('Invalid verification code');
