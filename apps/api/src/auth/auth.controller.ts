@@ -33,6 +33,7 @@ import { SkipSubscriptionCheck } from './guards/subscription-status.guard';
 import { CurrentUser } from './decorators/current-user.decorator';
 import { ConfigService } from '@nestjs/config';
 import { CookieService } from './services/cookie.service';
+import { personalTransportAllowed } from './persistent-session-policy';
 import { Throttle } from '@nestjs/throttler';
 import { Logger } from '@nestjs/common';
 
@@ -233,6 +234,7 @@ export class AuthController {
       deviceId?: string;
       deviceFingerprint?: string;
       refreshToken?: string;
+      personalSessionId?: string;
     },
   ) {
     const refreshToken = req.refreshToken || body.refreshToken;
@@ -244,6 +246,9 @@ export class AuthController {
         deviceId: body.deviceId,
         deviceFingerprint: body.deviceFingerprint,
         ipAddress,
+        expectedSessionId:body.personalSessionId,
+        tokenSource:req.refreshTokenSource,
+        transportAllowed:personalTransportAllowed({enabled:process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED,environment:process.env.NODE_ENV,hostname:req.hostname,origin:req.get('origin')}),
       },
     );
 
@@ -253,6 +258,7 @@ export class AuthController {
         result.tokens.accessToken,
         result.tokens.refreshToken,
         result.tokens.csrfToken,
+        result.tokens.persistentPersonal === true ? result.tokens.refreshExpiresIn : undefined,
       );
     }
 
@@ -262,7 +268,8 @@ export class AuthController {
       // Include refreshToken for cross-origin localStorage fallback
       tokens: {
         accessToken: result.tokens?.accessToken,
-        refreshToken: result.tokens?.refreshToken, // For localStorage fallback
+        refreshToken: result.tokens?.persistentPersonal === true ? undefined : result.tokens?.refreshToken,
+        sessionId:result.tokens?.sessionId,
         expiresIn: result.tokens?.expiresIn,
         csrfToken: result.tokens?.csrfToken,
       },
@@ -660,7 +667,8 @@ export class AuthController {
         clientType: s.clientType,
         lastActivityAt: s.lastActivityAt,
         createdAt: (s as any).createdAt,
-        isCurrent: s.accessTokenJti === user.jti,
+        isCurrent: s.sessionId === user.sessionId,
+        persistentPersonal:s.persistentPersonal === true,
       })),
     };
   }
@@ -674,10 +682,9 @@ export class AuthController {
     @Param('sessionId') sessionId: string,
     @CurrentUser() user: any,
   ) {
-    await this.tokenService.terminateSession(
-      sessionId,
-      'User requested termination',
-    );
+    const session = await this.tokenService.getSessionById(sessionId);
+    if (!session || String(session.userId) !== user.sub) throw new UnauthorizedException('Session unavailable');
+    await this.tokenService.terminateSession(sessionId,'User requested termination');
     return { message: 'Session terminated successfully' };
   }
 
@@ -816,7 +823,7 @@ export class AuthController {
   @Post('verify-login-otp')
   @SkipCsrf()
   async verifyLoginOtp(
-    @Body() body: { email: string; code: string },
+    @Body() body: { email: string; code: string; personalDevice?: boolean; deviceId?: string; password?: string },
     @Req() req: any,
     @Res({ passthrough: true }) res: Response,
   ) {
@@ -827,6 +834,7 @@ export class AuthController {
       body.code,
       ipAddress,
       userAgent,
+      {transportAllowed:personalTransportAllowed({enabled:process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED,environment:process.env.NODE_ENV,hostname:req.hostname,origin:req.get('origin')}),optedIn:body.personalDevice,deviceId:body.deviceId,password:body.password},
     );
 
     // Set secure httpOnly cookies
@@ -836,6 +844,7 @@ export class AuthController {
         result.tokens.accessToken,
         result.tokens.refreshToken,
         result.tokens.csrfToken,
+        result.tokens.persistentPersonal === true ? result.tokens.refreshExpiresIn : undefined,
       );
     }
 
@@ -844,7 +853,8 @@ export class AuthController {
       shop: result.shop,
       tokens: {
         accessToken: result.tokens?.accessToken,
-        refreshToken: result.tokens?.refreshToken,
+        refreshToken: result.tokens?.persistentPersonal === true ? undefined : result.tokens?.refreshToken,
+        sessionId:result.tokens?.sessionId,
         expiresIn: result.tokens?.expiresIn,
         csrfToken: result.tokens?.csrfToken,
       },
