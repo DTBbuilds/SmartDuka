@@ -18,6 +18,8 @@ import { ActivityService } from '../activity/activity.service';
 import { validateManualAirtel } from './manual-airtel';
 import { POCHI_PAYMENT_METHOD } from '../shop-settings/pochi-configuration';
 import {assertPochiIntent,validateManualPochi} from './manual-pochi';
+import {pochiPilotAllowed} from './pochi-pilot';
+import {completedPochiEvidence,isPochiOrder} from './pochi-report-evidence';
 import { PaymentTransactionService } from '../payments/services/payment-transaction.service';
 import {
   PaginatedResponse,
@@ -128,7 +130,7 @@ export class SalesService {
       }
     }
 
-    if(pochiIntent&&!(await this.manualPochiAvailable()))throw new ConflictException({code:'POS_POCHI_NOT_READY',message:'Pochi recording is unavailable. Check existing payment evidence.'});
+    if(pochiIntent&&!(await this.manualPochiAvailable(shopId)))throw new ConflictException({code:'POS_POCHI_NOT_READY',message:'Pochi recording is unavailable. Check existing payment evidence.'});
     const stockItems = new Map<string, { productId: string; name: string; quantity: number }>();
     for (const item of dto.items) {
       const productId = canonicalProductId(item.productId);
@@ -769,7 +771,7 @@ export class SalesService {
    */
 
   private assertPochiCompleted(order:OrderDocument){
-    if(order.pochiReceiptKey&&(order.pochiCompletion!=='complete'||order.status!=='completed'||order.paymentStatus!=='paid')){
+    if(isPochiOrder(order)&&!completedPochiEvidence(order)){
       throw new ConflictException({code:'POS_POCHI_REVIEW',message:'Existing Pochi receipt requires reconciliation. Do not create another sale.'});
     }
   }
@@ -777,11 +779,15 @@ export class SalesService {
     await this.orderModel.updateOne({_id:order._id,shopId:order.shopId,pochiCompletion:'recording'},{$set:{pochiCompletion:'review',pochiReviewReason:reason}});
     this.cacheService.deletePattern('shop:'+String(order.shopId)+':orders:*');
   }
-  async manualPochiAvailable():Promise<boolean>{
-    if(process.env.POCHI_CHECKOUT_ENABLED!=='true')return false;
+  async manualPochiAvailable(shopId:string):Promise<boolean>{
+    if(!pochiPilotAllowed(shopId,process.env.POCHI_CHECKOUT_ENABLED,process.env.POCHI_PILOT_SHOP_IDS))return false;
     try{
+      const shop=await this.shopModel.findById(new Types.ObjectId(shopId)).select('status currency').lean<{status?:string;currency?:string}|null>().exec();
+      if(!shop||shop.status!=='active'||shop.currency!=='KES')return false;
       const indexes=await this.orderModel.collection.listIndexes().toArray();
-      return await this.paymentTransactionService.manualPochiProjectionAvailable()&&indexes.some(i=>i.name==='shop_pochi_receipt_unique'&&i.unique===true&&i.key?.shopId===1&&i.key?.pochiReceiptKey===1&&i.partialFilterExpression?.pochiReceiptKey?.$type==='string');
+      const receiptReady=indexes.some(i=>i.name==='shop_pochi_receipt_unique'&&i.unique===true&&Object.keys(i.key??{}).length===2&&i.key?.shopId===1&&i.key?.pochiReceiptKey===1&&i.partialFilterExpression?.pochiReceiptKey?.$type==='string'&&Object.keys(i.partialFilterExpression??{}).length===1);
+      const replayReady=indexes.some(i=>i.unique===true&&Object.keys(i.key??{}).length===2&&i.key?.shopId===1&&i.key?.idempotencyKey===1&&i.partialFilterExpression?.idempotencyKey?.$exists===true&&Object.keys(i.partialFilterExpression??{}).length===1);
+      return receiptReady&&replayReady&&await this.paymentTransactionService.manualPochiProjectionAvailable();
     }catch{return false;}
   }
 
