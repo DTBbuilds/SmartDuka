@@ -3,6 +3,7 @@ import PDFDocument from 'pdfkit';
 import { formatMoney } from '../common/currency';
 import type { FinancialEvidence } from './digest-financial-evidence';
 import type { InventoryDigest } from './digest-inventory.service';
+import type { ReportIntelligence } from '../ai/services/report-intelligence';
 
 /**
  * EMAIL-REPORTS-CORE1 (Phase E) — PROFESSIONAL REPORT PRESENTATION.
@@ -41,6 +42,7 @@ export interface ReportMetrics {
   financialEvidence?: FinancialEvidence;
   inventoryNote?: string;
   inventoryDigest?: InventoryDigest;
+  intelligence?: ReportIntelligence;
   previousPeriod?: { billedRevenue: number; orders: number } | null;
   insights: Array<{ kind: 'fact' | 'suggestion'; text: string }>;
   dashboardUrl: string;
@@ -172,6 +174,13 @@ export class ReportRendererService {
     </table>`;
   }
 
+  private intelligenceLines(metrics:ReportMetrics):string[]{
+    const i=metrics.intelligence;if(!i)return [];
+    const c=i.comparison;
+    const comparison=c.status==='supported'&&c.changePercent!==null?'Billed sales rate: '+(c.changePercent>0?'+':'')+c.changePercent.toFixed(1)+'% vs median of '+c.baselinePeriods+' prior active comparable periods (daily: same weekday; weekly: prior weeks; monthly: prior calendar months, per day).':'Historical comparison unavailable: '+(c.reason??'requires review');
+    return [comparison,...i.actions.slice(0,8).flatMap(a=>[a.priority.toUpperCase()+': '+a.title,a.evidence,'Action: '+a.action]),...(i.actions.length===0?['No matching actions returned; not a guarantee that every issue is resolved.']:[]),...i.limitations.map(t=>'Coverage: '+t)];
+  }
+
   html(metrics: ReportMetrics): string {
     const generatedLocal = localTime(metrics.generatedAt, metrics.timezone);
     return `<!DOCTYPE html>
@@ -196,6 +205,7 @@ export class ReportRendererService {
     ${this.lowStockTable(metrics)}
     ${metrics.inventoryDigest ? '<h3 style="font-size:14px;color:#111827;">Inventory intelligence — current review</h3><p style="font-size:11px;color:#6b7280;">As of '+escapeHtml(metrics.inventoryDigest.asOf)+'</p><table role="presentation" width="100%" cellspacing="0" cellpadding="0">'+metrics.inventoryDigest.rows.map(r=>'<tr><td style="padding:8px;border-bottom:1px solid #e5e7eb;font-size:12px;">'+escapeHtml(r.label)+'</td><td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:right;font-size:12px;font-weight:600;">'+escapeHtml(r.value)+'</td></tr>').join('')+'</table>'+metrics.inventoryDigest.reminders.map(t=>'<p style="font-size:12px;color:#6b7280;">'+escapeHtml(t)+'</p>').join('') : ''}
     ${metrics.inventoryNote ? '<p style="font-size:12px;color:#6b7280;">' + escapeHtml(metrics.inventoryNote) + '</p>' : ''}
+    ${metrics.intelligence?'<h3 style="font-size:14px;color:#111827;">Hyper Engine — priority review</h3>'+this.intelligenceLines(metrics).map(t=>'<p style="font-size:12px;color:#374151;">'+escapeHtml(t)+'</p>').join(''):''}
     ${this.insightsSection(metrics)}
     <table role="presentation" cellpadding="0" cellspacing="0" style="margin:16px auto;">
       <tr><td style="background-color:${BRAND.dark};border-radius:6px;text-align:center;">
@@ -261,6 +271,7 @@ export class ReportRendererService {
     lines.push('');
     if(metrics.inventoryDigest){lines.push('Inventory intelligence — current review ('+metrics.inventoryDigest.asOf+')');for(const r of metrics.inventoryDigest.rows)lines.push(r.label+': '+r.value);for(const t of metrics.inventoryDigest.reminders)lines.push('Review: '+t);}
     if (metrics.inventoryNote) lines.push(metrics.inventoryNote);
+    if(metrics.intelligence)lines.push('Hyper Engine — priority review',...this.intelligenceLines(metrics));
     lines.push(`Full business report: ${metrics.dashboardUrl}`);
     lines.push(`Manage reports: ${metrics.preferencesUrl}`);
     lines.push(`Generated ${localTime(metrics.generatedAt, metrics.timezone)} (UTC ${metrics.generatedAt.toISOString().slice(11, 16)})`);
@@ -433,6 +444,14 @@ export class ReportRendererService {
       y += 42;
     }
 
+    if(metrics.intelligence){
+      ensureSpace(32);
+      doc.fillColor('#111827').fontSize(12).font('Helvetica-Bold').text('Hyper Engine — priority review',48,y);y+=20;
+      for(const line of this.intelligenceLines(metrics)){
+        doc.font('Helvetica').fontSize(9);const h=doc.heightOfString(escapePdf(line),{width:W})+8;
+        ensureSpace(h);doc.fillColor('#374151').font('Helvetica').fontSize(9).text(escapePdf(line),48,y,{width:W});y+=h;
+      }
+    }
     // Insights
     if (metrics.insights.length > 0) {
       ensureSpace(30);
