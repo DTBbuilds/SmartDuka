@@ -51,10 +51,10 @@ export function SessionExpiryWarning() {
     let cancelled=false;
     const recover=async()=>{
       const {refreshToken,getToken}=await import('@/lib/secure-session');
-      const {canResumeRetailSession}=await import('@/lib/retail-session-policy');
+      const {canAttemptSessionRecovery}=await import('@/lib/retail-session-policy');
       const {decodeWorkspaceClaims}=await import('@/lib/registration-handoff');
       const claims=decodeWorkspaceClaims(token);
-      if(claims.role!=='super_admin'&&canResumeRetailSession(localStorage.getItem('smartduka:lastActivity'),Date.now())){
+      if(canAttemptSessionRecovery(claims,localStorage.getItem('smartduka:lastActivity'),Date.now())){
         const result=await refreshToken();
         if(cancelled)return;
         if(result&&getToken()===result.accessToken){
