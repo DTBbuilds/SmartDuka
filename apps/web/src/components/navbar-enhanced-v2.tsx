@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   ShoppingCart,
+  CircleHelp,
   Package,
   BarChart3,
   Settings,
@@ -25,10 +26,13 @@ import { useAuth } from "@/lib/auth-context";
 import { LanguageSwitcher } from "./language-switcher";
 import { useState } from "react";
 import { cn } from "@smartduka/ui";
+import {useInboxUnreadCount} from "./inbox-notification-badge";
+import {guardRegisterLink} from "./pos-home-ui";
 
 export function NavbarEnhancedV2() {
   const pathname = usePathname();
   const { user, logout } = useAuth();
+  const {unreadCount}=useInboxUnreadCount();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
 
@@ -122,7 +126,8 @@ export function NavbarEnhancedV2() {
         </div>
 
         {/* Right Side */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1 sm:gap-2">
+          {isCashier && <Link href="/inbox" onClick={guardRegisterLink} title="Help Center" aria-current={pathname==="/inbox"?"page":undefined} aria-label={`Help Center${unreadCount>0?`, ${unreadCount} unread`:""}`} className={cn("relative inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-full border px-2 text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring",pathname==="/inbox"?"border-orange-300 bg-orange-100 text-orange-900 dark:bg-orange-950 dark:text-orange-200":"border-border hover:bg-muted")}><CircleHelp aria-hidden="true" className="h-5 w-5 shrink-0"/><span className="hidden min-[375px]:inline">Help</span>{unreadCount>0&&<span aria-hidden="true" className="absolute -right-1 -top-1 rounded-full bg-destructive px-1 text-[10px] text-destructive-foreground">{unreadCount>99?"99+":unreadCount}</span>}</Link>}
           {/* Language Switcher - Hidden on small screens */}
           <div className="hidden sm:block">
             <LanguageSwitcher />
