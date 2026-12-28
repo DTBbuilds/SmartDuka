@@ -1,3 +1,4 @@
+import {isPochiOrder,completedPochiEvidence} from '../sales/pochi-report-evidence';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -34,6 +35,7 @@ import { localYmd, shopDayRangeUtc, addCalendarDays, readShopTimezone } from '..
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 interface CanonicalOrderFacts {
+  pochiReviewCount:number;
   profitability: { costOfGoodsSold: number | null; grossProfit: number | null; grossMargin: number | null; costedLines: number; totalLines: number; reason: string | null };
   billedRevenue: number;
   collectedPayments: number;
@@ -49,6 +51,7 @@ interface CanonicalOrderFacts {
 
 function accumulateOrders(orders: any[]): CanonicalOrderFacts {
   const facts: CanonicalOrderFacts = {
+    pochiReviewCount:0,
     profitability: { costOfGoodsSold: null, grossProfit: null, grossMargin: null, costedLines: 0, totalLines: 0, reason: null },
     billedRevenue: 0,
     collectedPayments: 0,
@@ -68,6 +71,7 @@ function accumulateOrders(orders: any[]): CanonicalOrderFacts {
   for (const order of orders) {
     // Canonical sales scope: COMPLETED orders only. Pending orders have not
     // settled; void orders are reversed — neither is recognised revenue.
+    if(isPochiOrder(order)&&order.status!=='void'&&!order.deletedAt&&!completedPochiEvidence(order)){facts.pochiReviewCount++;continue;}
     if (order.status !== 'completed') continue;
 
     facts.orders += 1;
