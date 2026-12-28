@@ -121,7 +121,7 @@ export class CookieService {
   ): void {
     this.setAccessTokenCookie(res, accessToken);
     if (personalRefreshSeconds !== undefined) {
-      res.cookie(PERSONAL_REFRESH_COOKIE,refreshToken,{httpOnly:true,secure:true,sameSite:'strict',path:'/api/v1/auth',maxAge:Math.min(this.REFRESH_TOKEN_MAX_AGE,Math.max(0,personalRefreshSeconds*1000))});
+      res.cookie(PERSONAL_REFRESH_COOKIE,refreshToken,{httpOnly:true,secure:true,sameSite:'strict',path:'/',maxAge:Math.min(this.REFRESH_TOKEN_MAX_AGE,Math.max(0,personalRefreshSeconds*1000))});
       res.clearCookie(CookieService.REFRESH_TOKEN_COOKIE,{httpOnly:true,secure:this.isProduction,sameSite:this.isCrossOrigin?'none':'lax',path:this.isProduction?'/api/v1/auth':'/',domain:this.cookieDomain});
     } else {
       this.setRefreshTokenCookie(res, refreshToken);
@@ -130,7 +130,7 @@ export class CookieService {
   }
 
   clearPersonalRefreshCookie(res: Response): void {
-    res.clearCookie(PERSONAL_REFRESH_COOKIE,{httpOnly:true,secure:true,sameSite:'strict',path:'/api/v1/auth'});
+    res.clearCookie(PERSONAL_REFRESH_COOKIE,{httpOnly:true,secure:true,sameSite:'strict',path:'/'});
   }
 
   /**
