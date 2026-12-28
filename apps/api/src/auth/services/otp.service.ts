@@ -122,7 +122,7 @@ export class OtpService {
   async verifyOtp(
     email: string,
     code: string,
-    type: 'registration' | 'password_reset' | 'email_verification' | 'login' | 'password_change',
+    type: 'registration' | 'password_reset' | 'email_verification' | 'login' | 'password_change' | 'super_admin_personal',
   ): Promise<{ valid: boolean; message: string }> {
     const normalizedEmail = email.toLowerCase().trim();
     const normalizedCode = code.trim();
@@ -269,11 +269,12 @@ export class OtpService {
     userName: string,
     ipAddress?: string,
     userAgent?: string,
+    purpose: 'login' | 'super_admin_personal' = 'login',
   ): Promise<{ success: boolean; message: string; expiresIn?: number }> {
     const normalizedEmail = email.toLowerCase().trim();
 
     // Check cooldown
-    const cooldownCheck = await this.canRequestOtp(normalizedEmail, 'login');
+    const cooldownCheck = await this.canRequestOtp(normalizedEmail, purpose);
     if (!cooldownCheck.allowed) {
       throw new BadRequestException(
         `Please wait ${cooldownCheck.waitSeconds} seconds before requesting a new code.`,
@@ -282,7 +283,7 @@ export class OtpService {
 
     // Invalidate any existing unused OTPs for this email
     await this.otpModel.updateMany(
-      { email: normalizedEmail, type: 'login', used: false },
+      { email: normalizedEmail, type: purpose, used: false },
       { used: true },
     );
 
@@ -294,7 +295,7 @@ export class OtpService {
     const otp = new this.otpModel({
       email: normalizedEmail,
       code,
-      type: 'login',
+      type: purpose,
       expiresAt,
       ipAddress,
       userAgent,
