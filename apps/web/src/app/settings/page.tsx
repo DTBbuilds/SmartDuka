@@ -625,7 +625,7 @@ export default function SettingsPage() {
 
         <SettingsPanel active={activeTab} value="pochi">
           {isKes && airtelShopId && token && user?.role === 'admin' ? (
-            <PochiSettings key={airtelShopId+':'+token} shopId={airtelShopId} token={token}/>
+            <PochiSettings key={airtelShopId} shopId={airtelShopId} token={token}/>
           ) : <Card><CardContent className="pt-6"><p role="alert">Pochi configuration requires an authorised administrator of an active KES shop.</p></CardContent></Card>}
         </SettingsPanel>
 
