@@ -2260,7 +2260,7 @@ function POSContent() {
   /> : null;
 
   return (
-    <main data-register={isCheckingOut ? "processing" : cartItems.length ? "cart" : "empty"} className="bg-background flex flex-col min-h-screen lg:min-h-0 lg:h-[calc(100dvh-var(--admin-top,0px))]">
+    <main data-register={isCheckingOut ? "processing" : cartItems.length ? "cart" : "empty"} className="pos-register-viewport bg-background flex min-w-0 flex-col lg:min-h-0 lg:h-[calc(100dvh-var(--admin-top,0px))]">
 
       
       {/* Quantity Pad Modal */}
@@ -2341,7 +2341,7 @@ function POSContent() {
       />
       
       {/* Header - Ultra compact on mobile */}
-      <header className="shrink-0 sticky top-16 lg:top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 py-1.5 lg:py-2">
+      <header className="shrink-0 relative lg:sticky lg:top-0 z-10 lg:z-40 border-b bg-background py-1.5 lg:py-2">
         <div className="w-full px-2 lg:px-4">
           <div className="flex items-center justify-between gap-2 text-xs">
             {/* Left: Shop name */}
@@ -2425,11 +2425,11 @@ function POSContent() {
 
       {/* Main content - Responsive grid (hidden during checkout) */}
       {!isCheckoutMode && (
-      <div className="flex-1 min-h-0 w-full px-2 lg:px-4 py-2 lg:py-3 pb-24 lg:pb-3 overflow-hidden">
-        <div className="grid gap-2 lg:gap-4 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_420px] lg:grid-rows-[minmax(0,1fr)] h-[calc(100vh-140px)] lg:h-full">
-          <section className="space-y-2 lg:space-y-3 overflow-hidden flex flex-col">
-            <Card className="min-w-0 flex-1 overflow-hidden border-0 shadow-none flex flex-col lg:border lg:shadow-sm">
-              <CardHeader className="p-2 lg:p-4 pb-0">
+      <div className="flex-1 min-h-0 w-full min-w-0 px-2 lg:px-4 py-2 lg:py-3 overflow-hidden">
+        <div className="grid gap-2 lg:gap-4 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_420px] grid-rows-[minmax(0,1fr)] h-full min-h-0">
+          <section className="min-h-0 min-w-0 gap-2 lg:gap-3 overflow-hidden flex flex-col">
+            <Card className="min-h-0 min-w-0 flex-1 overflow-hidden border-0 shadow-none flex flex-col lg:border lg:shadow-sm">
+              <CardHeader className="shrink-0 p-2 lg:p-4 pb-0">
                 {/* Search Bar - Compact on mobile */}
                 <div className="flex items-center gap-2 rounded-full border bg-slate-50 dark:bg-slate-900/50 px-3 py-2">
                   <Search className="h-4 w-4 text-muted-foreground flex-shrink-0" />
@@ -2451,21 +2451,21 @@ function POSContent() {
                   )}
                 </div>
               </CardHeader>
-              <CardContent className="p-2 lg:pt-4 lg:px-4 flex-1 overflow-hidden flex flex-col">
-                <Tabs value={tab} onValueChange={setTab} className="flex-1 flex flex-col overflow-hidden">
-                  <TabsList className="w-full justify-start overflow-x-auto scrollbar-hide mb-2">
+              <CardContent className="p-2 lg:pt-4 lg:px-4 min-h-0 min-w-0 flex-1 overflow-hidden flex flex-col">
+                <Tabs value={tab} onValueChange={setTab} className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
+                  <TabsList aria-label="Product categories" data-pos-category-strip className="w-full min-w-0 shrink-0 h-auto min-h-12 lg:min-h-10 justify-start gap-1 overflow-x-auto overflow-y-hidden scrollbar-hide mb-2 touch-pan-x">
                     {categoryTabs.map((category) => (
                       <TabsTrigger 
                         key={category.id} 
                         value={category.id} 
-                        className="px-3 lg:px-5 text-xs lg:text-sm whitespace-nowrap"
+                        className="shrink-0 min-h-10 lg:min-h-8 px-3 lg:px-5 text-xs lg:text-sm whitespace-nowrap"
                       >
                         {category.label}
                       </TabsTrigger>
                     ))}
                   </TabsList>
                   {categoryTabs.map((category) => (
-                    <TabsContent key={category.id} value={category.id} className="flex-1 overflow-hidden mt-0 lg:mt-2">
+                    <TabsContent key={category.id} value={category.id} className="flex-1 min-h-0 min-w-0 overflow-hidden mt-0 lg:mt-2">
                       {!loading && !error && emptyCatalogue && !q && tab === "all" ? (
                         <div className="h-full overflow-y-auto px-4 py-10 text-center">
                           <h2 className="text-lg font-semibold">No active products here yet</h2>
@@ -2494,7 +2494,7 @@ function POSContent() {
                           isLoading={loading}
                           error={error || undefined}
                           formatCurrency={formatCurrency}
-                          maxHeight="h-full"
+                          maxHeight="h-full min-h-0"
                           cartQuantities={cartQuantities}
                         />
                       )}
