@@ -1,4 +1,5 @@
 import { DigestInventoryService } from './digest-inventory.service';
+import { DigestPerformanceService } from './digest-performance.service';
 import { Product,ProductSchema } from '../inventory/schemas/product.schema';
 import { Branch,BranchSchema } from '../branches/branch.schema';
 import { ShopsModule } from '../shops/shops.module';
@@ -45,6 +46,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     ReportNarrativeService,
     OwnerEmailActionsService,
     DigestInventoryService,
+    DigestPerformanceService,
   ],
   controllers: [ReportsController, ReportPreferencesController, OwnerEmailActionsController],
   exports: [ReportsService, ReportPreferencesService, ReportSchedulerService],
