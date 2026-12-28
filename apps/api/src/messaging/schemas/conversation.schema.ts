@@ -12,7 +12,10 @@ export class Conversation {
   shopId: Types.ObjectId;
 
   @Prop({ type: Types.ObjectId, index: true })
-  adminUserId?: Types.ObjectId; // Shop admin who initiated
+  adminUserId?: Types.ObjectId; // Legacy field: originating shop account
+
+  @Prop({enum:['admin','cashier'],index:true})
+  requesterRole?: 'admin'|'cashier';
 
   @Prop({ type: Types.ObjectId, index: true })
   superAdminId?: Types.ObjectId; // Super admin assigned
@@ -58,6 +61,7 @@ export const ConversationSchema = SchemaFactory.createForClass(Conversation);
 
 // Indexes for efficient queries
 ConversationSchema.index({ shopId: 1, status: 1 });
+ConversationSchema.index({shopId:1,requesterRole:1,adminUserId:1,lastMessageAt:-1});
 ConversationSchema.index({ superAdminId: 1, status: 1 });
 ConversationSchema.index({ lastMessageAt: -1 });
 ConversationSchema.index({ status: 1, priority: 1 });
