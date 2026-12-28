@@ -299,7 +299,7 @@ export function refreshToken():Promise<{accessToken:string;csrfToken:string}|nul
  const task=navigator.locks
   ? navigator.locks.request('smartduka-session-renewal',{signal:AbortSignal.timeout(18000)},run)
   : run();
- refreshInFlight=task.catch(()=>null).finally(()=>{refreshInFlight=null;});
+ refreshInFlight=(async()=>await task)().catch(()=>null).finally(()=>{refreshInFlight=null;});
  return refreshInFlight;
 }
 async function performRefresh(source:string):Promise<{accessToken:string;csrfToken:string}|null>{
