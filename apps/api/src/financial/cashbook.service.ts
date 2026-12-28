@@ -63,11 +63,11 @@ export class CashbookService{
      const order=lookup.get(String(p.orderId)),key=provider(p);
      return [cashbookEntry({id:String(p._id),source:'pos',date:p.completedAt,description:p.orderNumber,method:p.paymentMethod,currency:order?.currency,amount:p.amount,review:!order||order.transactionType!=='sale'||!!order.deletedAt||order.status==='void'||!!(key&&duplicates.has(key))||(p.paymentMethod==='pochi_la_biashara'&&!matchesPochiProjection(order,p))})];
     });
-    const pending=await this.orders.find({shopId:tenant,createdAt:range,pochiReceiptKey:{$type:'string'},pochiCompletion:{$ne:'complete'},deletedAt:null,status:{$ne:'void'}}).select('orderNumber createdAt currency').limit(LIMIT+1).lean().exec();
+    const pending=await this.orders.find({shopId:tenant,createdAt:range,pochiReceiptKey:{$type:'string'},pochiCompletion:{$ne:'complete'},deletedAt:null,status:{$ne:'void'}}).select('orderNumber createdAt currency').sort({_id:1}).limit(LIMIT+1).lean<Array<{_id:Types.ObjectId;orderNumber:string;createdAt?:Date;currency?:string}>>().exec();
     const projected=new Set(visible.map(p=>String(p.orderId)));
     const unresolved=pending.slice(0,LIMIT).filter(o=>!projected.has(String(o._id))&&inRange(o.createdAt,start,end));
     const reviewRows=unresolved.map(o=>cashbookEntry({id:'pochi-review:'+String(o._id),source:'pos',date:o.createdAt!,description:o.orderNumber+' — Pochi reconciliation required',method:'pochi_la_biashara',currency:o.currency,review:true}));
-    return {rows:[...rows,...reviewRows],limited:docs.length>LIMIT||pending.length>LIMIT||rows.length!==visible.length};
+    return {rows:[...rows,...reviewRows],limited:docs.length>LIMIT||pending.length>LIMIT||pending.some(o=>!inRange(o.createdAt,start,end))||rows.length!==visible.length};
    }),
    source('repayment',async()=>{
     const docs=await this.invoices.find({shopId:tenant,type:'sale',orderId:null,currencySource:'shop_at_creation',payments:{$elemMatch:{date:range,method:'cash',approvalStatus:'auto_approved',recordedBy:{$exists:true}}}}).select('invoiceNumber currency status payments').sort({_id:1}).limit(LIMIT+1).lean().exec();
