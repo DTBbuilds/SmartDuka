@@ -45,7 +45,7 @@ export class DeviceFingerprint {
   trustedAt?: Date;
 
   @Prop({ default: true })
-  isActive: true;
+  isActive: boolean;
 
   @Prop()
   expiresAt?: Date; // For temporary trusted devices
