@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const origin='http://127.0.0.1:3000', api='http://127.0.0.1:5000';
 const shopId='507f1f77bcf86cd799439011', owner='507f1f77bcf86cd799439012', staff='507f1f77bcf86cd799439013';
-const id='507f1f77bcf86cd799439014';
+const id='507f1f77bcf86cd799439014',cashierId='507f1f77bcf86cd799439015';
 async function run() {
  const browser=await chromium.launch({headless:true});
  try {
@@ -13,13 +13,13 @@ async function run() {
    const writes=[];
    const now=()=>new Date().toISOString();
    const add=(senderType,content)=>{
-     const m={_id:String(messages.length+1).padStart(24,'0'),conversationId:id,senderId:senderType==='admin'?owner:staff,senderType,content,createdAt:now(),status:'sent',supportEmailState:'queued',attachments:[]};
+     const m={_id:String(messages.length+1).padStart(24,'0'),conversationId:id,senderId:senderType==='admin'?owner:senderType==='cashier'?cashierId:staff,senderType,content,createdAt:now(),status:'sent',supportEmailState:'queued',attachments:[]};
      messages.push(m);
-     conversation={...conversation,lastMessageAt:now(),lastMessagePreview:content,[senderType==='admin'?'unreadCountSuperAdmin':'unreadCountAdmin']:1};
+     conversation={...conversation,lastMessageAt:now(),lastMessagePreview:content,[senderType!=='super_admin'?'unreadCountSuperAdmin':'unreadCountAdmin']:1};
      return m;
    };
    const open=async(role)=>{
-    const user={sub:role==='admin'?owner:staff,role,shopId:role==='admin'?shopId:undefined,email:role+'@example.test',exp:Math.floor(Date.now()/1000)+7200};
+    const user={sub:role==='admin'?owner:role==='cashier'?cashierId:staff,role,shopId:role!=='super_admin'?shopId:undefined,email:role+'@example.test',exp:Math.floor(Date.now()/1000)+7200};
     const shop={id:shopId,name:'Synthetic shop',status:'active',currency:'KES'};
     const token='eyJhbGciOiJub25lIn0.'+Buffer.from(JSON.stringify(user)).toString('base64')+'.fixture';
     const context=await browser.newContext({viewport,serviceWorkers:'block'});
@@ -29,7 +29,7 @@ async function run() {
      if(!localStorage.getItem('smartduka:token')){
       localStorage.setItem('smartduka:token',token);
       localStorage.setItem('smartduka:user',JSON.stringify(user));
-      if(user.role==='admin')localStorage.setItem('smartduka:shop',JSON.stringify(shop));
+      if(user.role!=='super_admin')localStorage.setItem('smartduka:shop',JSON.stringify(shop));
      }
     },{user,shop,token});
     await context.route('**/*',async route=>{
@@ -43,16 +43,16 @@ async function run() {
        assert.equal(req.headers().authorization,'Bearer '+token);
        const prefix=role==='super_admin'?'/messaging/super-admin':'/messaging';
        if(path.endsWith(prefix+'/email-health'))return send({enabled:false,recipientConfigured:true,providerReady:true,counts:{queued:messages.length},asOf:now()});
-       if(path.endsWith(prefix+'/unread-count'))return send({unreadCount:conversation?.[role==='admin'?'unreadCountAdmin':'unreadCountSuperAdmin']||0});
+       if(path.endsWith(prefix+'/unread-count'))return send({unreadCount:conversation?.[role!=='super_admin'?'unreadCountAdmin':'unreadCountSuperAdmin']||0});
        if(path.endsWith(prefix+'/conversations')&&method==='GET')return send({conversations:conversation?[conversation]:[],total:conversation?1:0,page:1,pages:1,limit:20});
-       if(path.endsWith('/messaging/conversations')&&method==='POST'&&role==='admin'){
+       if(path.endsWith('/messaging/conversations')&&method==='POST'&&role!=='super_admin'){
         const body=req.postDataJSON();writes.push({role,type:'create'});
-        conversation={_id:id,shopId,adminUserId:owner,subject:body.subject,type:body.type,priority:'normal',status:'open',unreadCountAdmin:0,unreadCountSuperAdmin:0,createdAt:now(),updatedAt:now(),tags:[]};
-        add('admin',body.initialMessage);return send(conversation,201);
+        conversation={_id:id,shopId,adminUserId:role==='cashier'?cashierId:owner,requesterRole:role,subject:body.subject,type:body.type,priority:'normal',status:'open',unreadCountAdmin:0,unreadCountSuperAdmin:0,createdAt:now(),updatedAt:now(),tags:[]};
+        add(role,body.initialMessage);return send(conversation,201);
        }
        if(path.endsWith(prefix+'/conversations/'+id+'/messages'))return send({conversation,messages,total:messages.length,page:1,pages:1,limit:50});
        if(path.endsWith(prefix+'/conversations/'+id+'/read')){
-        conversation={...conversation,[role==='admin'?'unreadCountAdmin':'unreadCountSuperAdmin']:0};return send({success:true},201);
+        conversation={...conversation,[role!=='super_admin'?'unreadCountAdmin':'unreadCountSuperAdmin']:0};return send({success:true},201);
        }
        if(path.endsWith(prefix+'/messages')&&method==='POST'){
         if(failReply){failReply=false;return send({message:'Fixture request rejected'},503);}
@@ -65,7 +65,7 @@ async function run() {
       }
       if(/\/(ping|health|status)$/.test(path))return send({status:'ok',success:true});
       if(path.includes('/branches'))return send([]);
-      if(path.endsWith('/auth/me'))return send({user,shop:role==='admin'?shop:null});
+      if(path.endsWith('/auth/me'))return send({user,shop:role!=='super_admin'?shop:null});
       return send({success:true,data:[],items:[]});
     });
     const page=await context.newPage();
@@ -117,6 +117,18 @@ async function run() {
    await b.page.getByText('Conversation marked as resolved',{exact:true}).waitFor();
    assert.equal(conversation.status,'resolved');
    await a.context.close();await b.context.close();
+   conversation=null;messages=[];
+   const cashier=await open('cashier');
+   await cashier.page.goto(origin+'/inbox',{waitUntil:'domcontentloaded'});
+   await cashier.page.getByRole('link',{name:/^Help Center/}).and(cashier.page.locator('a:visible')).waitFor({timeout:60000});
+   await cashier.page.getByRole('button',{name:'New support request',exact:true}).first().click({timeout:60000});
+   await cashier.page.getByPlaceholder('What do you need help with?').fill('Cashier fixture help');
+   await cashier.page.getByPlaceholder('Describe your issue or question...').fill('Cashier needs assistance.');
+   await cashier.page.getByRole('button',{name:'Submit support request'}).click();
+   await cashier.page.getByText('Cashier needs assistance.',{exact:true}).last().waitFor();
+   assert.equal(conversation.requesterRole,'cashier');
+   assert.equal(messages[0].senderType,'cashier');
+   await cashier.context.close();
    console.log('PASS support browser fixture',viewport.width,'new ticket, deep link, rejected reply preserves draft, retry, customer reply visibility, resolve, responsive viewport');
  }
  } finally { await browser.close(); }
