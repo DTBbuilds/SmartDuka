@@ -1383,6 +1383,11 @@ If you did not request a password reset, you can safely ignore this email — yo
       this.logger.log(`OTP check for ${user.email}: required=${requiresOtp}, reason=${otpReason}`);
     }
 
+    if (dto.personalDevice === true) {
+      if (user.role !== 'admin' || shop.status !== 'active' || !this.otpService || !validPersonalDeviceId(dto.deviceId)) throw new UnauthorizedException('Personal device enrolment unavailable');
+      requiresOtp = true;
+      otpReason = 'personal_device_enrolment';
+    }
     if (requiresOtp && this.otpService) {
       try {
         await this.otpService.sendLoginOtp(
