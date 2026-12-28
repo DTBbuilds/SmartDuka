@@ -36,6 +36,6 @@ import { Shop, ShopSchema } from '../shops/schemas/shop.schema';
   ],
   providers: [ReconciliationService, ExpenseService, CustomerBalancesService, SupplierPurchaseReviewService, CashbookService, ProfitEvidenceService],
   controllers: [ReconciliationController, ExpenseController, CustomerBalancesController, SupplierPurchaseReviewController, CashbookController, ProfitEvidenceController],
-  exports: [ReconciliationService, CustomerBalancesService, SupplierPurchaseReviewService],
+  exports: [ReconciliationService, CustomerBalancesService, SupplierPurchaseReviewService, ProfitEvidenceService, CashbookService],
 })
 export class FinancialModule {}

@@ -62,6 +62,7 @@ describe('EMAIL-REPORTS-CORE1 durable report scheduler', () => {
         return makeRun(data);
       }),
       {
+        exists: jest.fn(async()=>null),
         create: jest.fn((data: any) => {
           if (data.runId && runs.some((r) => r.runId === data.runId)) {
             const err: any = new Error('E11000');
@@ -93,7 +94,7 @@ describe('EMAIL-REPORTS-CORE1 durable report scheduler', () => {
           return { exec: jest.fn().mockResolvedValue(candidate) };
         }),
         updateOne: jest.fn(async (filter: any, update: any) => {
-          const doc = runs.find((r) => String(r._id) === String(filter._id));
+          const doc = runs.find(r=>String(r._id)===String(filter._id)&&Object.entries(filter).every(([k,v])=>k==='_id'||r[k]===v));
           if (doc) Object.assign(doc, update.$set);
           return { modifiedCount: doc ? 1 : 0 };
         }),
@@ -101,7 +102,10 @@ describe('EMAIL-REPORTS-CORE1 durable report scheduler', () => {
           exec: jest.fn(async () => {
             let n = 0;
             for (const r of runs) {
-              if (r.status === 'processing' && r.claimedAt && r.claimedAt < filter.claimedAt.$lt) {
+              const stage=filter.dispatchStage;
+              const stageMatches=typeof stage==='string'?r.dispatchStage===stage:stage?.$ne!==undefined?r.dispatchStage!==stage.$ne:true;
+              const attemptsMatch=filter.attempts?.$lt!==undefined?r.attempts<filter.attempts.$lt:filter.attempts?.$gte!==undefined?r.attempts>=filter.attempts.$gte:true;
+              if (r.status === 'processing' && r.claimedAt && r.claimedAt < filter.claimedAt.$lt && stageMatches && attemptsMatch) {
                 Object.assign(r, update.$set);
                 n++;
               }
@@ -137,7 +141,7 @@ describe('EMAIL-REPORTS-CORE1 durable report scheduler', () => {
           lean: jest.fn(() => ({
             exec: jest.fn().mockResolvedValue(
               opts.shop === undefined
-                ? { name: 'Load & Go', currency: 'KES', ownerId: 'owner-1' }
+                ? { name: 'Load & Go', currency: 'KES', ownerId: 'owner-1', status:'active' }
                 : opts.shop,
             ),
           })),
@@ -291,6 +295,13 @@ describe('EMAIL-REPORTS-CORE1 durable report scheduler', () => {
     expect(runs[0].lastError).toBe('unsubscribed');
   });
 
+  it('disabled frequency after queueing suppresses delivery',async()=>{
+    const {scheduler,runs,emailService,preferencesService}=boot({flag:'true'});
+    await scheduler.onModuleInit();await scheduler.createDueRuns();
+    const p=await preferencesService.getOrCreate(SHOP);p.daily.enabled=false;
+    await scheduler.deliverPendingRuns();expect(emailService.sendEmail).not.toHaveBeenCalled();expect(runs[0].status).toBe('suppressed');
+  });
+
   it('no verified recipients → suppressed (never sent, never silently "delivered")', async () => {
     const { scheduler, runs, emailService, preferencesService } = boot({ flag: 'true' });
     await scheduler.onModuleInit();
@@ -334,10 +345,31 @@ describe('EMAIL-REPORTS-CORE1 durable report scheduler', () => {
     await scheduler.createDueRuns();
     const run = runs[0];
     run.status = 'processing';
+    run.dispatchStage='preparing';
     run.claimedAt = new Date(Date.now() - 20 * 60_000); // 20 min ago (> 15 min stale)
     await (scheduler as any).recoverStaleClaims();
     expect(run.status).toBe('queued');
     expect(run.claimedAt).toBeNull();
+  });
+
+  it.each(['dispatching',undefined])('stale dispatch or legacy claim (%s) is never automatically resent',async(stage)=>{
+    const {scheduler,runs,emailService}=boot({flag:'true'});await scheduler.onModuleInit();await scheduler.createDueRuns();
+    const run=runs[0];run.status='processing';run.dispatchStage=stage;run.claimedAt=new Date(Date.now()-20*60000);run.attempts=1;
+    await (scheduler as any).recoverStaleClaims();await scheduler.deliverPendingRuns();
+    expect(run.status).toBe('failed');expect(run.attempts).toBe(3);expect(run.dispatchStage).toBe('uncertain');expect(emailService.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('provider throws after dispatch: manual reconciliation, no retry',async()=>{
+    const {scheduler,runs,emailService}=boot({flag:'true'});await scheduler.onModuleInit();await scheduler.createDueRuns();
+    emailService.sendEmail.mockRejectedValue(new Error('connection lost'));await scheduler.deliverPendingRuns();
+    expect(runs[0].dispatchStage).toBe('uncertain');expect(runs[0].attempts).toBe(3);
+    jest.setSystemTime(new Date('2026-10-23T19:00:00Z'));await scheduler.deliverPendingRuns();expect(emailService.sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it('expired owner cannot cross the dispatch boundary',async()=>{
+    const {scheduler,runs,runModel,emailService}=boot({flag:'true'});await scheduler.onModuleInit();await scheduler.createDueRuns();
+    const update=runModel.updateOne.getMockImplementation();runModel.updateOne.mockImplementation(async(filter:any,patch:any)=>patch.$set?.dispatchStage==='dispatching'?{modifiedCount:0}:update(filter,patch));
+    await scheduler.deliverPendingRuns();expect(emailService.sendEmail).not.toHaveBeenCalled();expect(runs[0].status).toBe('processing');
   });
 
   it('no-sales shop: the report is still delivered with honest zeros (not skipped)', async () => {

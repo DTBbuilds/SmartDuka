@@ -80,6 +80,26 @@ describe('EMAIL-REPORTS-CORE1 financial reporting correctness', () => {
     return { service, findCalls };
   }
 
+  describe('digest profitability evidence', () => {
+    const range = [new Date('2026-10-23T00:00:00Z'), new Date('2026-10-24T00:00:00Z')] as const;
+    const item = { productId:'p1', name:'Item', quantity:2, unitPrice:500, lineTotal:1000, cost:300 };
+    it('uses historical cost and tax-exclusive billed sales, excluding other shops', async () => {
+      const { service } = boot([makeOrder({items:[item]}), makeOrder({shopId:SHOP_OTHER,items:[item]})]);
+      const facts = await service.factsForRange(SHOP,...range);
+      expect(facts.profitability).toEqual({costOfGoodsSold:600,grossProfit:400,grossMargin:40,costedLines:1,totalLines:1,reason:null});
+    });
+    it.each([0,undefined,-1])('withholds profit for unsupported unit cost %s',async cost=>{
+      const {service}=boot([makeOrder({items:[{...item,cost}]})]);
+      expect((await service.factsForRange(SHOP,...range)).profitability.grossProfit).toBeNull();
+    });
+    it('withholds profit for refunds or mixed currencies',async ()=>{
+      const refund=boot([makeOrder({items:[item],refunds:[{amount:10,status:'completed'}]})]);
+      expect((await refund.service.factsForRange(SHOP,...range)).profitability.grossProfit).toBeNull();
+      const mixed=boot([makeOrder({items:[item]}),makeOrder({items:[item],currency:'AUD'})]);
+      expect((await mixed.service.factsForRange(SHOP,...range)).profitability.grossProfit).toBeNull();
+    });
+  });
+
   describe('shop-local day boundaries (Africa/Nairobi, UTC+3)', () => {
     it('a 21:30Z sale belongs to the NEXT local day (00:30 EAT)', async () => {
       const { service } = boot([makeOrder({ createdAt: NEXT_DAY_EAT })]);

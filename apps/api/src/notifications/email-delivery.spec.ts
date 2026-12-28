@@ -201,6 +201,24 @@ describe('EMAIL-REPORTS-CORE1 email delivery', () => {
     expect(sentVia).toEqual(['smtp:owner@example.com']);
   });
 
+  it('scheduled reports fail closed if audit lookup is unavailable',async()=>{
+    const {service,emailLogModel,resend,transporter}=boot();
+    emailLogModel.findOne.mockImplementation(()=>({lean:jest.fn().mockRejectedValue(new Error('database unavailable'))}));
+    const result=await service.sendEmail({...BASE,shopId:'507f1f77bcf86cd799439011',triggeredBy:'report_scheduler',idempotencyKey:'report-lookup'});
+    expect(result).toMatchObject({success:false,ambiguous:true});expect(resend.emails.send).not.toHaveBeenCalled();expect(transporter.sendMail).not.toHaveBeenCalled();
+  });
+  it('scheduled reports never fall back after an unknown provider exception',async()=>{
+    const {service,resend,transporter}=boot();
+    resend.emails.send.mockRejectedValue(new Error('unknown provider error'));
+    const result=await service.sendEmail({...BASE,shopId:'507f1f77bcf86cd799439011',triggeredBy:'report_scheduler',idempotencyKey:'report-provider'});
+    expect(result).toMatchObject({success:false,ambiguous:true});expect(transporter.sendMail).not.toHaveBeenCalled();
+  });
+  it('scheduled report duplicate audit key requires reconciliation',async()=>{
+    const {service,resend}=boot({duplicateKeyError:true});
+    const result=await service.sendEmail({...BASE,shopId:'507f1f77bcf86cd799439011',triggeredBy:'report_scheduler',idempotencyKey:'report-duplicate'});
+    expect(result).toMatchObject({success:false,ambiguous:true});expect(resend.emails.send).not.toHaveBeenCalled();
+  });
+
   it('the Resend Idempotency-Key header is sent when a key is provided', async () => {
     const { service, resend } = boot();
     await service.sendEmail({ ...BASE, idempotencyKey: 'run-abc' });

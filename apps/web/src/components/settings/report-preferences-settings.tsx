@@ -47,6 +47,9 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 
 export function ReportPreferencesSettings() {
   const { token, user } = useAuth();
+  const [timezoneDraft,setTimezoneDraft]=useState('');
+  const [loadError,setLoadError]=useState(false);
+  const sessionRef=useRef(token);sessionRef.current=token;
   const { toast } = useToast();
   const [prefs, setPrefs] = useState<ReportPreferences | null>(null);
   const [saving, setSaving] = useState(false);
@@ -66,18 +69,19 @@ export function ReportPreferencesSettings() {
   };
 
   useEffect(() => {
+    const request=new AbortController();setPrefs(null);setPreviewHtml(null);setLoadError(false);
     const load = async () => {
       if (!token) return;
       try {
         const res = await fetch(`${config.apiUrl}/reports/preferences`, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { Authorization: `Bearer ${token}` },signal:request.signal,cache:'no-store',
         });
-        if (res.ok) setPrefs(await res.json());
+        if(!res.ok)throw Error();const data=await res.json();if(!request.signal.aborted){setPrefs(data);setTimezoneDraft(data.timezone);}
       } catch {
-        // preferences load failure is non-fatal; the form shows defaults
+        if(!request.signal.aborted)setLoadError(true);
       }
     };
-    load();
+    load();return()=>request.abort();
   }, [token]);
 
   const save = async (patch: Record<string, unknown>) => {
@@ -89,7 +93,7 @@ export function ReportPreferencesSettings() {
         body: JSON.stringify(patch),
       });
       if (res.ok) {
-        setPrefs(await res.json());
+        const data=await res.json();if(sessionRef.current!==token)return;setPrefs(data);setTimezoneDraft(data.timezone);
         toast({ type: 'success', title: 'Saved', message: 'Report preferences updated.' });
       } else {
         const errText = await res.text();
@@ -114,7 +118,7 @@ export function ReportPreferencesSettings() {
       );
       if (res.ok) {
         const data = await res.json();
-        setPreviewHtml(data.html);
+        if(sessionRef.current===token)setPreviewHtml(data.html);
       } else {
         throw new Error('Preview failed');
       }
@@ -129,7 +133,7 @@ export function ReportPreferencesSettings() {
     return (
       <Card>
         <CardContent className="py-10 text-center text-sm text-muted-foreground">
-          Loading report preferences…
+          {loadError?'Report preferences unavailable. Reload to retry.':'Loading report preferences…'}
         </CardContent>
       </Card>
     );
@@ -189,7 +193,7 @@ export function ReportPreferencesSettings() {
         <CardContent className="space-y-3">
           {prefs.unsubscribedAt ? (
             <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-sm text-amber-800 dark:text-amber-200">
-              Optional reports are unsubscribed. Re-enable any frequency below to resume.
+              Optional reports are unsubscribed. Resume explicitly to restore your selected schedules. <Button size="sm" variant="outline" onClick={()=>save({paused:false})} disabled={saving}>Resume reports</Button>
             </div>
           ) : null}
           {prefs.paused && !prefs.unsubscribedAt ? (
@@ -239,11 +243,10 @@ export function ReportPreferencesSettings() {
               </p>
             </div>
             <Input
-              value={prefs.timezone}
-              onChange={(e) => setPrefs({ ...prefs, timezone: e.target.value })}
-              onBlur={(e) => {
-                if (e.target.value !== prefs.timezone) save({ timezone: e.target.value });
-              }}
+              value={timezoneDraft}
+              onChange={(e) => setTimezoneDraft(e.target.value)}
+              onBlur={() => {if(timezoneDraft.trim()!==prefs.timezone)save({timezone:timezoneDraft.trim()});}}
+              disabled={saving}
               className="w-44"
               aria-label="Shop timezone (IANA)"
             />
@@ -278,16 +281,10 @@ export function ReportPreferencesSettings() {
               className="text-red-600 hover:text-red-700"
               onClick={() => {
                 if (window.confirm('Unsubscribe from ALL optional business reports? Security and payment emails are unaffected.')) {
-                  save({ paused: true }).then(() =>
-                    fetch(`${config.apiUrl}/reports/preferences/unsubscribe`, {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                      body: JSON.stringify({ reason: 'owner request (settings UI)' }),
-                    }).then(() => {
-                      toast({ type: 'info', title: 'Unsubscribed', message: 'Optional reports unsubscribed.' });
-                      return fetch(`${config.apiUrl}/reports/preferences`, { headers: { Authorization: `Bearer ${token}` } });
-                    }).then((r) => r.json()).then(setPrefs).catch(() => undefined),
-                  );
+                  setSaving(true);
+                  fetch(config.apiUrl+'/reports/preferences/unsubscribe',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({reason:'owner request (settings UI)'})})
+                    .then(async r=>{if(!r.ok)throw Error();const p=await fetch(config.apiUrl+'/reports/preferences',{headers:{Authorization:'Bearer '+token},cache:'no-store'});if(!p.ok)throw Error();const data=await p.json();if(sessionRef.current===token){setPrefs(data);toast({type:'info',title:'Unsubscribed',message:'Optional reports unsubscribed.'});}})
+                    .catch(()=>toast({type:'error',title:'Unable to confirm unsubscribe',message:'Reload preferences and try again.'})).finally(()=>setSaving(false));
                 }
               }}
               disabled={saving}
@@ -303,10 +300,10 @@ export function ReportPreferencesSettings() {
           <CardHeader>
             <CardTitle className="text-sm">Preview — {previewFrequency} digest (nothing was sent)</CardTitle>
             <CardDescription>
-              This is the exact email your recipients would receive.{' '}
-              <a href={`${config.apiUrl}/reports/preview?frequency=${previewFrequency}&format=pdf`} target="_blank" rel="noreferrer" className="text-primary hover:underline inline-flex items-center">
-                Open PDF version <ExternalLink className="h-3 w-3 ml-1" />
-              </a>
+              Preview of the latest completed reporting period using the scheduled report builder. Live records may change before delivery.{' '}
+              <button type="button" className="text-primary hover:underline inline-flex items-center" onClick={async()=>{
+                try{const r=await fetch(config.apiUrl+'/reports/preview?frequency='+previewFrequency+'&format=pdf',{headers:{Authorization:'Bearer '+token},cache:'no-store'});if(!r.ok||!r.headers.get('content-type')?.includes('application/pdf'))throw Error();const b=await r.blob();if(sessionRef.current!==token)return;const url=URL.createObjectURL(b);const a=document.createElement('a');a.href=url;a.download='smartduka-preview.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch{toast({type:'error',title:'PDF preview failed',message:'Try again.'});}
+              }}>Download PDF preview <ExternalLink className="h-3 w-3 ml-1"/></button>
             </CardDescription>
           </CardHeader>
           <CardContent className="p-0 overflow-hidden rounded-b-lg">

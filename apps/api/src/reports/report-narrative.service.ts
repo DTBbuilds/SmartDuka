@@ -31,7 +31,7 @@ export class ReportNarrativeService {
       if (metrics.outstanding > 0.005) {
         insights.push({
           kind: 'fact',
-          text: `Outstanding balance of ${metrics.outstanding.toFixed(2)} across the period (billed vs collected).`,
+          text: `Outstanding recorded difference of ${metrics.outstanding.toFixed(2)} (billed vs collected on the sale cohort; not confirmed debt).`,
         });
       }
       if (metrics.topProducts.length > 0) {
@@ -51,28 +51,31 @@ export class ReportNarrativeService {
       if (metrics.lowStock.length > 0) {
         insights.push({
           kind: 'fact',
-          text: `${metrics.lowStock.length} product${metrics.lowStock.length === 1 ? ' is' : 's are'} at or below the reorder level.`,
+          text: `The report lists ${metrics.lowStock.length} low or out-of-stock product records for review.`,
         });
       }
     }
 
+    if (metrics.profitability?.reason && metrics.orders > 0) {
+      insights.push({ kind: 'suggestion', text: 'Review recorded product costs, currency and refunds before relying on profit figures.' });
+    }
     // ---- SUGGESTIONS (actionable, grounded in the facts above) ----
     if (metrics.orders === 0) {
       insights.push({
         kind: 'suggestion',
-        text: 'No sales to analyse yet — focus on getting the first checkout completed this week.',
+        text: 'No completed sales in this period — check whether the shop traded and whether transactions have been recorded.',
       });
     } else {
       if (metrics.outstanding > 0.005) {
         insights.push({
           kind: 'suggestion',
-          text: 'Review the outstanding balance on the Orders page — collect the difference or reconcile it.',
+          text: 'Review the outstanding recorded difference and reconcile payment evidence before requesting any collection.',
         });
       }
       if (metrics.lowStock.length > 0) {
         insights.push({
           kind: 'suggestion',
-          text: `Reorder ${metrics.lowStock[0].name} first — it has the least stock remaining.`,
+          text: `Review availability and pending purchases for ${metrics.lowStock[0].name} before reordering.`,
         });
       }
       if (metrics.topProducts.length > 0 && metrics.orders > 0) {
@@ -93,6 +96,9 @@ export class ReportNarrativeService {
    * only rephrase/explain. Any failure returns the deterministic insights.
    */
   async buildAiNarrativeIfEnabled(metrics: ReportMetrics): Promise<Array<{ kind: 'fact' | 'suggestion'; text: string }>> {
+    // Advanced reports contain validated, deterministic analysis. Do not transmit
+    // merchant data to a free-text model or label unchecked generated prose as fact.
+    if(metrics.intelligence)return metrics.insights;
     const enabled = process.env.AI_NARRATIVE_ENABLED === 'true';
     if (!enabled) return metrics.insights;
 
@@ -144,7 +150,8 @@ export class ReportNarrativeService {
       const data = (await response.json()) as any;
       const text = data?.choices?.[0]?.message?.content;
       if (!text || typeof text !== 'string') throw new Error('Empty AI narrative');
-      return [{ kind: 'fact' as const, text: text.trim().slice(0, 600) }, ...metrics.insights];
+      // Legacy model output is advisory, not a verified fact. Do not add unvalidated text to a financial digest.
+      return metrics.insights;
     } catch (error: any) {
       this.logger.warn(`AI narrative failed (${error.message}) — deterministic insights used`);
       return metrics.insights;

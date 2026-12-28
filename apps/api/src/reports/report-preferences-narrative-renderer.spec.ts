@@ -40,7 +40,7 @@ describe('EMAIL-REPORTS-CORE1 preferences, narrative & renderer', () => {
         find: jest.fn(() => ({
           select: jest.fn(() => ({
             lean: jest.fn(() => ({
-              exec: jest.fn().mockResolvedValue(opts.users ?? []),
+              exec: jest.fn().mockResolvedValue((opts.users ?? []).map(u=>({status:'active',emailVerified:true,...u}))),
             })),
           })),
         })),
@@ -83,6 +83,18 @@ describe('EMAIL-REPORTS-CORE1 preferences, narrative & renderer', () => {
       });
       const recipients = await service.resolveRecipients(SHOP);
       expect(recipients.map((r) => r.email)).toEqual(['verified@shop.example']);
+    });
+
+    it('missing verification or disabled identities cannot receive reports',async()=>{
+      const {service}=bootPrefs({prefs:{recipientUserIds:['507f1f77bcf86cd799439072','507f1f77bcf86cd799439073']},users:[{_id:'507f1f77bcf86cd799439072',email:'unknown@shop.example',role:'admin',emailVerified:undefined},{_id:'507f1f77bcf86cd799439073',email:'disabled@shop.example',role:'admin',status:'disabled'}]});
+      expect(await service.resolveRecipients(SHOP)).toEqual([]);
+    });
+
+    it('rejects invalid schedule and boolean values',async()=>{
+      const {service,prefsDoc}=bootPrefs();
+      await expect(service.update(SHOP,{daily:{hourLocal:24}})).rejects.toThrow();
+      await expect(service.update(SHOP,{paused:'false' as any})).rejects.toThrow();
+      expect(prefsDoc.save).not.toHaveBeenCalled();
     });
 
     it('eligibility: unsubscribed > paused > recipients', async () => {
@@ -196,7 +208,7 @@ describe('EMAIL-REPORTS-CORE1 preferences, narrative & renderer', () => {
       const narrative = new ReportNarrativeService();
       const insights = narrative.buildInsights({ ...base, orders: 0, billedRevenue: 0, topProducts: [] });
       expect(insights.some((i) => i.kind === 'fact' && /No completed sales/.test(i.text))).toBe(true);
-      expect(insights.some((i) => i.kind === 'suggestion' && /first checkout/.test(i.text))).toBe(true);
+      expect(insights.some((i) => i.kind === 'suggestion' && /whether the shop traded and whether transactions have been recorded/.test(i.text))).toBe(true);
       expect(insights.some((i) => /Keep up the great work/.test(i.text))).toBe(false);
     });
 

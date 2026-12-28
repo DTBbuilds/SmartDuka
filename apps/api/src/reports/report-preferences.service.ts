@@ -63,9 +63,21 @@ export class ReportPreferencesService {
       ownerActionsEnabled?: boolean;
     },
   ): Promise<ReportPreferencesDocument> {
+    if(!patch||typeof patch!=='object'||Array.isArray(patch))throw new ForbiddenException('Invalid report preferences');
+    for(const key of ['daily','weekly','monthly'] as const){
+      const v=patch[key];if(v===undefined)continue;
+      if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!['enabled','hourLocal','dayOfWeekLocal','dayOfMonthLocal'].includes(k)))throw new ForbiddenException('Invalid frequency preference');
+      if(v.enabled!==undefined&&typeof v.enabled!=='boolean')throw new ForbiddenException('Boolean enabled preference required');
+      for(const [name,min,max] of [['hourLocal',0,23],['dayOfWeekLocal',0,6],['dayOfMonthLocal',1,28]] as const){
+        const n=v[name];if(n!==undefined&&(!Number.isInteger(n)||n<min||n>max))throw new ForbiddenException('Invalid report schedule');
+      }
+    }
+    if(patch.paused!==undefined&&typeof patch.paused!=='boolean')throw new ForbiddenException('Boolean pause preference required');
+    if(patch.recipientUserIds!==undefined&&(!Array.isArray(patch.recipientUserIds)||patch.recipientUserIds.length>20||patch.recipientUserIds.some(id=>typeof id!=='string'||! /^[a-f0-9]{24}$/i.test(id))))throw new ForbiddenException('Invalid report recipients');
     const prefs = await this.getOrCreate(shopId);
 
-    if (patch.timezone) {
+    if (patch.timezone!==undefined) {
+      if(typeof patch.timezone!=='string'||!patch.timezone.trim()||patch.timezone.length>100)throw new ForbiddenException('Unknown timezone');
       // Validate the IANA timezone by probing it.
       try {
         new Intl.DateTimeFormat('en-CA', { timeZone: patch.timezone });
@@ -134,7 +146,7 @@ export class ReportPreferencesService {
         _id: { $in: candidateIds },
         shopId: shopObjectId, // tenant scope: a recipient must belong to THIS shop
       })
-      .select('email name role emailVerified')
+      .select('email name role emailVerified status')
       .lean()
       .exec();
 
@@ -144,7 +156,7 @@ export class ReportPreferencesService {
       const email = String(u.email || '').toLowerCase().trim();
       if (!email || seen.has(email)) continue;
       // Optional reports go to verified identities only.
-      if (u.emailVerified === false) continue;
+      if (u.emailVerified !== true || u.status !== 'active') continue;
       // RELEASE-GATE1: role is re-checked at RESOLVE time — an admin who was
       // downgraded or removed after being added to the recipient list stops
       // receiving immediately.

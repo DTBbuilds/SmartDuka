@@ -1,3 +1,7 @@
+import { DigestInventoryService } from './digest-inventory.service';
+import { DigestPerformanceService } from './digest-performance.service';
+import { Product,ProductSchema } from '../inventory/schemas/product.schema';
+import { Branch,BranchSchema } from '../branches/branch.schema';
 import { ShopsModule } from '../shops/shops.module';
 import { InventoryModule } from '../inventory/inventory.module';
 import { ReorderModule } from '../reorder/reorder.module';
@@ -24,6 +28,8 @@ import { NotificationsModule } from '../notifications/notifications.module';
   imports: [
     MongooseModule.forFeature([
       { name: 'Order', schema: OrderSchema },
+      { name: Product.name, schema: ProductSchema },
+      { name: Branch.name, schema: BranchSchema },
       { name: 'Shop', schema: ShopSchema },
       { name: User.name, schema: UserSchema },
       { name: ReportPreferences.name, schema: ReportPreferencesSchema },
@@ -39,6 +45,8 @@ import { NotificationsModule } from '../notifications/notifications.module';
     ReportRendererService,
     ReportNarrativeService,
     OwnerEmailActionsService,
+    DigestInventoryService,
+    DigestPerformanceService,
   ],
   controllers: [ReportsController, ReportPreferencesController, OwnerEmailActionsController],
   exports: [ReportsService, ReportPreferencesService, ReportSchedulerService],
