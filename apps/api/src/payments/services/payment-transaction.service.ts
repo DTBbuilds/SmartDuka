@@ -31,6 +31,7 @@ export interface CreatePaymentTransactionDto {
     | 'mpesa'
     | 'send_money'
     | 'airtel_money'
+    | 'pochi_la_biashara'
     | 'qr'
     | 'stripe'
     | 'bank'
@@ -64,6 +65,7 @@ export interface PaymentStatsDto {
     mpesa: { count: number; amount: number };
     send_money: { count: number; amount: number };
     airtel_money: { count: number; amount: number };
+    pochi_la_biashara: {count:number;amount:number};
     qr: { count: number; amount: number };
     stripe: { count: number; amount: number };
     bank: { count: number; amount: number };
@@ -502,6 +504,7 @@ export class PaymentTransactionService {
         mpesa: { count: 0, amount: 0 },
         send_money: { count: 0, amount: 0 },
         airtel_money: { count: 0, amount: 0 },
+        pochi_la_biashara:{count:0,amount:0},
         qr: { count: 0, amount: 0 },
         stripe: { count: 0, amount: 0 },
         bank: { count: 0, amount: 0 },
