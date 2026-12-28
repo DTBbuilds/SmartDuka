@@ -50,6 +50,7 @@ export interface CreatePaymentTransactionDto {
   amountTendered?: number;
   change?: number;
   referenceNumber?: string;
+  pochiVerification?:'merchant_confirmed';
 }
 
 export interface PaymentStatsDto {
@@ -88,10 +89,22 @@ export class PaymentTransactionService {
     private readonly customersService: CustomersService,
   ) {}
 
+  async manualPochiProjectionAvailable():Promise<boolean>{
+    try{const indexes=await this.paymentTransactionModel.collection.listIndexes().toArray();
+      return indexes.some(i=>i.name==='shop_pochi_payment_receipt_unique'&&i.unique===true&&i.key?.shopId===1&&i.key?.pochiReceiptKey===1&&i.partialFilterExpression?.pochiReceiptKey?.$type==='string');
+    }catch{return false;}
+  }
+  private async assertPochiProjection(dto:CreatePaymentTransactionDto){
+    if(dto.status!=='completed'||dto.pochiVerification!=='merchant_confirmed'||!dto.referenceNumber||!/^[A-Z0-9]{5,40}$/.test(dto.referenceNumber)||dto.mpesaTransactionId||dto.stripePaymentIntentId||dto.mpesaReceiptNumber)throw new BadRequestException('Invalid Pochi payment projection');
+    const order=await this.orderModel.findOne({_id:new Types.ObjectId(dto.orderId),shopId:new Types.ObjectId(dto.shopId),pochiReceiptKey:dto.referenceNumber}).exec();
+    const p=order?.payments?.[0];
+    if(!order||order.pochiCompletion!=='recording'||order.status!=='pending'||order.currency!=='KES'||order.paymentStatus!=='paid'||order.payments.length!==1||p?.method!=='pochi_la_biashara'||p.pochiVerification!=='merchant_confirmed'||p.reference!==dto.referenceNumber||p.amount!==dto.amount||order.total!==dto.amount||String(order.userId)!==dto.cashierId||order.orderNumber!==dto.orderNumber)throw new BadRequestException('Pochi projection does not match canonical receipt');
+  }
   async createTransaction(
     dto: CreatePaymentTransactionDto,
   ): Promise<PaymentTransactionDocument> {
     try {
+      if(dto.paymentMethod==='pochi_la_biashara')await this.assertPochiProjection(dto);
       // Idempotency: the same provider transaction (same CheckoutRequestID)
       // must never produce two payment records, no matter how many times the
       // callback or a status query reports it.
@@ -142,6 +155,8 @@ export class PaymentTransactionService {
         amountTendered: dto.amountTendered,
         change: dto.change,
         referenceNumber: dto.referenceNumber,
+        pochiReceiptKey:dto.paymentMethod==='pochi_la_biashara'?dto.referenceNumber:undefined,
+        pochiVerification:dto.paymentMethod==='pochi_la_biashara'?dto.pochiVerification:undefined,
         processedAt: new Date(),
         completedAt: dto.status === 'completed' ? new Date() : undefined,
       });
