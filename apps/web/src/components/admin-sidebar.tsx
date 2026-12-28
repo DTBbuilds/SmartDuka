@@ -28,7 +28,7 @@ import {
   Building2,
   ArrowLeftRight,
   Activity,
-  HeadphonesIcon,
+  CircleHelp,
 } from 'lucide-react';
 import { Button } from '@smartduka/ui';
 import { useAuth } from '@/lib/auth-context';
@@ -107,7 +107,7 @@ const adminNavSections: NavSection[] = [
 
 // Bottom navigation items
 const bottomNavItems: NavItem[] = [
-  { name: 'Support', href: '/inbox', icon: HeadphonesIcon },
+  { name: 'Help', href: '/inbox', icon: CircleHelp },
   { name: 'Settings', href: '/settings', icon: Settings },
 ];
 
@@ -263,7 +263,7 @@ export function AdminSidebar({ isCollapsed, onToggle }: { isCollapsed: boolean; 
       <div className="shrink-0 border-t px-2 py-2">
         {!term && <div className={cn('grid gap-1', showExpanded && 'grid-cols-2')}>
           {bottomNavItems.map(({ name, href, icon: Icon }) => (
-            <Link key={href} href={href} title={name} aria-label={href === '/inbox' && inboxUnreadCount > 0 ? `Support, ${inboxUnreadCount} unread` : name} aria-current={isActive(href) ? 'page' : undefined}
+            <Link key={href} href={href} title={href === '/inbox' ? 'Help Center' : name} aria-label={href === '/inbox' ? `Help Center${inboxUnreadCount > 0 ? `, ${inboxUnreadCount} unread` : ''}` : name} aria-current={isActive(href) ? 'page' : undefined}
               className={cn('relative flex min-h-9 items-center justify-center gap-1 rounded-lg text-xs font-medium hover:bg-muted focus-visible:ring-2',
                 isActive(href) && 'bg-orange-100 text-orange-900 dark:bg-orange-950 dark:text-orange-200')}>
               <Icon className="h-4 w-4 shrink-0" />
