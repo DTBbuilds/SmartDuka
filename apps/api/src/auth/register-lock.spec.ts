@@ -7,9 +7,11 @@ jest.mock('nanoid',()=>({nanoid:()=> 'fixture'}));
 describe('Server-enforced register lock',()=>{
  const userId='507f1f77bcf86cd799439011',shopId='507f1f77bcf86cd799439012';
  const originalFlag=process.env.REGISTER_LOCK_ENABLED;
- afterEach(()=>{if(originalFlag===undefined)delete process.env.REGISTER_LOCK_ENABLED;else process.env.REGISTER_LOCK_ENABLED=originalFlag;});
+ const originalAllowlist=process.env.REGISTER_LOCK_PILOT_SHOP_IDS;
+ afterEach(()=>{if(originalFlag===undefined)delete process.env.REGISTER_LOCK_ENABLED;else process.env.REGISTER_LOCK_ENABLED=originalFlag;if(originalAllowlist===undefined)delete process.env.REGISTER_LOCK_PILOT_SHOP_IDS;else process.env.REGISTER_LOCK_PILOT_SHOP_IDS=originalAllowlist;});
  function fixture(){
   process.env.REGISTER_LOCK_ENABLED='true';
+  process.env.REGISTER_LOCK_PILOT_SHOP_IDS=shopId;
   const parent={_id:new Types.ObjectId(),sessionId:'old-session',userId:new Types.ObjectId(userId),shopId:new Types.ObjectId(shopId),expiresAt:new Date(Date.now()+600000)};
   const sessions={findOne:jest.fn(async()=>parent),updateOne:jest.fn(async()=>({modifiedCount:1})),findOneAndUpdate:jest.fn(async()=>parent)};
   const service=new TokenService({} as any,{} as any,{} as any,{} as any,sessions as any);
@@ -17,6 +19,11 @@ describe('Server-enforced register lock',()=>{
  }
  it('is disabled without explicit release activation',async()=>{
   const {service,sessions}=fixture();delete process.env.REGISTER_LOCK_ENABLED;
+  await expect(service.lockRegister('old-session',userId,shopId)).rejects.toThrow(UnauthorizedException);
+  expect(sessions.findOne).not.toHaveBeenCalled();
+ });
+ it('does not allow a wildcard pilot',async()=>{
+  const {service,sessions}=fixture();process.env.REGISTER_LOCK_PILOT_SHOP_IDS='*';
   await expect(service.lockRegister('old-session',userId,shopId)).rejects.toThrow(UnauthorizedException);
   expect(sessions.findOne).not.toHaveBeenCalled();
  });
