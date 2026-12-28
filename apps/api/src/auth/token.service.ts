@@ -9,6 +9,7 @@ import { RefreshToken, RefreshTokenDocument } from './schemas/refresh-token.sche
 import { PasswordResetToken, PasswordResetTokenDocument } from './schemas/password-reset-token.schema';
 import { Session, SessionDocument } from './schemas/session.schema';
 import { CsrfService } from './services/csrf.service';
+import {registerLockPilotAllowed} from './register-lock-pilot';
 
 export interface TokenPayload {
   sub: string;
@@ -267,7 +268,7 @@ export class TokenService {
 
   /** A lock is a server-side access denial, not a client overlay. */
   async lockRegister(sessionId:string,userId:string,shopId:string){
-    if(process.env.REGISTER_LOCK_ENABLED!=='true')throw new UnauthorizedException('Register locking is not available');
+    if(!registerLockPilotAllowed(shopId))throw new UnauthorizedException('Register locking is not available');
     if(!Types.ObjectId.isValid(userId)||!Types.ObjectId.isValid(shopId)||!sessionId)throw new UnauthorizedException('Session unavailable');
     const now=new Date();
     const session=await this.sessionModel.findOne({sessionId,userId:new Types.ObjectId(userId),shopId:new Types.ObjectId(shopId),isActive:true,registerLockedAt:{$exists:false},expiresAt:{$gt:now}});
@@ -282,7 +283,7 @@ export class TokenService {
 
   /** Count each attempt durably before validating the PIN. No plaintext ticket is stored. */
   async reserveRegisterUnlock(ticket:string,shopId:string){
-    if(process.env.REGISTER_LOCK_ENABLED!=='true'||!Types.ObjectId.isValid(shopId)||typeof ticket!=='string'||!/^[a-f0-9]{64}$/.test(ticket))throw new UnauthorizedException('Register unlock unavailable');
+    if(!registerLockPilotAllowed(shopId)||!Types.ObjectId.isValid(shopId)||typeof ticket!=='string'||!/^[a-f0-9]{64}$/.test(ticket))throw new UnauthorizedException('Register unlock unavailable');
     const hash=crypto.createHash('sha256').update(ticket).digest('hex');
     const now=new Date();
     const session=await this.sessionModel.findOneAndUpdate({shopId:new Types.ObjectId(shopId),registerLockHash:hash,isActive:true,registerLockedAt:{$exists:true},registerLockExpiresAt:{$gt:now},expiresAt:{$gt:now},registerUnlockAttempts:{$lt:5}},{$inc:{registerUnlockAttempts:1}},{new:true});
@@ -293,7 +294,7 @@ export class TokenService {
   /** Old JWTs never become valid again: issue a replacement session, then
    * consume the locked parent by CAS before returning any credentials. */
   async finishRegisterUnlock(parent:SessionDocument,hash:string,payload:TokenPayload){
-    if(process.env.REGISTER_LOCK_ENABLED!=='true'||payload.role!=='cashier'||payload.sub!==String(parent.userId)||payload.shopId!==String(parent.shopId))throw new UnauthorizedException('Register unlock unavailable');
+    if(!registerLockPilotAllowed(payload.shopId)||payload.role!=='cashier'||payload.sub!==String(parent.userId)||payload.shopId!==String(parent.shopId))throw new UnauthorizedException('Register unlock unavailable');
     const tokens=await this.generateTokenPair(payload,{clientType:'pos'},parent.expiresAt);
     try{
       const consumed=await this.sessionModel.updateOne({_id:parent._id,isActive:true,registerLockHash:hash,registerLockExpiresAt:{$gt:new Date()},expiresAt:{$gt:new Date()}},{$set:{isActive:false,terminatedAt:new Date(),terminatedReason:'Register unlocked into replacement session'},$unset:{registerLockHash:1}});
