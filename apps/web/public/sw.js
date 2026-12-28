@@ -1,7 +1,7 @@
 /* eslint-disable no-restricted-globals */
 importScripts('https://storage.googleapis.com/workbox-cdn/releases/7.0.0/workbox-sw.js');
 
-const SW_VERSION = '2.1.0'; // Fix: exclude auth routes, add offline fallback
+const SW_VERSION = '3.0.0'; // Public navigation only; no shared API cache
 const OFFLINE_FALLBACK = '/offline.html';
 
 const sendMessageToClients = async (type, payload) => {
@@ -21,7 +21,7 @@ const sendMessageToClients = async (type, payload) => {
  * 2. Syncing orders without shopId verification could leak data between shops
  * 3. Manual sync from the POS page has proper shopId context and auth token
  * 
- * Users should use the "Sync" button in the POS interface to sync pending orders.
+ * Authenticated foreground POS handles reconnect and periodic sync. The worker only sends a wake-up signal.
  * This ensures proper multi-tenant isolation.
  */
 
@@ -33,7 +33,7 @@ self.addEventListener('message', (event) => {
     // Notify client to handle sync with proper shopId context
     // The actual sync is handled by the POS page with proper auth
     sendMessageToClients('sync-requested', { 
-      message: 'Please use the Sync button in POS to sync pending orders.' 
+      message: 'Foreground sync requested.' 
     });
   }
 });
@@ -43,7 +43,7 @@ self.addEventListener('sync', (event) => {
     // Don't auto-sync - notify client instead for multi-tenancy safety
     event.waitUntil(
       sendMessageToClients('sync-requested', { 
-        message: 'Background sync requested. Please use the Sync button in POS.' 
+        message: 'Foreground sync requested.' 
       })
     );
   }
@@ -64,39 +64,27 @@ self.addEventListener('install', (event) => {
 if (self.workbox) {
   const { routing, strategies, expiration } = self.workbox;
 
-  // Cache API calls (both localhost and production)
+  // Authenticated API responses must never enter a shared browser cache.
+  // The application owns tenant-scoped local storage and the sales outbox.
+  // Cache only explicitly public navigations. A protected workspace cannot
+  // be bootstrapped using a stale cached HTML response.
   routing.registerRoute(
-    ({ url }) => 
-      url.origin === 'http://localhost:5000' || 
-      url.origin === 'https://api.smartduka.com' ||
-      url.pathname.startsWith('/inventory/products') || 
-      url.pathname.startsWith('/inventory/categories'),
+    ({ request, url }) => request.mode === 'navigate' &&
+      url.origin === self.location.origin &&
+      ['/', '/about', '/contact', '/privacy', '/terms', '/pricing'].includes(url.pathname),
     new strategies.NetworkFirst({
-      cacheName: 'smartduka-pos-api',
-      networkTimeoutSeconds: 5,
-      plugins: [
-        new expiration.ExpirationPlugin({ maxEntries: 200, maxAgeSeconds: 60 * 60 }),
-      ],
+      cacheName: 'smartduka-public-pages-v3',
+      networkTimeoutSeconds: 3,
+      plugins: [{ handlerDidError: async () => caches.match(OFFLINE_FALLBACK) }],
     }),
     'GET',
-  );
-
-  // Cache pages — exclude auth routes (contain tokens that must never be cached)
-  routing.registerRoute(
-    ({ request, url }) => request.mode === 'navigate' && !url.pathname.startsWith('/auth/'),
-    new strategies.NetworkFirst({
-      cacheName: 'smartduka-pos-pages',
-      networkTimeoutSeconds: 3,
-      plugins: [
-        {
-          // Provide offline fallback when both network and cache fail
-          handlerDidError: async () => {
-            return caches.match(OFFLINE_FALLBACK);
-          },
-        },
-      ],
-    }),
   );
 } else {
   console.warn('Workbox could not be loaded. Offline caching disabled.');
 }
+
+// Remove legacy shared API and protected-navigation cache entries only.
+// Never touch IndexedDB or any unsynchronised sale.
+self.addEventListener('activate', event => {
+  event.waitUntil(Promise.all(['smartduka-pos-api','smartduka-pos-pages'].map(name=>caches.delete(name))));
+});
