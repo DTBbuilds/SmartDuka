@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Response, Request } from 'express';
+import { PERSONAL_REFRESH_COOKIE } from '../persistent-session-policy';
 
 /**
  * Secure Cookie Service
@@ -116,10 +117,20 @@ export class CookieService {
     accessToken: string,
     refreshToken: string,
     csrfToken: string,
+    personalRefreshSeconds?: number,
   ): void {
     this.setAccessTokenCookie(res, accessToken);
-    this.setRefreshTokenCookie(res, refreshToken);
+    if (personalRefreshSeconds !== undefined) {
+      res.cookie(PERSONAL_REFRESH_COOKIE,refreshToken,{httpOnly:true,secure:true,sameSite:'strict',path:'/api/v1/auth',maxAge:Math.min(this.REFRESH_TOKEN_MAX_AGE,Math.max(0,personalRefreshSeconds*1000))});
+      res.clearCookie(CookieService.REFRESH_TOKEN_COOKIE,{httpOnly:true,secure:this.isProduction,sameSite:this.isCrossOrigin?'none':'lax',path:this.isProduction?'/api/v1/auth':'/',domain:this.cookieDomain});
+    } else {
+      this.setRefreshTokenCookie(res, refreshToken);
+    }
     this.setCsrfTokenCookie(res, csrfToken);
+  }
+
+  clearPersonalRefreshCookie(res: Response): void {
+    res.clearCookie(PERSONAL_REFRESH_COOKIE,{httpOnly:true,secure:true,sameSite:'strict',path:'/api/v1/auth'});
   }
 
   /**
@@ -140,6 +151,7 @@ export class CookieService {
       domain: this.cookieDomain,
     };
 
+    this.clearPersonalRefreshCookie(res);
     res.clearCookie(CookieService.ACCESS_TOKEN_COOKIE, clearOptions);
     res.clearCookie(CookieService.REFRESH_TOKEN_COOKIE, {
       ...clearOptions,
