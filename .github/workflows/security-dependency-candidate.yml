@@ -10,11 +10,23 @@ permissions:
 jobs:
   candidate:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        mongoose: ['8.24.10', '9']
+        mongoose: ['9.13.7']
+    services:
+      mongo:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      P011C3_MONGO_URI: mongodb://127.0.0.1:27017
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,8 +52,10 @@ jobs:
           pnpm --filter @smartduka/web update next@16.4.1 eslint-config-next@16.4.1 papaparse@5.7.1 --lockfile-only --ignore-scripts --save-exact
           pnpm --filter @smartduka/api update "mongoose@$MONGOOSE_TARGET" axios@1.21.0 nanoid@5.1.16 compression@1.8.2 canvas@3 --lockfile-only --ignore-scripts --save-exact
           pnpm --workspace-root update mongodb@7.8.0 --lockfile-only --ignore-scripts --save-exact
-          # A same-major, scoped transitive patch; no blanket driver or tar overrides.
-          node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync("package.json","utf8")); p.pnpm??={}; p.pnpm.overrides??={}; p.pnpm.overrides["express>proxy-addr"]="2.0.8"; fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
+          # First resolve parent packages. Only then evaluate targeted transitive patches.
+          pnpm --filter @smartduka/api update nodemailer@10.0.6 express@5 socket.io@4 @nestjs/platform-express@11 @nestjs/swagger@11 resend@6 --lockfile-only --ignore-scripts --save-exact
+          pnpm --filter @smartduka/web update recharts@3 --lockfile-only --ignore-scripts --save-exact
+          node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync("package.json","utf8")); p.pnpm??={}; p.pnpm.overrides??={}; Object.assign(p.pnpm.overrides,{"express>proxy-addr":"2.0.8","express>body-parser":"2.4.0","@nestjs/platform-express>multer":"2.5.0","@nestjs/swagger>js-yaml":"4.3.2","socket.io>engine.io":"6.6.13","socket.io>socket.io-parser":"4.2.7","engine.io>ws":"8.23.0","recharts>es-toolkit":"1.53.1"}); fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
           pnpm install --lockfile-only --ignore-scripts
           git diff -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml > candidate/dependency-upgrade.patch
           git diff --stat -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml
@@ -58,6 +72,7 @@ jobs:
           node -e 'const a=require("./candidate/production-audit.json"); if(!a.metadata?.vulnerabilities) process.exit(1); console.log(JSON.stringify(a.metadata.vulnerabilities)); for(const v of Object.values(a.advisories||{})) if(v.severity==="critical") console.log(v.module_name, v.patched_versions)'
           exit "$code"
       - name: Frozen install and build candidate without production credentials
+        id: build
         if: ${{ !cancelled() && (steps.audit.outcome == 'success' || steps.audit.outcome == 'failure') }}
         shell: bash
         run: |
@@ -67,6 +82,11 @@ jobs:
           pnpm --filter @smartduka/business-types build
           pnpm --filter @smartduka/api build
           pnpm --filter @smartduka/web build
+      - name: Full candidate API and web regression suites
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          pnpm --filter @smartduka/api exec jest --runInBand
+          pnpm --filter @smartduka/web exec jest --runInBand
       - name: Retain evidence for review
         if: always()
         uses: actions/upload-artifact@v4
