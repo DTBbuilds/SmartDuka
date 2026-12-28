@@ -512,7 +512,7 @@ function SuperAdminInboxContent() {
                               : 'bg-muted text-foreground'
                           )}
                         >
-                          {message.senderType === 'admin' && (
+                          {(message.senderType === 'admin' || message.senderType === 'cashier') && (
                             <p className="text-xs font-semibold mb-1 text-foreground">Shop owner</p>
                           )}
                           <p className="text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{message.content}</p>
