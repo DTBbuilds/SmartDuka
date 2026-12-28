@@ -1,6 +1,6 @@
 'use client';
 
-import { airtelCheckoutBlock, cardCheckoutBlock, mpesaCheckoutBlock, type AirtelCheckoutStatus, type MpesaCheckoutStatus, type PaymentBlock } from '@/lib/pos-payment-options';
+import { pochiCheckoutBlock, airtelCheckoutBlock, cardCheckoutBlock, mpesaCheckoutBlock, type AirtelCheckoutStatus, type MpesaCheckoutStatus, type PaymentBlock } from '@/lib/pos-payment-options';
 import { checkoutIssue, PosCheckoutError } from '@/lib/pos-checkout-errors';
 import { useState, useEffect } from 'react';
 import Image from 'next/image';
@@ -86,6 +86,9 @@ interface PaymentMethodModalProps {
   airtelTill?: string;
   airtelStatus: AirtelCheckoutStatus;
   airtelRestriction?: string;
+  pochiDestination?:string;
+  pochiStatus?:AirtelCheckoutStatus;
+  pochiRestriction?:string;
   onRefreshMethods: () => void;
   onConfirm: (paymentMethod: string, amountTendered?: number, phoneNumber?: string) => void;
   onCancel: () => void;
@@ -142,6 +145,7 @@ export function PaymentMethodModal({
   airtelTill,
   airtelStatus,
   airtelRestriction,
+  pochiDestination,pochiStatus='unavailable',pochiRestriction,
   onRefreshMethods,
   onConfirm,
   onCancel,
@@ -153,7 +157,7 @@ export function PaymentMethodModal({
   // Filter payment options: hide M-Pesa/Send Money for non-KES shops
   const isKes = shopCurrency === 'KES';
   const availableOptions = isKes
-    ? [...paymentOptions, { id: 'airtel_money', label: 'Airtel Money', icon: Smartphone, description: 'Pay the shop Till', primary: true }]
+    ? [...paymentOptions,{id:'pochi_la_biashara',label:'Pochi la Biashara',icon:Smartphone,description:'Business wallet · manual',primary:true}, { id: 'airtel_money', label: 'Airtel Money', icon: Smartphone, description: 'Pay the shop Till', primary: true }]
     : paymentOptions;
   const filteredPaymentOptions = availableOptions.filter(o => {
     if (o.id === 'mpesa' || o.id === 'send_money') return isKes;
@@ -164,7 +168,7 @@ export function PaymentMethodModal({
   const [amountTendered, setAmountTendered] = useState<number>(0);
   const [phoneNumber, setPhoneNumber] = useState<string>(initialPhone || '');
   const [phoneError, setPhoneError] = useState<string>('');
-  const [step, setStep] = useState<'select' | 'method-unavailable' | 'cash-input' | 'mpesa-input' | 'card-input' | 'send-money-input' | 'airtel-input'>('select');
+  const [step, setStep] = useState<'select' | 'method-unavailable' | 'cash-input' | 'mpesa-input' | 'card-input' | 'send-money-input' | 'airtel-input' | 'pochi-input'>('select');
   const [sendMoneyReference, setSendMoneyReference] = useState<string>('');
   const [sendMoneyConfirmed, setSendMoneyConfirmed] = useState<boolean>(false);
   
@@ -178,6 +182,7 @@ export function PaymentMethodModal({
 
   const blockFor = (methodId: string): PaymentBlock | null => {
     if (methodId === 'mpesa') return mpesaCheckoutBlock(mpesaConfigStatus);
+    if(methodId==='pochi_la_biashara')return pochiCheckoutBlock(pochiStatus,pochiRestriction);
     if (methodId === 'airtel_money') return airtelCheckoutBlock(airtelStatus, airtelRestriction);
     if (methodId === 'stripe' || methodId === 'card') return cardCheckoutBlock(stripeConnectReady);
     return null;
@@ -199,6 +204,8 @@ export function PaymentMethodModal({
     } else if (methodId === 'mpesa') {
       setStep('mpesa-input');
       setPhoneError('');
+    } else if(methodId==='pochi_la_biashara'){
+      if(!pochiDestination)return;setStep('pochi-input');setSendMoneyReference('');setSendMoneyConfirmed(false);
     } else if (methodId === 'airtel_money') {
       if (!airtelTill) return;
       setStep('airtel-input');
@@ -719,6 +726,18 @@ export function PaymentMethodModal({
               onClose={handleBack}
               onError={handleStripeError}
             />
+          </>
+        ) : step === 'pochi-input' ? (
+          <>
+            <DialogHeader className="px-4 pt-4 pb-2 border-b"><DialogTitle>Pochi la Biashara</DialogTitle><DialogDescription>Record a merchant-confirmed payment. No STK prompt or provider verification.</DialogDescription></DialogHeader>
+            <div className="p-4 space-y-4">
+              <div className="rounded-lg border p-4"><p className="text-sm">Configured business destination</p><p className="font-semibold">{pochiDestination}</p><p className="text-sm mt-2">Order total: <strong>{formatCurrency(total)}</strong></p></div>
+              <label htmlFor="pochi-receipt" className="block text-sm font-medium">Pochi transaction reference</label>
+              <Input id="pochi-receipt" value={sendMoneyReference} maxLength={40} autoComplete="off" onChange={e=>{setSendMoneyReference(e.target.value.toUpperCase());setSendMoneyConfirmed(false);}}/>
+              <label className="flex gap-2 text-sm"><input type="checkbox" checked={sendMoneyConfirmed} onChange={e=>setSendMoneyConfirmed(e.target.checked)}/><span>Merchant account evidence confirms the reference, destination and exact full amount. No other payment is pending for this sale.</span></label>
+              <Button className="w-full" disabled={!!pochiCheckoutBlock(pochiStatus,pochiRestriction)||!pochiDestination||!sendMoneyConfirmed||!Number.isFinite(total)||total<=0||!/^[A-Z0-9]{5,40}$/.test(sendMoneyReference.trim())} onClick={()=>{if(pochiCheckoutBlock(pochiStatus,pochiRestriction)||!pochiDestination||!sendMoneyConfirmed||!Number.isFinite(total)||total<=0||!/^[A-Z0-9]{5,40}$/.test(sendMoneyReference.trim()))return;onConfirm('pochi_la_biashara',total,sendMoneyReference.trim());resetState();}}>Continue to record sale</Button>
+              <Button variant="outline" className="w-full" onClick={handleBack}>Back</Button>
+            </div>
           </>
         ) : step === 'airtel-input' ? (
           <>
