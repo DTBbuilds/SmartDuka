@@ -1817,7 +1817,7 @@ function POSContent() {
       if (!res.ok) throw new PosCheckoutError(res.status, order);
       if (!order?._id && !order?.id && !order?.orderNumber) throw new Error('Sale not confirmed');
       if (recordingAirtel) {
-        if (order.paymentStatus !== 'paid' || !order.orderNumber) {
+        if (order.paymentStatus !== 'paid' || !order.orderNumber || (recordingPochi&&(order.status!=='completed'||order.pochiCompletion!=='complete'))) {
           throw new Error('SmartDuka did not confirm the saved sale.');
         }
         airtelAttempt.current = null;
@@ -1934,7 +1934,7 @@ function POSContent() {
       refreshPendingCount();
     } catch (err: any) {
       if (recordingAirtel) {
-        const definitive = err instanceof PosCheckoutError && err.status >= 400 && err.status < 500 && ![408, 429].includes(err.status);
+        const definitive = !recordingPochi && err instanceof PosCheckoutError && err.status >= 400 && err.status < 500 && ![408, 429].includes(err.status);
         if (definitive && airtelAttempt.current) airtelAttempt.current.submitted = false;
         setAirtelUnresolved(!definitive && !!airtelAttempt.current?.submitted);
         const message = 'Sale not confirmed. Check Orders and the shop receipt before recording it again. Do not take payment again.';
