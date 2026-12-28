@@ -32,8 +32,10 @@ describe('personal session recovery hint',()=>{
   expect(isPersonalSessionClaim(claim)).toBe(true);
   expect(canAttemptSessionRecovery(claim,now-86400000,now)).toBe(true);
  });
- it('does not change shared cashier or super admin policy',()=>{
-  for(const role of ['cashier','super_admin']) expect(canAttemptSessionRecovery({...claim,role},now-86400000,now)).toBe(false);
+ it('does not change shared cashier or unenrolled super admin policy',()=>{
+  expect(canAttemptSessionRecovery({...claim,role:'cashier'},now-86400000,now)).toBe(false);
+  expect(canAttemptSessionRecovery({...claim,role:'super_admin',persistentPersonal:false},now-86400000,now)).toBe(false);
+  expect(canAttemptSessionRecovery({...claim,role:'super_admin'},now-86400000,now)).toBe(true);
   expect(canAttemptSessionRecovery({...claim,persistentPersonal:false},now-86400000,now)).toBe(false);
   expect(canAttemptSessionRecovery({...claim,sessionId:undefined},now-86400000,now)).toBe(false);
  });
