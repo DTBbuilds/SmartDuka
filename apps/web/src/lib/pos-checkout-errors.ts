@@ -51,6 +51,8 @@ export class PosCheckoutError extends Error {
     this.taxFailure = code === 'POS_TAX_REVIEW' || legacy.startsWith('Shop tax settings require review') ? 'invalid'
       : code === 'POS_TAX_UNAVAILABLE' || legacy.startsWith('Shop tax settings unavailable') ? 'unavailable' : null;
     if (this.taxFailure) this.issue = settingsIssues[this.taxFailure];
+    else if (code==='POS_POCHI_REVIEW') this.issue={title:'Pochi reconciliation required',message:'Review the existing order and payment evidence. Do not create another sale for the same receipt.'};
+    else if (code==='POS_POCHI_NOT_READY') this.issue={title:'Pochi recording unavailable',message:'Check existing payment evidence before attempting another checkout.'};
     else if (status === 401) this.issue = settingsIssues.session;
     else if (status === 403) this.issue = settingsIssues.access;
     else if (code === 'POS_QUOTE_CHANGED' || legacy.startsWith('Checkout quote mismatch')) {
