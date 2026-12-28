@@ -93,6 +93,7 @@ export class AuthController {
   ) {
     const ipAddress = req.ip || req.connection.remoteAddress;
     const userAgent = req.get('user-agent');
+    if (dto.personalDevice === true && !personalTransportAllowed({enabled:process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED,environment:process.env.NODE_ENV,hostname:req.hostname,origin:req.get('origin')})) throw new UnauthorizedException('Personal device enrolment unavailable');
     const result: any = await this.authService.loginWithTokens(
       dto,
       ipAddress,
