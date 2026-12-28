@@ -259,6 +259,20 @@ describe('QUALITY-CORE1 checkout financial integrity', () => {
       await expect(service.checkout(SHOP,USER_A,undefined as any,dto())).rejects.toThrow(ConflictException);
       expect(orderCtorArgs[0].status).toBe('pending');
     });
+    it('returns the exact completed canonical receipt without repeating stock or payment writes',async()=>{
+      const request=dto();
+      const existing={...request,orderNumber:'STK-FIXTURE',currency:'KES',total:INCIDENT_TOTAL,status:'completed',paymentStatus:'paid',pochiCompletion:'complete',pochiReceiptKey:'TEST12345',payments:[{...request.payments[0],reference:'TEST12345',status:'completed',pochiVerification:'merchant_confirmed'}]};
+      await boot({settings,findOneResult:existing});
+      const saved=await service.checkout(SHOP,USER_A,undefined as any,request);
+      expect(saved).toBe(existing);expect(inventoryService.updateStock).not.toHaveBeenCalled();expect(paymentTxnArgs).toHaveLength(0);
+    });
+    it.each(['recording','review'])('requires reconciliation on replay of %s receipt',async(stage)=>{
+      const request=dto();
+      const existing={...request,orderNumber:'STK-FIXTURE',currency:'KES',total:INCIDENT_TOTAL,status:'pending',paymentStatus:'paid',pochiCompletion:stage,pochiReceiptKey:'TEST12345',payments:[{...request.payments[0],reference:'TEST12345',status:'completed',pochiVerification:'merchant_confirmed'}]};
+      await boot({settings,findOneResult:existing});
+      await expect(service.checkout(SHOP,USER_A,undefined as any,request)).rejects.toThrow(ConflictException);
+      expect(inventoryService.updateStock).not.toHaveBeenCalled();expect(paymentTxnArgs).toHaveLength(0);
+    });
     it('fails closed when unavailable or destination changed',async()=>{
       await boot({settings});jest.spyOn(service,'manualPochiAvailable').mockResolvedValue(false);
       await expect(service.checkout(SHOP,USER_A,undefined as any,dto())).rejects.toThrow(ConflictException);
