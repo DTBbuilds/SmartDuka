@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException, Logger } from '@nestjs/common';
+import { Injectable, UnauthorizedException, ConflictException, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
@@ -170,100 +170,90 @@ export class TokenService {
       ipAddress?: string;
     },
   ): Promise<TokenPair> {
-    // Find refresh token by partial match
     const tokenPrefix = refreshToken.substring(0, 16);
     const storedToken = await this.refreshTokenModel.findOne({
       token: tokenPrefix,
-      isRevoked: false,
       expiresAt: { $gt: new Date() },
     });
-
-    if (!storedToken) {
+    if (!storedToken || !(await this.verifyTokenHash(refreshToken, storedToken.tokenHash))) {
+      // A prefix match alone is not evidence of theft and must not revoke another user's sessions.
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
-
-    // Verify full token hash
-    const isValid = await this.verifyTokenHash(refreshToken, storedToken.tokenHash);
-    if (!isValid) {
-      // Potential token theft - revoke all tokens for this user
-      await this.revokeAllUserTokens(storedToken.userId.toString(), 'Potential token theft detected');
-      throw new UnauthorizedException('Invalid refresh token');
-    }
-
-    // Check device fingerprint if provided
-    if (deviceInfo?.deviceFingerprint && storedToken.deviceFingerprint) {
-      if (deviceInfo.deviceFingerprint !== storedToken.deviceFingerprint) {
-        this.logger.warn(`Device fingerprint mismatch for user ${storedToken.userId}`);
-        // Don't fail, but log for security monitoring
+    if (storedToken.isRevoked) {
+      if (storedToken.revokedReason === 'Token rotation') {
+        throw new ConflictException('Refresh already consumed; use the current session token');
       }
+      throw new UnauthorizedException('Refresh token revoked');
     }
-
-    // Check rotation count to prevent infinite rotation attacks
+    const session = await this.sessionModel.findOne({
+      refreshTokenId: storedToken._id,
+      userId: storedToken.userId,
+      isActive: true,
+      expiresAt: { $gt: new Date() },
+    });
+    if (!session || String(session.shopId ?? '') !== String(storedToken.shopId ?? '')) {
+      throw new UnauthorizedException('Session not found or expired');
+    }
+    if (deviceInfo?.deviceFingerprint && storedToken.deviceFingerprint &&
+        deviceInfo.deviceFingerprint !== storedToken.deviceFingerprint) {
+      this.logger.warn('Refresh device fingerprint changed');
+    }
     if (storedToken.rotationCount >= this.MAX_REFRESH_ROTATIONS) {
-      this.logger.warn(`Max refresh rotations reached for user ${storedToken.userId}`);
-      await this.revokeAllUserTokens(storedToken.userId.toString(), 'Max refresh rotations exceeded');
+      await this.terminateSession(session.sessionId, 'Max refresh rotations exceeded');
       throw new UnauthorizedException('Session expired. Please log in again.');
     }
 
-    // Revoke old refresh token (token rotation)
-    storedToken.isRevoked = true;
-    storedToken.revokedAt = new Date();
-    storedToken.revokedReason = 'Token rotation';
-    await storedToken.save();
-
-    // Get user info from old token to create new payload
-    const session = await this.sessionModel.findOne({
-      refreshTokenId: storedToken._id,
-      isActive: true,
-    });
-
-    if (!session) {
-      throw new UnauthorizedException('Session not found');
+    // Single-consumer compare-and-set. Concurrent requests cannot both
+    // mint a usable replacement. Crashes fail closed, never resurrect a token.
+    const claimed = await this.refreshTokenModel.updateOne(
+      { _id: storedToken._id, isRevoked: false, expiresAt: { $gt: new Date() } },
+      { $set: { isRevoked: true, revokedAt: new Date(), revokedReason: 'Token rotation' } },
+    );
+    if (claimed.modifiedCount !== 1) {
+      throw new ConflictException('Refresh already consumed; use the current session token');
     }
 
-    // Decode the old access token to get payload (we need user info)
-    // For now, we'll need to fetch user from database
-    // This would be passed from the auth service in real implementation
-    
-    // Generate new token pair with rotation
     const newRefreshToken = this.generateSecureToken(64);
     const newRefreshTokenHash = await this.hashToken(newRefreshToken);
-    
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + this.REFRESH_TOKEN_EXPIRY_DAYS);
-
+    // Preserve the existing session expiration; renewal is not a lifetime extension.
+    const expiresAt = new Date(Math.min(session.expiresAt.getTime(), Date.now() + this.REFRESH_TOKEN_EXPIRY_DAYS * 86400000));
     const newStoredRefreshToken = await this.refreshTokenModel.create({
       userId: storedToken.userId,
       shopId: storedToken.shopId,
       token: newRefreshToken.substring(0, 16),
       tokenHash: newRefreshTokenHash,
       expiresAt,
-      deviceId: deviceInfo?.deviceId || storedToken.deviceId,
-      deviceFingerprint: deviceInfo?.deviceFingerprint || storedToken.deviceFingerprint,
+      deviceId: storedToken.deviceId || deviceInfo?.deviceId,
+      deviceFingerprint: storedToken.deviceFingerprint || deviceInfo?.deviceFingerprint,
       ipAddress: deviceInfo?.ipAddress,
       clientType: storedToken.clientType,
       rotationCount: storedToken.rotationCount + 1,
     });
+    try {
+      const advanced = await this.sessionModel.updateOne(
+        { _id: session._id, refreshTokenId: storedToken._id, isActive: true, expiresAt: { $gt: new Date() } },
+        { $set: { refreshTokenId: newStoredRefreshToken._id, lastActivityAt: new Date() } },
+      );
+      if (advanced.modifiedCount !== 1) throw new UnauthorizedException('Session ended during renewal');
+    } catch (err) {
+      await this.refreshTokenModel.updateOne(
+        { _id: newStoredRefreshToken._id },
+        { $set: { isRevoked: true, revokedAt: new Date(), revokedReason: 'Session renewal not confirmed' } },
+      ).catch(() => undefined);
+      throw err;
+    }
+    // Audit linkage is non-authoritative; the session pointer is the authority.
+    await this.refreshTokenModel.updateOne(
+      { _id: storedToken._id },
+      { $set: { replacedByToken: newStoredRefreshToken._id } },
+    ).catch(() => undefined);
 
-    // Update old token with replacement reference
-    storedToken.replacedByToken = newStoredRefreshToken._id as Types.ObjectId;
-    await storedToken.save();
-
-    // Update session
-    session.refreshTokenId = newStoredRefreshToken._id as Types.ObjectId;
-    session.lastActivityAt = new Date();
-    await session.save();
-
-    // Generate new CSRF token
-    const csrfToken = this.csrfService.generateToken();
-
-    // Return partial result - caller needs to provide user payload
     return {
-      accessToken: '', // Will be set by auth service
+      accessToken: '',
       refreshToken: newRefreshToken,
-      csrfToken,
-      expiresIn: 30 * 60,
-      refreshExpiresIn: this.REFRESH_TOKEN_EXPIRY_DAYS * 24 * 60 * 60,
+      csrfToken: this.csrfService.generateToken(),
+      expiresIn: 15 * 60,
+      refreshExpiresIn: Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000)),
       sessionId: session.sessionId,
     };
   }
@@ -391,13 +381,12 @@ export class TokenService {
    * Terminate a specific session
    */
   async terminateSession(sessionId: string, reason?: string): Promise<void> {
-    const session = await this.sessionModel.findOne({ sessionId });
+    const session = await this.sessionModel.findOneAndUpdate(
+      { sessionId },
+      { $set: { isActive: false, terminatedAt: new Date(), terminatedReason: reason } },
+      { new: true },
+    );
     if (session) {
-      session.isActive = false;
-      session.terminatedAt = new Date();
-      session.terminatedReason = reason;
-      await session.save();
-
       // Revoke associated refresh token
       if (session.refreshTokenId) {
         await this.refreshTokenModel.updateOne(
