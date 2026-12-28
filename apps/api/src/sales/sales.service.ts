@@ -17,6 +17,7 @@ import { InventoryService } from '../inventory/inventory.service';
 import { ActivityService } from '../activity/activity.service';
 import { validateManualAirtel } from './manual-airtel';
 import { POCHI_PAYMENT_METHOD } from '../shop-settings/pochi-configuration';
+import {assertPochiIntent,validateManualPochi} from './manual-pochi';
 import { PaymentTransactionService } from '../payments/services/payment-transaction.service';
 import {
   PaginatedResponse,
@@ -99,11 +100,8 @@ export class SalesService {
     dto: CheckoutDto,
     actorName?: string,
   ): Promise<OrderDocument> {
-    // SD-POCHI-001A: reserve this identity but do not permit recording
-    // until the dedicated evidence, reconciliation and index gates ship.
-    if(dto.payments?.some(p=>typeof p.method==='string'&&p.method.trim().toLowerCase()===POCHI_PAYMENT_METHOD)){
-      throw new BadRequestException({code:'POS_POCHI_NOT_READY',message:'Pochi checkout recording is not available yet. No payment was recorded.'});
-    }
+    // Validate before loyalty redemption or other side effects.
+    const pochiIntent=assertPochiIntent(dto);
     // STEP 1: VALIDATE INPUT
     if (!dto.items || dto.items.length === 0) {
       throw new BadRequestException('Cart must contain at least one item');
@@ -129,6 +127,7 @@ export class SalesService {
       }
     }
 
+    if(pochiIntent&&!(await this.manualPochiAvailable()))throw new ConflictException({code:'POS_POCHI_NOT_READY',message:'Pochi recording is unavailable. Check existing payment evidence.'});
     const stockItems = new Map<string, { productId: string; name: string; quantity: number }>();
     for (const item of dto.items) {
       const productId = canonicalProductId(item.productId);
@@ -336,6 +335,7 @@ export class SalesService {
       );
     }
 
+    const pochiReceipt=validateManualPochi(dto,{destination:shopSettings?.pochiBusinessPhone,currency:orderCurrency,payable:finalTotal});
     const airtelReceipt = validateManualAirtel(dto, {
       shopTill: shopSettings?.airtelMoneyTill,
       currency: orderCurrency,
@@ -388,7 +388,9 @@ export class SalesService {
       return {
         method: p.method,
         amount: p.amount,
-        reference: p.method === 'airtel_money' ? airtelReceipt : p.reference,
+        reference: p.method === POCHI_PAYMENT_METHOD ? pochiReceipt : p.method === 'airtel_money' ? airtelReceipt : p.reference,
+        manualPochiDestination: p.method===POCHI_PAYMENT_METHOD?p.manualPochiDestination:undefined,
+        pochiVerification: p.method===POCHI_PAYMENT_METHOD?'merchant_confirmed' as const:undefined,
         manualAirtelTill: p.method === 'airtel_money' ? p.manualAirtelTill : undefined,
         status: isExternal ? 'pending' : 'completed',
         customerPhone: p.customerPhone,
@@ -523,6 +525,7 @@ export class SalesService {
         orderNumber,
         idempotencyKey: dto.idempotencyKey,
         airtelReceiptKey: airtelReceipt,
+        pochiReceiptKey: pochiReceipt,
         shiftId: shiftObjectId,
         items: authoritativeItems,
         subtotal,
@@ -564,6 +567,7 @@ export class SalesService {
           return canonical;
         }
       }
+      if(error?.code===11000&&pochiReceipt&&error?.keyPattern?.pochiReceiptKey)throw new ConflictException('This Pochi receipt is already recorded in this shop. Review Orders.');
       if (error?.code === 11000 && airtelReceipt && error?.keyPattern?.airtelReceiptKey) {
         throw new ConflictException('This Airtel receipt is already attached to a sale in this shop. Check Orders before taking another payment.');
       }
@@ -712,6 +716,7 @@ export class SalesService {
             | 'mpesa'
             | 'send_money'
             | 'airtel_money'
+            | 'pochi_la_biashara'
             | 'qr'
             | 'stripe'
             | 'bank'
@@ -743,6 +748,14 @@ export class SalesService {
   /**
    * DUPLICATE-SUBMISSION PROTECTION HELPERS
    */
+
+  async manualPochiAvailable():Promise<boolean>{
+    if(process.env.POCHI_CHECKOUT_ENABLED!=='true')return false;
+    try{
+      const indexes=await this.orderModel.collection.listIndexes().toArray();
+      return indexes.some(i=>i.name==='shop_pochi_receipt_unique'&&i.unique===true&&i.key?.shopId===1&&i.key?.pochiReceiptKey===1&&i.partialFilterExpression?.pochiReceiptKey?.$type==='string');
+    }catch{return false;}
+  }
 
   async manualAirtelAvailable(): Promise<boolean> {
     try {
@@ -802,12 +815,14 @@ export class SalesService {
     // must resolve to the canonical original. Non-external amounts are tender
     // evidence and remain part of the fingerprint.
     const paymentIntentFingerprint = (
-      payments: Array<{ method?: string; amount?: number; reference?: string; manualAirtelTill?: string }>,
+      payments: Array<{ method?: string; amount?: number; reference?: string; manualAirtelTill?: string; manualPochiDestination?: string }>,
     ) =>
       [...(payments ?? [])]
         .map((p) =>
           EXTERNAL_SETTLEMENT_METHODS.has(p.method ?? '')
             ? `${p.method ?? ''}|hint`
+            : p.method === POCHI_PAYMENT_METHOD
+              ? JSON.stringify([p.method,p.amount,p.reference?.trim().toUpperCase(),p.manualPochiDestination])
             : p.method === 'airtel_money'
               ? JSON.stringify([p.method, p.amount, p.reference?.trim().toUpperCase(), p.manualAirtelTill])
               : `${p.method ?? ''}|${p.amount ?? 0}`,
