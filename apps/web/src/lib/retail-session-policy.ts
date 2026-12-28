@@ -7,3 +7,11 @@ type Claims={sub?:unknown;shopId?:unknown;role?:unknown;sessionId?:unknown;exp?:
 export function sameRenewedSession(previous:Claims|null,next:Claims|null,now:number):boolean{
  return !!previous&&!!next&&typeof previous.sub==='string'&&previous.sub.length>0&&previous.sub===next.sub&&previous.shopId===next.shopId&&previous.role===next.role&&typeof previous.sessionId==='string'&&previous.sessionId.length>0&&previous.sessionId===next.sessionId&&typeof next.exp==='number'&&Number.isFinite(next.exp)&&next.exp*1000>now;
 }
+
+// A transient failure is retryable only while the original credential remains.
+// A replacement credential must belong to the same fresh server session.
+export function classifySessionRecovery(source:string,current:string|null,previousClaims:Claims|null,currentClaims:Claims|null,now:number):'retry'|'resume'|'stop'{
+ if(!current)return 'stop';
+ if(current===source)return 'retry';
+ return sameRenewedSession(previousClaims,currentClaims,now)?'resume':'stop';
+}
