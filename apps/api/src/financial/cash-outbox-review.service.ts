@@ -15,8 +15,8 @@ export class CashOutboxReviewService{
   const keys=orders.flatMap(o=>Array.isArray(o.items)?o.items.map((i:any)=>'sale:'+String(o._id)+':'+String(i.productId)):[]);
   const unique=[...new Set(keys)].slice(0,MAX_LINES);
   const [stock,payment]=await Promise.all([
-   unique.length?this.adjustments.find({shopId:tenant,mutationId:{$in:unique}}).select('mutationId productId quantityChange reason adjustedBy').limit(MAX_LINES+1).lean().exec():[],
-   orders.length?this.payments.find({shopId:tenant,orderId:{$in:orders.map(o=>o._id)}}).select('orderId cashierId branchId paymentMethod amount status').limit(MAX_PAYMENTS+1).lean().exec():[],
+   unique.length?this.adjustments.find({shopId:tenant,mutationId:{$in:unique}}).select('mutationId productId quantityChange reason adjustedBy').limit(MAX_LINES+1).lean<Parameters<typeof cashReviewEvidence>[1]>().exec():[],
+   orders.length?this.payments.find({shopId:tenant,orderId:{$in:orders.map(o=>o._id)}}).select('orderId cashierId branchId paymentMethod amount status').limit(MAX_PAYMENTS+1).lean<Parameters<typeof cashReviewEvidence>[2]>().exec():[],
   ]);
   const limited=docs.length>LIMIT||keys.length>MAX_LINES||stock.length>MAX_LINES||payment.length>MAX_PAYMENTS;
   const rows=orders.map(o=>cashReviewEvidence(o,stock,payment,now));
