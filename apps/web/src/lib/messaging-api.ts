@@ -229,6 +229,7 @@ export async function getSuperAdminUnreadCount(token: string): Promise<{ unreadC
 export interface SupportEmailHealth {
   enabled: boolean;
   recipientConfigured: boolean;
+  dispatchStartConfigured?: boolean;
   providerReady: boolean;
   counts: Record<string, number>;
   asOf: string;
