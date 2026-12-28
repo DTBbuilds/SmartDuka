@@ -170,7 +170,7 @@ export class ShopSettingsService {
   }
 
   async update(shopId: string, dto: UpdateShopSettingsDto): Promise<ShopSettings> {
-    if(Object.prototype.hasOwnProperty.call(dto,'pochiBusinessPhone')){
+    if(dto.pochiBusinessPhone!==undefined){
       const phone=dto.pochiBusinessPhone;
       if(phone!==''&&!isPochiDestination(phone))throw new BadRequestException('Invalid Pochi business mobile number');
       const shop=await this.findShop(shopId);
