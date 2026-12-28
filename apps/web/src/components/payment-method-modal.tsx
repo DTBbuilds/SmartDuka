@@ -647,7 +647,7 @@ export function PaymentMethodModal({
                 <>
                   <Button asChild className="min-h-11 w-full">
                     <a href={'/settings?tab=' + selectedBlock.tab} target="_blank" rel="noopener noreferrer">
-                      {selectedBlock.tab === 'mpesa' ? 'Configure M-Pesa' : selectedBlock.tab === 'airtel' ? 'Configure Airtel Money' : 'Configure Card Payments'}
+                      {selectedBlock.tab === 'mpesa' ? 'Configure M-Pesa' : selectedBlock.tab === 'airtel' ? 'Configure Airtel Money' : selectedBlock.tab === 'pochi' ? 'Configure Pochi la Biashara' : 'Configure Card Payments'}
                     </a>
                   </Button>
                   <p className="text-xs text-muted-foreground">Settings opens in a new tab. Your cart stays here. Return and refresh payment options after saving.</p>
