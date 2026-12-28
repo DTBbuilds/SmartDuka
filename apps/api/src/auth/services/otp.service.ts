@@ -149,22 +149,17 @@ export class OtpService {
       throw new UnauthorizedException('Too many incorrect attempts. Please request a new code.');
     }
 
-    // Increment attempt counter
-    await this.otpModel.findByIdAndUpdate(otp._id, { $inc: { attempts: 1 } });
-
-    // Verify the code
+    // Consume an OTP exactly once. Compare-and-set also bounds concurrent guesses.
+    const match = { _id: otp._id, used: false, attempts: otp.attempts, expiresAt: { $gt: new Date() } };
     if (otp.code !== normalizedCode) {
-      const remainingAttempts = otp.maxAttempts - otp.attempts - 1;
-      throw new UnauthorizedException(
-        `Invalid verification code. ${remainingAttempts} attempt${remainingAttempts !== 1 ? 's' : ''} remaining.`,
-      );
+      await this.otpModel.updateOne(match, { $inc: { attempts: 1 } });
+      throw new UnauthorizedException('Invalid verification code');
     }
-
-    // Mark OTP as used
-    await this.otpModel.findByIdAndUpdate(otp._id, {
-      used: true,
-      verifiedAt: new Date(),
+    const consumed = await this.otpModel.updateOne(match, {
+      $set: { used: true, verifiedAt: new Date() },
+      $inc: { attempts: 1 },
     });
+    if (consumed.modifiedCount !== 1) throw new UnauthorizedException('Verification code no longer available. Try again.');
 
     this.logger.log(`OTP verified successfully for ${normalizedEmail}`);
 
