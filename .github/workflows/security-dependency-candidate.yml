@@ -10,7 +10,11 @@ permissions:
 jobs:
   candidate:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        mongoose: ['8.24.10', '9']
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,28 +25,53 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Resolve audit-reported direct dependency fixes in disposable checkout
+      - name: Resolve dependency candidate in disposable checkout
         shell: bash
+        env:
+          MONGOOSE_TARGET: ${{ matrix.mongoose }}
         run: |
           set -euo pipefail
-          # No package lifecycle scripts, credentials, repository writes, or deployments.
-          pnpm --filter @smartduka/web update next@16.4.1 eslint-config-next@16.4.1 --lockfile-only --ignore-scripts --save-exact
-          pnpm --filter @smartduka/api update mongoose@8.24.3 --lockfile-only --ignore-scripts --save-exact
-          pnpm --workspace-root update mongodb@7.8.0 --lockfile-only --ignore-scripts --save-exact
           mkdir -p candidate
+          # Query the registry before modifying the candidate, and retain the metadata.
+          pnpm view "mongoose@$MONGOOSE_TARGET" version dependencies.mongodb engines --json > candidate/mongoose-metadata.json
+          pnpm view proxy-addr@2.0.8 version engines --json > candidate/proxy-addr-metadata.json
+          pnpm view canvas@3 version engines dependencies --json > candidate/canvas-metadata.json
+          # Do not override Mongoose's driver across major versions.
+          pnpm --filter @smartduka/web update next@16.4.1 eslint-config-next@16.4.1 papaparse@5.7.1 --lockfile-only --ignore-scripts --save-exact
+          pnpm --filter @smartduka/api update "mongoose@$MONGOOSE_TARGET" axios@1.21.0 nanoid@5.1.16 compression@1.8.2 canvas@3 --lockfile-only --ignore-scripts --save-exact
+          pnpm --workspace-root update mongodb@7.8.0 --lockfile-only --ignore-scripts --save-exact
+          # A same-major, scoped transitive patch; no blanket driver or tar overrides.
+          node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync("package.json","utf8")); p.pnpm??={}; p.pnpm.overrides??={}; p.pnpm.overrides["express>proxy-addr"]="2.0.8"; fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
+          pnpm install --lockfile-only --ignore-scripts
           git diff -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml > candidate/dependency-upgrade.patch
           git diff --stat -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml
           test -s candidate/dependency-upgrade.patch
-      - name: Audit candidate production graph
+      - name: Audit resolved production graph
+        id: audit
         shell: bash
         run: |
           set -euo pipefail
+          set +e
           pnpm audit --prod --audit-level=high --json > candidate/production-audit.json
-      - name: Retain candidate for review even when audit fails
+          code=$?
+          set -e
+          node -e 'const a=require("./candidate/production-audit.json"); if(!a.metadata?.vulnerabilities) process.exit(1); console.log(JSON.stringify(a.metadata.vulnerabilities)); for(const v of Object.values(a.advisories||{})) if(v.severity==="critical") console.log(v.module_name, v.patched_versions)'
+          exit "$code"
+      - name: Frozen install and build candidate without production credentials
+        if: ${{ !cancelled() && (steps.audit.outcome == 'success' || steps.audit.outcome == 'failure') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s candidate/dependency-upgrade.patch
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --filter @smartduka/business-types build
+          pnpm --filter @smartduka/api build
+          pnpm --filter @smartduka/web build
+      - name: Retain evidence for review
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: security-dependency-candidate
+          name: security-dependency-candidate-mongoose-${{ matrix.mongoose }}
           path: candidate/
           if-no-files-found: warn
           retention-days: 7
