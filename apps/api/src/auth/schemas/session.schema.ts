@@ -29,6 +29,9 @@ export class Session {
   @Prop()
   expiresAt: Date;
 
+  @Prop({ default: false })
+  persistentPersonal?: boolean;
+
   @Prop()
   deviceId?: string;
 
