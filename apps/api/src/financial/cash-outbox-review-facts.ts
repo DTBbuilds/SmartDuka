@@ -11,7 +11,8 @@ export function completedCashEvidence(o:Sale):boolean{
 export function cashReviewEvidence(o:Sale,movements:Movement[],payments:Payment[],now:Date){
  const quantities=new Map<string,number>();
  let valid=Array.isArray(o.items)&&o.items.length>0;
- for(const item of o.items??[]){
+ for(const item of Array.isArray(o.items)?o.items:[]){
+  if(!item){valid=false;continue;}
   const id=String(item.productId??'');
   if(!/^[a-f0-9]{24}$/i.test(id)||!Number.isSafeInteger(item.quantity)||item.quantity!<=0){valid=false;continue;}
   const next=(quantities.get(id)??0)+item.quantity!;
