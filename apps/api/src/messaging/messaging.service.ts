@@ -118,6 +118,7 @@ export class MessagingService {
     const { status } = options;
     const page = Math.max(1, Math.min(10000, Number.isSafeInteger(options.page) ? options.page! : 1));
     const limit = Math.max(1, Math.min(100, Number.isSafeInteger(options.limit) ? options.limit! : 20));
+    if(!Types.ObjectId.isValid(shopId))throw new ForbiddenException('Shop account required');
     const query: any = role==='cashier'?this.shopScope(shopId,userId??'',role):{shopId:new Types.ObjectId(shopId),requesterRole:{$ne:'cashier'}};
     if (status) query.status = status;
 
