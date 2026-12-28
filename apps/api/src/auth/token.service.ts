@@ -252,7 +252,8 @@ export class TokenService {
       accessToken: '',
       refreshToken: newRefreshToken,
       csrfToken: this.csrfService.generateToken(),
-      expiresIn: 15 * 60,
+      // Preserve the auth module's existing 30-minute renewal JWT policy.
+      expiresIn: 30 * 60,
       refreshExpiresIn: Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000)),
       sessionId: session.sessionId,
     };
