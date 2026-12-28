@@ -8,9 +8,9 @@ import { clearSessionDataPreservingPendingOrders } from './db';
 import { clearAllCache } from './data-cache';
 import { hotDataManager } from './hot-data-manager';
 import { recordShopLogin, getPreferredShop, getRecentShops, getDeviceId, type RecentShop } from './device-memory';
-import { storeToken, storeShop, storeUser, clearSession, validateSessionIntegrity, shouldRefreshToken, refreshToken as refreshAuthToken, storeCsrfToken, getCsrfToken, resetRefreshAttempts, syncWorkspaceRoutingCookie } from './secure-session';
+import { storeToken, storeShop, storeUser, clearSession, validateSessionIntegrity, shouldRefreshToken, refreshToken as refreshAuthToken, storeCsrfToken, getCsrfToken, resetRefreshAttempts, syncWorkspaceRoutingCookie, signOutCurrentSession } from './secure-session';
 
-import { canResumeRetailSession } from './retail-session-policy';
+import { canResumeRetailSession, sameRenewedSession } from './retail-session-policy';
 import { decodeWorkspaceClaims, RegistrationResultError, type RegistrationDestination, registrationDestination } from './registration-handoff';
 
 export type AuthUser = {
@@ -210,6 +210,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // Other tabs may renew or sign out. Never adopt another user's workspace.
+  useEffect(()=>{
+    if(!token)return;
+    const onStorage=(event:StorageEvent)=>{
+      if(event.key!=='smartduka:token'&&event.key!==null)return;
+      const current=window.localStorage.getItem('smartduka:token');
+      if(current===token)return;
+      if(current&&sameRenewedSession(decodeWorkspaceClaims(token),decodeWorkspaceClaims(current),Date.now())){
+        const decoded=decodeWorkspaceClaims(current);
+        setToken(current);setUser(decoded);
+        statusManager.updateToken(current);activityTracker.setToken(current,decoded.role);hotDataManager.updateToken(current);
+      }else{
+        setToken(null);setUser(null);setShop(null);setIsDemoMode(false);
+        statusManager.cleanup();hotDataManager.cleanup();
+        window.location.replace('/login');
+      }
+    };
+    const safe=(event:StorageEvent)=>{try{onStorage(event);}catch{setToken(null);setUser(null);setShop(null);window.location.replace('/login');}};
+    window.addEventListener('storage',safe);
+    return()=>window.removeEventListener('storage',safe);
+  },[token]);
+
   const login = async (email: string, password: string, role?: 'admin' | 'cashier' | 'super_admin', shopId?: string) => {
     const res = await fetch(`${config.apiUrl}/auth/login`, {
       method: 'POST',
@@ -332,6 +354,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = async () => {
+    // Initiate revocation before clearing the session; the helper clears local
+    // credentials synchronously so an in-flight refresh cannot restore them.
+    const revocation=signOutCurrentSession();
+    setUser(null);setShop(null);setToken(null);setIsDemoMode(false);
     // Track logout activity
     activityTracker.track('logout', {});
     
@@ -390,7 +416,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     
     // Force reload to clear any in-memory state and ensure clean redirect
     // Use replace to prevent back button returning to protected page
-    window.location.replace('/login');
+    const revoked=await revocation;
+    window.location.replace(revoked?'/login':'/login?reason=local-signout');
   };
 
   // Demo mode functions
