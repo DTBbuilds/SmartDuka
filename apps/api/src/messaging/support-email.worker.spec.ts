@@ -10,7 +10,10 @@ describe('Support email and tenant boundaries', () => {
   const ops = 'operations@example.test';
   const originalEnabled = process.env.SUPPORT_EMAIL_ENABLED;
   const originalOps = process.env.SUPER_ADMIN_NOTIFICATION_EMAIL;
+  const originalStart = process.env.SUPPORT_EMAIL_START_AT;
+  beforeEach(()=>{process.env.SUPPORT_EMAIL_START_AT='2026-12-28T00:00:00.000Z';});
   afterEach(() => {
+    if(originalStart===undefined)delete process.env.SUPPORT_EMAIL_START_AT;else process.env.SUPPORT_EMAIL_START_AT=originalStart;
     if (originalEnabled === undefined) delete process.env.SUPPORT_EMAIL_ENABLED;
     else process.env.SUPPORT_EMAIL_ENABLED = originalEnabled;
     if (originalOps === undefined) delete process.env.SUPER_ADMIN_NOTIFICATION_EMAIL;
@@ -46,6 +49,12 @@ describe('Support email and tenant boundaries', () => {
     expect(f.email.sendEmail).not.toHaveBeenCalled();
   });
 
+  it('holds queued alerts without a valid explicit dispatch start',async()=>{
+    process.env.SUPPORT_EMAIL_ENABLED='true';process.env.SUPER_ADMIN_NOTIFICATION_EMAIL=ops;
+    delete process.env.SUPPORT_EMAIL_START_AT;
+    const f=fixture('admin');await f.worker.deliverQueued();
+    expect(f.messages.findOneAndUpdate).not.toHaveBeenCalled();expect(f.email.sendEmail).not.toHaveBeenCalled();
+  });
   it('notifies the configured super-admin address for a shop message without exposing message content', async () => {
     process.env.SUPPORT_EMAIL_ENABLED = 'true';
     process.env.SUPER_ADMIN_NOTIFICATION_EMAIL = ops;
