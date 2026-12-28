@@ -13,6 +13,7 @@ import { RegisterShopDto, RegistrationTaxDto } from './dto/register-shop.dto';
 import { LoginDto } from './dto/login.dto';
 import { TokenService } from './token.service';
 import {registerLockPilotAllowed} from './register-lock-pilot';
+import {personalEnrollmentAllowed,validPersonalDeviceId} from './persistent-session-policy';
 import { OtpService } from './services/otp.service';
 import { LoginAttemptService } from './services/login-attempt.service';
 import { PinAttemptService } from './services/pin-attempt.service';
@@ -1509,12 +1510,24 @@ If you did not request a password reset, you can safely ignore this email — yo
     code: string,
     ipAddress?: string,
     userAgent?: string,
+    personal?: { transportAllowed: boolean; optedIn: unknown; deviceId: unknown; password: unknown },
   ) {
     // Verify OTP
     if (!this.otpService) {
       throw new BadRequestException('OTP service not available');
     }
 
+    // Personal enrolment requires fresh password proof as well as the one-time code.
+    if (personal?.optedIn === true) {
+      if (!personal.transportAllowed || !validPersonalDeviceId(personal.deviceId) || typeof personal.password !== 'string' || personal.password.length < 6 || personal.password.length > 1024) throw new UnauthorizedException('Personal device enrolment unavailable');
+      this.loginAttemptService?.ensureNotLocked(email);
+      const candidate = await this.usersService.findByEmail(email);
+      if (!candidate || candidate.role !== 'admin' || candidate.status !== 'active' || !(await this.usersService.validatePassword(candidate, personal.password))) {
+        this.loginAttemptService?.recordFailure(email);
+        throw new UnauthorizedException('Personal device verification failed');
+      }
+      this.loginAttemptService?.recordSuccess(email);
+    }
     const otpResult = await this.otpService.verifyOtp(email, code, 'login');
     if (!otpResult.valid) {
       throw new UnauthorizedException('Invalid verification code');
@@ -1531,8 +1544,10 @@ If you did not request a password reset, you can safely ignore this email — yo
     }
 
     // Mark email as verified
+    let verifiedEmail = false;
     try {
       await this.usersService.updateEmailVerified((user as any)._id.toString(), true);
+      verifiedEmail = true;
       this.logger.log(`Email verified for user ${email}`);
     } catch (err) {
       this.logger.warn(`Failed to set emailVerified for ${email}: ${err}`);
@@ -1562,6 +1577,8 @@ If you did not request a password reset, you can safely ignore this email — yo
       throw new UnauthorizedException('Shop not found');
     }
 
+    const persistentPersonal = personalEnrollmentAllowed({transportAllowed:personal?.transportAllowed === true,optedIn:personal?.optedIn,role:user.role,emailVerified:verifiedEmail,shopStatus:shop.status,freshPasswordAndOtp:personal?.optedIn === true,deviceId:personal?.deviceId});
+    if (personal?.optedIn === true && !persistentPersonal) throw new UnauthorizedException('Personal device enrolment unavailable');
     // Generate secure token pair
     let tokens: any = null;
     if (this.tokenService) {
@@ -1579,7 +1596,10 @@ If you did not request a password reset, you can safely ignore this email — yo
           userAgent,
           ipAddress,
           clientType: 'web',
+          ...(persistentPersonal && validPersonalDeviceId(personal?.deviceId) ? {deviceId:personal.deviceId} : {}),
         },
+        undefined,
+        persistentPersonal,
       );
     }
 
@@ -1893,6 +1913,9 @@ If you did not request a password reset, you can safely ignore this email — yo
       deviceId?: string;
       deviceFingerprint?: string;
       ipAddress?: string;
+      transportAllowed?: boolean;
+      tokenSource?: string;
+      expectedSessionId?: string;
     },
   ) {
     if (!this.tokenService) {
@@ -1917,7 +1940,7 @@ If you did not request a password reset, you can safely ignore this email — yo
     // reject disabled accounts and burn their remaining tokens.
     if (session.role !== 'super_admin') {
       const user = await this.usersService.findById(session.userId);
-      if (!user || user.status !== 'active') {
+      if (!user || user.status !== 'active' || (partialTokens.persistentPersonal === true && (user.role !== 'admin' || (user as any).emailVerified !== true || String((user as any).shopId) !== session.shopId))) {
         await this.tokenService
           .revokeAllUserTokens(
             session.userId,
@@ -1928,6 +1951,10 @@ If you did not request a password reset, you can safely ignore this email — yo
       }
     }
 
+    if (partialTokens.persistentPersonal === true) {
+      const shop = session.shopId ? await this.shopsService.findById(session.shopId) : null;
+      if (!shop || shop.status !== 'active') { await this.tokenService.terminateSession(partialTokens.sessionId,'Personal session shop unavailable'); throw new UnauthorizedException('Shop unavailable'); }
+    }
     // Generate new access token with user payload
     const accessToken = this.jwtService.sign({
       sub: session.userId,
@@ -1938,6 +1965,7 @@ If you did not request a password reset, you can safely ignore this email — yo
       branchId: session.branchId,
       cashierId: session.cashierId,
       sessionId: partialTokens.sessionId,
+      ...(partialTokens.persistentPersonal === true ? {persistentPersonal:true} : {}),
       jti: require('crypto').randomUUID(),
     });
 
@@ -1972,6 +2000,7 @@ If you did not request a password reset, you can safely ignore this email — yo
         expiresIn: partialTokens.expiresIn,
         refreshExpiresIn: partialTokens.refreshExpiresIn,
         sessionId: partialTokens.sessionId,
+        persistentPersonal:partialTokens.persistentPersonal === true,
       },
     };
   }
@@ -2016,7 +2045,7 @@ If you did not request a password reset, you can safely ignore this email — yo
       // If not found in users, check super admin collection
       if (this.superAdminModel) {
         const superAdmin = await this.superAdminModel.findById(userId);
-        if (superAdmin) {
+        if (superAdmin && superAdmin.status === 'active') {
           return {
             userId: superAdmin._id.toString(),
             email: superAdmin.email,
