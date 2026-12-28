@@ -1,6 +1,10 @@
 "use client";
 
 import { airtelShopScope } from "@/lib/airtel-shop-scope";
+import {LockKeyhole} from 'lucide-react';
+import {clearSession,getToken,getCsrfToken} from '@/lib/secure-session';
+import {decodeWorkspaceClaims} from '@/lib/registration-handoff';
+import {REGISTER_LOCK_KEY,REGISTER_DRAFT_KEY,validDraftLines,readRegisterDraft,sameRegisterScope,resolveDraftLines,canPreserveRegisterDraft,type RegisterScope} from '@/lib/register-lock-state';
 import {
   Badge,
   Button,
@@ -261,7 +265,7 @@ function POSContent() {
 
   const { user, shop, token, logout } = useAuth();
   const formatCurrency = useCallback((value: number) => formatMoney(value, shop?.currency), [shop?.currency]);
-  const { currentBranch } = useBranch();
+  const { currentBranch, loading:branchLoading } = useBranch();
   const { toasts, toast, dismiss } = useToast();
   const { favorites, toggleFavorite, removeFavorite: removeFromFavorites, clearAll: clearFavorites } = useFavoriteProducts();
   const quantityPad = useQuantityPad();
@@ -492,6 +496,32 @@ function POSContent() {
 
   // Get shopId from user context for multi-tenant isolation (moved up for receipts persistence)
   const shopId = user?.shopId || (shop as any)?._id || shop?.id || '';
+  const [lockCapability,setLockCapability]=useState<string|null>(null);
+  const [lockBusy,setLockBusy]=useState(false);
+  const [draftAvailable,setDraftAvailable]=useState(false);
+  const lockTransition=useRef(false);
+  const currentRegisterScope=():RegisterScope|null=>{
+    if(!token||!user||user.role!=='cashier'||!shopId||branchLoading)return null;
+    try{
+      const claims=decodeWorkspaceClaims(token);
+      return typeof claims.sessionId==='string'&&claims.shopId===shopId&&claims.sub===user.sub
+        ?{userId:user.sub,shopId,branchId:currentBranch?._id??null,sessionId:claims.sessionId}:null;
+    }catch{return null;}
+  };
+  useEffect(()=>{
+    setLockCapability(null);
+    if(!token||user?.role!=='cashier'||!shopId)return;
+    const ctrl=new AbortController();
+    fetch(config.apiUrl+'/auth/register-lock-availability',{headers:{Authorization:'Bearer '+token},signal:AbortSignal.any([ctrl.signal,AbortSignal.timeout(8000)]),cache:'no-store'})
+      .then(async r=>{const data=r.ok?await r.json():null;if(!ctrl.signal.aborted&&data?.available===true)setLockCapability(token);}).catch(()=>{});
+    return()=>ctrl.abort();
+  },[token,user?.role,shopId]);
+  useEffect(()=>{
+    try{
+      const scope=currentRegisterScope(),draft=readRegisterDraft(sessionStorage.getItem(REGISTER_DRAFT_KEY));
+      setDraftAvailable(!!scope&&!!draft&&sameRegisterScope(scope,draft.scope)&&draft.lines.length>0);
+    }catch{setDraftAvailable(false);}
+  },[token,user?.sub,shopId,currentBranch?._id,branchLoading]);
   const inventoryScope = `${shopId}:${currentBranch?._id ?? ''}`;
   const currentInventoryScope = useRef(inventoryScope);
   useEffect(() => { currentInventoryScope.current = inventoryScope; }, [inventoryScope]);
@@ -1084,6 +1114,7 @@ function POSContent() {
     const { fromBarcode = false, showFeedback = true } = options || {};
     
     // Use functional update to get current cart state and avoid stale closures
+    if(lockTransition.current)return;
     setCartItems((prev) => {
       // Check current quantity in cart
       const existingItem = prev.find((item) => item.productId === product._id);
@@ -1263,7 +1294,7 @@ function POSContent() {
 
   // New checkout flow: clicking checkout opens payment method selection
   const handleCheckout = (): boolean => {
-    if (customerDialogOpen || isCheckingOut) return false;
+    if (lockTransition.current || customerDialogOpen || isCheckingOut) return false;
     if (airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shopId) {
       setSelectedPaymentMethod(airtelAttempt.current.method||'airtel_money');
       setShowPaymentConfirmation(true);
@@ -1692,6 +1723,7 @@ function POSContent() {
   };
 
   const handleConfirmPayment = async () => {
+    if(lockTransition.current)return;
     const recordingPochi=selectedPaymentMethod==='pochi_la_biashara';
     const recordingAirtel = selectedPaymentMethod === 'airtel_money'||recordingPochi;
     if (isCheckingOut || (!recordingAirtel && airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shopId)) return;
@@ -2213,8 +2245,66 @@ function POSContent() {
       }
     },
     onOpenScanner: () => setIsScannerOpen(true),
-    enabled: shortcutsEnabled,
+    enabled: shortcutsEnabled&&!lockBusy,
   });
+
+  const lockSafe=canPreserveRegisterDraft({
+    busy:!shortcutsEnabled||isSyncingOffline||isProcessingBarcode||branchLoading||loading||draftAvailable||lockBusy,
+    paymentPending:!!pendingOrderId||!!airtelAttempt.current||!!checkoutIdempotencyKeyRef.current||!!selectedPaymentMethod||!!checkoutQuote,
+    hasCustomer:!!selectedCustomer||!!customerName.trim(),
+    hasDiscount:!!loyaltyPointsToRedeem||cartItems.some(i=>!!i.discount),
+    hasHeldSales:heldSales.length>0,
+    hasNotes:!!orderNotes.trim(),
+    hasSpecialOrder:orderType!=='standard'||!!tableNumber,
+  });
+  const lockRegister=async()=>{
+    const scope=currentRegisterScope();
+    if(!scope||!token||lockCapability!==token||!lockSafe||lockTransition.current||!navigator.onLine)return;
+    if(!window.confirm('Lock this register? The original cashier must enter their PIN to resume. Simple cart items will be saved for review.'))return;
+    const lines=cartItems.map(({productId,quantity,unitPrice})=>({productId,quantity,unitPrice}));
+    if(!validDraftLines(lines)){toast({type:'error',title:'Cannot preserve this cart',message:'Complete or clear the sale before locking.'});return;}
+    try{sessionStorage.setItem(REGISTER_DRAFT_KEY,JSON.stringify({scope,lines,expiresAt:Date.now()+8*3600000}));}
+    catch{toast({type:'error',title:'Register not locked',message:'Local draft storage is unavailable.'});return;}
+    lockTransition.current=true;setLockBusy(true);
+    try{
+      const csrf=getCsrfToken();
+      const res=await fetch(config.apiUrl+'/auth/register-lock',{method:'POST',credentials:'include',headers:{Authorization:'Bearer '+token,...(csrf?{'X-CSRF-Token':csrf}:{})},signal:AbortSignal.timeout(12000),cache:'no-store'});
+      if(!res.ok)throw Error('Lock not confirmed');
+      const result=await res.json(),expiresAt=Date.parse(result.expiresAt);
+      if(getToken()!==token||typeof result.ticket!=='string'||!/^[a-f0-9]{64}$/.test(result.ticket)||!Number.isFinite(expiresAt)||expiresAt<=Date.now())throw Error('Lock not confirmed');
+      sessionStorage.setItem(REGISTER_LOCK_KEY,JSON.stringify({scope,ticket:result.ticket,expiresAt}));
+      sessionStorage.setItem(REGISTER_DRAFT_KEY,JSON.stringify({scope,lines,expiresAt}));
+      clearSession();
+      window.location.replace('/auth/register-unlock');
+    }catch{
+      // A timeout may have committed the lock. Do not resume taking sales
+      // or retry the lock automatically. The offline outbox stays intact.
+      if(getToken()===token)clearSession();
+      window.location.replace('/login?reason=register-lock-unconfirmed');
+    }
+  };
+  const restoreRegisterDraft=async()=>{
+    if(lockTransition.current||cartItems.length||!token||!navigator.onLine)return;
+    const scope=currentRegisterScope();
+    try{
+      const draft=readRegisterDraft(sessionStorage.getItem(REGISTER_DRAFT_KEY));
+      if(!scope||!draft||!sameRegisterScope(scope,draft.scope))throw Error('Draft scope changed');
+      lockTransition.current=true;setLockBusy(true);
+      const params=new URLSearchParams({status:'active'});
+      if(scope.branchId)params.set('branchId',scope.branchId);
+      const res=await fetch(config.apiUrl+'/inventory/products?'+params,{headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(10000)});
+      if(!res.ok)throw Error('Catalogue unavailable');
+      const data=await res.json();
+      if(getToken()!==token||!Array.isArray(data))throw Error('Session or catalogue changed');
+      const rows=data.map(p=>({_id:p._id??p.id,name:p.name,price:p.price,stock:Number.isFinite(p.checkoutStock)?p.checkoutStock:p.stock,sku:p.sku,image:p.image}));
+      const restored=resolveDraftLines(draft.lines,rows);
+      if(!restored)throw Error('Price or stock changed');
+      sessionStorage.removeItem(REGISTER_DRAFT_KEY);
+      setCartItems(restored);setDraftAvailable(false);
+      toast({type:'success',title:'Cart restored',message:'Review the current total before checkout.'});
+    }catch{toast({type:'error',title:'Cart requires review',message:'Current prices, stock or workspace could not be confirmed. Draft retained.'});}
+    finally{lockTransition.current=false;setLockBusy(false);}
+  };
 
   const stockReviewPanel = <POSStockReview lines={stockReviewLines}
     checking={currentStockReview?.checking}
@@ -2373,6 +2463,7 @@ function POSContent() {
                 </div>
               )}
 
+              {lockCapability===token&&token&&user?.role==='cashier'&&<button type="button" aria-label="Lock register" title={lockSafe?'Lock register':'Finish payment or complex sale first'} disabled={!lockSafe} onClick={()=>void lockRegister()} className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg border border-border px-2 text-xs font-semibold disabled:opacity-50"><LockKeyhole className="h-4 w-4"/><span className="hidden sm:inline">Lock</span></button>}
               {/* Logout Button */}
               <Button
                 variant="ghost"
@@ -2389,6 +2480,8 @@ function POSContent() {
         </div>
       </header>
       <ToastContainer toasts={toasts} onDismiss={dismiss} inlineOnMobile />
+      {draftAvailable&&<div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/50 px-3 py-2 text-sm"><span className="flex-1">An unfinished cart is available. Confirm current prices and stock before resuming.</span><Button size="sm" disabled={lockBusy||cartItems.length>0} onClick={()=>void restoreRegisterDraft()}>Review and restore</Button><Button size="sm" variant="outline" disabled={lockBusy} onClick={()=>{sessionStorage.removeItem(REGISTER_DRAFT_KEY);setDraftAvailable(false);}}>Discard draft</Button></div>}
+      {lockBusy&&<div className="fixed inset-0 z-[1000] flex items-center justify-center bg-background/95" role="status" aria-live="polite"><div className="rounded-xl border bg-card p-6 text-center shadow-sm"><LockKeyhole className="mx-auto mb-3 h-8 w-8 text-primary"/>Securing register workspace…</div></div>}
 
       {/* Scanner Bar removed - using modal-based BarcodeScannerZXing instead */}
 
