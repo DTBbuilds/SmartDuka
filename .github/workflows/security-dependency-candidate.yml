@@ -1,0 +1,48 @@
+name: Security dependency upgrade candidate
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/security-dependency-candidate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10.28.0'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve audit-reported direct dependency fixes in disposable checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          # No package lifecycle scripts, credentials, repository writes, or deployments.
+          pnpm --filter @smartduka/web update next@16.4.1 eslint-config-next@16.4.1 --lockfile-only --ignore-scripts --save-exact
+          pnpm --filter @smartduka/api update mongoose@8.24.3 --lockfile-only --ignore-scripts --save-exact
+          pnpm --workspace-root update mongodb@7.8.0 --lockfile-only --ignore-scripts --save-exact
+          mkdir -p candidate
+          git diff -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml > candidate/dependency-upgrade.patch
+          git diff --stat -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml
+          test -s candidate/dependency-upgrade.patch
+      - name: Audit candidate production graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm audit --prod --audit-level=high --json > candidate/production-audit.json
+      - name: Retain candidate for review even when audit fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-dependency-candidate
+          path: candidate/
+          if-no-files-found: warn
+          retention-days: 7
