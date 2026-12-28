@@ -17,13 +17,14 @@ describe('persistent personal session cookie transport', () => {
   it('sets a host-only secure, HttpOnly, strictly same-site cookie within the renewal window',()=>{
     const res = {cookie:jest.fn(),clearCookie:jest.fn()};
     cookies.setAuthCookies(res as unknown as Response,'access',token,'csrf',604800);
-    expect(res.cookie).toHaveBeenCalledWith(PERSONAL_REFRESH_COOKIE,token,{httpOnly:true,secure:true,sameSite:'strict',path:'/api/v1/auth',maxAge:604800000});
+    expect(PERSONAL_REFRESH_COOKIE).toBe('__Host-smartduka_personal_refresh');
+    expect(res.cookie).toHaveBeenCalledWith(PERSONAL_REFRESH_COOKIE,token,{httpOnly:true,secure:true,sameSite:'strict',path:'/',maxAge:604800000});
     expect(res.cookie).not.toHaveBeenCalledWith(CookieService.REFRESH_TOKEN_COOKIE,expect.anything(),expect.anything());
   });
   it('clears the dedicated cookie with the identical path and security attributes',()=>{
     const res = {clearCookie:jest.fn()};
     cookies.clearAuthCookies(res as unknown as Response);
-    expect(res.clearCookie).toHaveBeenCalledWith(PERSONAL_REFRESH_COOKIE,{httpOnly:true,secure:true,sameSite:'strict',path:'/api/v1/auth'});
+    expect(res.clearCookie).toHaveBeenCalledWith(PERSONAL_REFRESH_COOKIE,{httpOnly:true,secure:true,sameSite:'strict',path:'/'});
   });
   it('accepts only the dedicated cookie for a requested personal renewal',()=>{
     const request:any={body:{personalSessionId,deviceId},headers:{},cookies:{[PERSONAL_REFRESH_COOKIE]:token}};
