@@ -460,6 +460,16 @@ export class TokenService {
     }
   }
 
+  /** Revoke an enrolled session using its cookie even after access-token expiry. */
+  async revokePersonalSession(refreshToken: unknown, deviceId: unknown, expectedSessionId: unknown, transportAllowed: boolean): Promise<void> {
+    if (typeof refreshToken !== 'string' || !/^[a-f0-9]{128}$/.test(refreshToken) || !validPersonalDeviceId(deviceId) || typeof expectedSessionId !== 'string' || !/^[a-f0-9]{32}$/.test(expectedSessionId)) throw new UnauthorizedException('Personal session unavailable');
+    const session=await this.sessionModel.findOne({sessionId:expectedSessionId,persistentPersonal:true,deviceId,isActive:true});
+    if(!session || !personalRenewalAllowed({transportAllowed,tokenSource:'personal_cookie',deviceId,storedDeviceId:session.deviceId,expectedSessionId,storedSessionId:session.sessionId})) throw new UnauthorizedException('Personal session unavailable');
+    const stored=await this.refreshTokenModel.findOne({_id:session.refreshTokenId,userId:session.userId,token:refreshToken.substring(0,16),isRevoked:false,expiresAt:{$gt:new Date()}});
+    if(!stored || !(await this.verifyTokenHash(refreshToken,stored.tokenHash))) throw new UnauthorizedException('Personal session unavailable');
+    await this.terminateSession(session.sessionId,'Personal device signed out');
+  }
+
   /**
    * Validate session is still active
    */
