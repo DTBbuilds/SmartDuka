@@ -38,7 +38,7 @@ interface Payment {
   orderId?: string;
   orderNumber?: string;
   amount: number;
-  paymentMethod: "mpesa" | "airtel_money" | "cash" | "card" | "other";
+  paymentMethod: "mpesa" | "pochi_la_biashara" | "airtel_money" | "cash" | "card" | "other";
   status: "pending" | "completed" | "failed";
   mpesaReceiptNumber?: string;
   mpesaTransactionId?: string;
@@ -48,6 +48,7 @@ interface Payment {
   amountTendered?: number;
   change?: number;
   referenceNumber?: string;
+  pochiVerification?: 'merchant_confirmed';
   createdAt: string;
   completedAt?: string;
 }
@@ -232,6 +233,7 @@ export default function PaymentsPage() {
 
   const getMethodIcon = (method: string) => {
     switch (method) {
+      case "pochi_la_biashara":
       case "airtel_money":
       case "mpesa":
         return <Smartphone className="h-3 w-3" />;
@@ -246,6 +248,7 @@ export default function PaymentsPage() {
 
   const getMethodColor = (method: string) => {
     const colors: Record<string, string> = {
+      pochi_la_biashara:"bg-green-100 text-green-800 dark:bg-green-900/20 dark:text-green-400",
       airtel_money: "bg-red-100 text-red-800 dark:bg-red-900/20 dark:text-red-400",
       mpesa: "bg-green-100 text-green-800 dark:bg-green-900/20 dark:text-green-400",
       cash: "bg-blue-100 text-blue-800 dark:bg-blue-900/20 dark:text-blue-400",
@@ -336,7 +339,7 @@ export default function PaymentsPage() {
       render: (payment) => (
         <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium uppercase ${getMethodColor(payment.paymentMethod)}`}>
           {getMethodIcon(payment.paymentMethod)}
-          {payment.paymentMethod === "airtel_money" ? "Airtel Money" : payment.paymentMethod}
+          {payment.paymentMethod === "pochi_la_biashara" ? "Pochi la Biashara" : payment.paymentMethod === "airtel_money" ? "Airtel Money" : payment.paymentMethod}
         </span>
       ),
       sortable: true,
@@ -347,7 +350,7 @@ export default function PaymentsPage() {
       render: (payment) => (
         <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium capitalize ${getStatusColor(payment.status)}`}>
           {getStatusIcon(payment.status)}
-          {payment.status}
+          {payment.paymentMethod==='pochi_la_biashara'&&payment.status==='completed'?(payment.pochiVerification==='merchant_confirmed'?'Merchant-confirmed record':'Evidence requires review'):payment.status}
         </span>
       ),
       sortable: true,
@@ -538,7 +541,8 @@ export default function PaymentsPage() {
               >
                 <option value="all">All Methods</option>
                 <option value="mpesa">M-Pesa</option>
-                <option value="airtel_money">Airtel Money</option>
+                <option value="pochi_la_biashara">Pochi la Biashara</option>
+                 <option value="airtel_money">Airtel Money</option>
                 <option value="cash">Cash</option>
                 <option value="card">Card</option>
               </select>
