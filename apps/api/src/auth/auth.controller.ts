@@ -683,9 +683,7 @@ export class AuthController {
     @Param('sessionId') sessionId: string,
     @CurrentUser() user: any,
   ) {
-    const session = await this.tokenService.getSessionById(sessionId);
-    if (!session || String(session.userId) !== user.sub) throw new UnauthorizedException('Session unavailable');
-    await this.tokenService.terminateSession(sessionId,'User requested termination');
+    await this.tokenService.terminateSession(sessionId,'User requested termination',user.sub);
     return { message: 'Session terminated successfully' };
   }
 
@@ -831,6 +829,16 @@ export class AuthController {
    * Called when existing user needs to verify email on login
    * Rate limited: 5 attempts per minute per IP
    */
+  @Post('verify-super-admin-personal-otp')
+  @Throttle({default:{limit:5,ttl:60000}})
+  @SkipCsrf()
+  async verifySuperAdminPersonalOtp(@Body() body:{email:string;code:string;password?:string;deviceId?:string},@Req() req:any,@Res({passthrough:true}) res:Response){
+    const transportAllowed=personalTransportAllowed({enabled:process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED,environment:process.env.NODE_ENV,hostname:req.hostname,origin:req.get('origin')});
+    const result=await this.authService.verifySuperAdminPersonalOtp({...body,transportAllowed},req.ip||req.connection.remoteAddress,req.get('user-agent'));
+    this.cookieService.setAuthCookies(res,result.tokens.accessToken,result.tokens.refreshToken,result.tokens.csrfToken,result.tokens.refreshExpiresIn);
+    return {user:result.user,shop:null,tokens:{accessToken:result.tokens.accessToken,sessionId:result.tokens.sessionId,expiresIn:result.tokens.expiresIn,csrfToken:result.tokens.csrfToken}};
+  }
+
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('verify-login-otp')
   @SkipCsrf()
