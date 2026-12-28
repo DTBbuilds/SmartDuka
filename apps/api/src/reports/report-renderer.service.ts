@@ -1,3 +1,4 @@
+import {paymentLabel} from '../sales/pochi-report-evidence';
 import { Injectable, Logger } from '@nestjs/common';
 import PDFDocument from 'pdfkit';
 import { formatMoney } from '../common/currency';
@@ -36,6 +37,7 @@ export interface ReportMetrics {
   itemsSold: number;
   averageOrderValue: number;
   paymentMethods: Array<{ method: string; amount: number }>;
+  pochiReviewCount?:number;
   topProducts: Array<{ productName: string; quantity: number; revenue: number }>;
   lowStock: Array<{ name: string; stock: number; reorderPoint: number }>;
   profitability?: { costOfGoodsSold: number | null; grossProfit: number | null; grossMargin: number | null; costedLines: number; totalLines: number; reason: string | null };
@@ -119,7 +121,7 @@ export class ReportRendererService {
     if (metrics.paymentMethods.length === 0) return '';
     const rows = metrics.paymentMethods
       .map((m) => `<tr>
-        <td style="padding:6px 12px;font-size:13px;color:#374151;border-bottom:1px solid ${BRAND.line};text-transform:capitalize;">${escapeHtml(m.method.replace(/_/g, ' '))}</td>
+        <td style="padding:6px 12px;font-size:13px;color:#374151;border-bottom:1px solid ${BRAND.line};text-transform:capitalize;">${escapeHtml(paymentLabel(m.method))}</td>
         <td style="padding:6px 12px;font-size:13px;font-weight:600;color:${BRAND.dark};border-bottom:1px solid ${BRAND.line};text-align:right;">${fmt(m.amount, metrics.currency)}</td>
       </tr>`)
       .join('');
@@ -261,7 +263,7 @@ export class ReportRendererService {
     if (metrics.paymentMethods.length > 0) {
       lines.push('');
       lines.push('Payments by method:');
-      for (const m of metrics.paymentMethods) lines.push(`  ${m.method.replace(/_/g, ' ')}: ${fmt(m.amount, metrics.currency)}`);
+      for (const m of metrics.paymentMethods) lines.push(`  ${paymentLabel(m.method)}: ${fmt(m.amount, metrics.currency)}`);
     }
     if (metrics.topProducts.length > 0) {
       lines.push('');
@@ -405,7 +407,7 @@ export class ReportRendererService {
       y += 18;
       for (const m of metrics.paymentMethods) {
         ensureSpace(18);
-        doc.fillColor('#374151').fontSize(10).font('Helvetica').text(m.method.replace(/_/g, ' '), 58, y);
+        doc.fillColor('#374151').fontSize(10).font('Helvetica').text(paymentLabel(m.method), 58, y);
         doc.fillColor('#111827').font('Helvetica-Bold').text(fmt(m.amount, metrics.currency), 48, y, { width: W - 20, align: 'right' });
         y += 18;
       }
