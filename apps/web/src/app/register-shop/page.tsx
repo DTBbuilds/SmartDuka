@@ -1608,6 +1608,7 @@ function RegisterShopContent() {
               </div>
             </div>
           ) : null}
+          <DTBAuthCredit/>
         </div>
       </div>
     </div>
