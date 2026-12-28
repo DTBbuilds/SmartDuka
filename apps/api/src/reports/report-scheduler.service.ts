@@ -403,7 +403,7 @@ export class ReportSchedulerService implements OnModuleInit {
     // worker reclaims its lease. Any crash beyond this boundary requires
     // manual reconciliation, even if the provider response was never recorded.
     const lastShop=await this.shopModel.findById(run.shopId).select('status').lean().exec();
-    if(lastShop?.status!=='active'){await this.suppress(run,'shop_not_active');return;}
+    if(!lastShop||Array.isArray(lastShop)||lastShop.status!=='active'){await this.suppress(run,'shop_not_active');return;}
     const latestSuppressions=await this.shopModel.db.collection('email_suppressions')
       .find({email:{$in:deliverable.map(e=>e.toLowerCase())}}).project({email:1}).toArray();
     if(latestSuppressions.length){await this.suppress(run,'recipient_suppression_changed');return;}
@@ -487,7 +487,7 @@ export class ReportSchedulerService implements OnModuleInit {
   async previewMetrics(shopId:string,frequency:'daily'|'weekly'|'monthly'):Promise<ReportMetrics>{
     const tenant=await this.activeArchiveShop(shopId);
     const shop=await this.shopModel.findById(tenant).select('name currency status').lean().exec();
-    if(!shop||shop.status!=='active')throw new NotFoundException('Report not found');
+    if(!shop||Array.isArray(shop)||shop.status!=='active')throw new NotFoundException('Report not found');
     const prefs=await this.preferencesService.getOrCreate(shopId);
     const tz=prefs.timezone||'Africa/Nairobi';
     const period=reportPeriod(frequency,prefs[frequency],tz,new Date(),true);
