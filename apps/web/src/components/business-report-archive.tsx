@@ -7,7 +7,7 @@ import {formatMoney,CURRENCIES} from '@/lib/currency';
 import {FileText,ChevronRight,RefreshCw,CalendarDays} from 'lucide-react';
 type Row={id:string;frequency:string;periodKey:string;periodLabel?:string;generatedAt?:string;currency?:string;billedRevenue?:number;grossProfit:number|null;orders?:number;status:string;highPriority:number|null};
 type Page={scope:'shop-digests';items:Row[];nextCursor:string|null};
-const valid=(p:unknown):p is Page=>!!p&&typeof p==='object'&&(p as Page).scope==='shop-digests'&&Array.isArray((p as Page).items)&&(p as Page).items.every(r=>typeof r.id==='string'&&/^[a-f0-9]{24}$/i.test(r.id))&&((p as Page).nextCursor===null||/^[a-f0-9]{24}$/i.test((p as Page).nextCursor));
+const valid=(p:unknown):p is Page=>!!p&&typeof p==='object'&&(p as Page).scope==='shop-digests'&&Array.isArray((p as Page).items)&&(p as Page).items.every(r=>typeof r.id==='string'&&/^[a-f0-9]{24}$/i.test(r.id))&&((p as Page).nextCursor===null||(typeof (p as Page).nextCursor==='string'&&/^[a-f0-9]{24}$/i.test((p as Page).nextCursor as string)));
 export function BusinessReportArchive(){
  const {token,user,shop,isDemoMode}=useAuth();
  const allowed=!!token&&user?.role==='admin'&&!!user.shopId&&user.shopId===shop?.id&&shop.status==='active'&&!isDemoMode;
