@@ -1,6 +1,6 @@
 'use client';
 
-import { clearSession } from './secure-session';
+import { signOutCurrentSession } from './secure-session';
 
 export interface InactivityState {
   isActive: boolean;
@@ -178,7 +178,7 @@ class InactivityManager {
    */
   private triggerLogout() {
     // Clear auth data
-    clearSession();
+    void signOutCurrentSession();
 
     // Redirect to login with inactivity flag
     if (!window.location.pathname.includes('/login')) {
