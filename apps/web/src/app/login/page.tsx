@@ -119,6 +119,8 @@ export default function LoginPage() {
     }
     if (logoutReason === 'inactivity') {
       setError('You were logged out due to inactivity. Please log in again.');
+    } else if(logoutReason==='local-signout') {
+      setError('Signed out on this browser. Server session revocation could not be confirmed.');
     }
   }, [googleError, expired, logoutReason]);
 
