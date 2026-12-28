@@ -28,7 +28,7 @@ export const ReceiptItemSchema = SchemaFactory.createForClass(ReceiptItem);
 
 @Schema({ _id: false })
 export class ReceiptPayment {
-  @Prop({ required: true, enum: ['cash', 'mpesa', 'card', 'qr', 'other'] })
+  @Prop({ required: true, enum: ['cash', 'mpesa', 'card', 'qr', 'other', 'pochi_la_biashara'] })
   method: string;
 
   @Prop({ required: true, min: 0 })
@@ -39,6 +39,8 @@ export class ReceiptPayment {
 
   @Prop()
   mpesaReceiptNumber?: string;
+  @Prop({enum:['merchant_confirmed']})
+  pochiVerification?: 'merchant_confirmed';
 
   @Prop()
   cardLastFour?: string;
@@ -121,7 +123,7 @@ export class Receipt {
   @Prop({ type: [ReceiptPaymentSchema], default: [] })
   payments: ReceiptPayment[];
 
-  @Prop({ required: true, enum: ['cash', 'mpesa', 'card', 'qr', 'mixed', 'other'] })
+  @Prop({ required: true, enum: ['cash', 'mpesa', 'card', 'qr', 'mixed', 'other', 'pochi_la_biashara'] })
   primaryPaymentMethod: string;
 
   // Customer details
