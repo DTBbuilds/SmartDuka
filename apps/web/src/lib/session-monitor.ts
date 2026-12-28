@@ -224,10 +224,8 @@ class SessionMonitor {
     if (this.state.refreshAttempts >= this.MAX_REFRESH_ATTEMPTS) {
       console.warn('[SessionMonitor] Max refresh attempts reached, stopping auto-refresh');
       this.autoRefreshEnabled = false;
-      // Clear session and redirect to login
-      const { clearSession } = await import('./secure-session');
-      clearSession();
-      window.location.href = '/login?reason=session_expired';
+      // A failed renewal is not proof of revocation. The expiry boundary
+      // is handled by the session-expiry component, never by a retry count.
       return;
     }
 
@@ -266,12 +264,7 @@ class SessionMonitor {
         });
         
         // If max attempts reached, redirect to login
-        if (newAttempts >= this.MAX_REFRESH_ATTEMPTS) {
-          console.warn('[SessionMonitor] Max refresh attempts reached, redirecting to login');
-          const { clearSession } = await import('./secure-session');
-          clearSession();
-          window.location.href = '/login?reason=session_expired';
-        }
+        if (newAttempts >= this.MAX_REFRESH_ATTEMPTS) this.autoRefreshEnabled=false;
       }
     } catch (err) {
       console.error('[SessionMonitor] Auto-refresh error:', err);
@@ -282,11 +275,7 @@ class SessionMonitor {
         isRefreshing: false 
       });
       
-      if (newAttempts >= this.MAX_REFRESH_ATTEMPTS) {
-        const { clearSession } = await import('./secure-session');
-        clearSession();
-        window.location.href = '/login?reason=session_expired';
-      }
+      if (newAttempts >= this.MAX_REFRESH_ATTEMPTS) this.autoRefreshEnabled=false;
     }
   }
 
