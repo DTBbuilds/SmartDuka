@@ -31,6 +31,7 @@ export class PaymentTransaction {
       'mpesa',
       'send_money',
       'airtel_money',
+      'pochi_la_biashara',
       'qr',
       'stripe',
       'bank',
@@ -44,6 +45,7 @@ export class PaymentTransaction {
     | 'mpesa'
     | 'send_money'
     | 'airtel_money'
+    | 'pochi_la_biashara'
     | 'qr'
     | 'stripe'
     | 'bank'
