@@ -19,6 +19,7 @@ import { ProfitEvidenceService } from '../financial/profit-evidence.service';
 import { CashbookService } from '../financial/cashbook.service';
 import { digestFinancialEvidence } from './digest-financial-evidence';
 import { CURRENCIES } from '../common/currency';
+import { DigestInventoryService } from './digest-inventory.service';
 
 /**
  * EMAIL-REPORTS-CORE1 (Phase D) — DURABLE, IDEMPOTENT REPORT SCHEDULER.
@@ -69,6 +70,7 @@ export class ReportSchedulerService implements OnModuleInit {
     @Optional() private readonly replenishment?: ReplenishmentReviewService,
     @Optional() private readonly profitEvidence?: ProfitEvidenceService,
     @Optional() private readonly cashbook?: CashbookService,
+    @Optional() private readonly digestInventory?: DigestInventoryService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -461,7 +463,7 @@ export class ReportSchedulerService implements OnModuleInit {
                 orders: metrics.orders, itemsSold: metrics.itemsSold, averageOrderValue: metrics.averageOrderValue,
                 profitability: metrics.profitability, financialEvidence: metrics.financialEvidence, previousPeriod: metrics.previousPeriod,
                 paymentMethods: metrics.paymentMethods, topProducts: metrics.topProducts,
-                lowStock: metrics.lowStock, inventoryNote: metrics.inventoryNote, insights: metrics.insights,
+                lowStock: metrics.lowStock, inventoryNote: metrics.inventoryNote, inventoryDigest: metrics.inventoryDigest, insights: metrics.insights,
               },
             },
           },
@@ -550,9 +552,11 @@ export class ReportSchedulerService implements OnModuleInit {
     // Use the same tenant-scoped shared-stock review as the owner action centre.
     // This is a current snapshot, not a historical stock balance.
     base.inventoryNote = 'Current shared-stock review unavailable. Check inventory before ordering.';
+    let stockReview: Awaited<ReturnType<ReplenishmentReviewService['read']>> | null = null;
     if (this.replenishment) {
       try {
         const review = await this.replenishment.read(shopId);
+        stockReview = review;
         const rows = review.rows.filter(r => r.stock !== null && ['out_of_stock','reorder_point','low_stock'].includes(r.state));
         base.lowStock = rows.slice(0, 8).map(r => ({name:r.name, stock:r.stock!, reorderPoint:r.point ?? r.threshold ?? 0}));
         const limited = review.catalogLimited || review.resultsLimited || review.hasSeparateBranches || review.rows.some(r => r.state === 'review');
@@ -560,6 +564,10 @@ export class ReportSchedulerService implements OnModuleInit {
       } catch {
         // An unavailable source is not an empty inventory.
       }
+    }
+    if(this.digestInventory){
+      try{base.inventoryDigest=await this.digestInventory.read(shopId,stockReview);}
+      catch{base.inventoryDigest={asOf:new Date().toISOString(),rows:[{label:'Inventory intelligence',value:'Unavailable'}],reminders:[]};}
     }
     return { ...base, insights: this.narrative.buildInsights({ ...base, insights: [] }) };
   }
