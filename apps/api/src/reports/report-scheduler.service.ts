@@ -288,7 +288,7 @@ export class ReportSchedulerService implements OnModuleInit {
             $and: [
               {
                 $or: [
-                  { status: 'queued' },
+                  { status: 'queued', attempts: { $lt: ReportSchedulerService.MAX_ATTEMPTS } },
                   { status: 'failed', attempts: { $lt: ReportSchedulerService.MAX_ATTEMPTS } },
                 ],
               },
@@ -307,6 +307,8 @@ export class ReportSchedulerService implements OnModuleInit {
               status: 'processing',
               claimedAt: new Date(),
               claimedBy: this.instanceId,
+              claimToken: randomUUID(),
+              dispatchStage: 'preparing',
               lastAttemptAt: new Date(),
             },
             $inc: { attempts: 1 },
@@ -397,7 +399,21 @@ export class ReportSchedulerService implements OnModuleInit {
     if(deliverable.some(e=>!currentEmails.has(e))){
       await this.suppress(run,'recipients_changed_before_send');return;
     }
+    // Durable dispatch boundary: an expired worker cannot send after another
+    // worker reclaims its lease. Any crash beyond this boundary requires
+    // manual reconciliation, even if the provider response was never recorded.
+    const lastShop=await this.shopModel.findById(run.shopId).select('status').lean().exec();
+    if(lastShop?.status!=='active'){await this.suppress(run,'shop_not_active');return;}
+    const latestSuppressions=await this.shopModel.db.collection('email_suppressions')
+      .find({email:{$in:deliverable.map(e=>e.toLowerCase())}}).project({email:1}).toArray();
+    if(latestSuppressions.length){await this.suppress(run,'recipient_suppression_changed');return;}
+    const boundary=await this.runModel.updateOne(
+      {...this.claimFilter(run),dispatchStage:'preparing'},
+      {$set:{dispatchStage:'dispatching',dispatchStartedAt:new Date()}}
+    );
+    if(boundary.modifiedCount!==1)return;
     const periodLabel = run.periodKey;
+    try {
     const send = await this.emailService.sendEmail({
       to: deliverable,
       subject: this.renderer.subject(metrics),
@@ -420,9 +436,10 @@ export class ReportSchedulerService implements OnModuleInit {
 
     if (send.success) {
       await this.runModel.updateOne(
-        { _id: run._id, status: 'processing' },
+        {...this.claimFilter(run),dispatchStage:'dispatching'},
         {
           $set: {
+            dispatchStage: 'accepted',
             status: 'accepted', // provider acceptance — delivery via webhook
             recipients: deliverable,
             emailLogId: send.emailLogId,
@@ -452,8 +469,17 @@ export class ReportSchedulerService implements OnModuleInit {
       this.logger.log(`Report run ${run.runId} accepted by provider (${recipients.length} recipient(s))`);
     } else {
       const err: any = new Error(send.error || 'provider rejected the send');
+      // Only explicit definitive rejection is eligible for retry.
       err.ambiguous = (send as any).ambiguous === true;
+      err.definitiveRejection = !err.ambiguous;
       throw err;
+    }
+    }catch(error:any){
+      if(error?.definitiveRejection!==true){
+        const uncertain:any=new Error('Provider dispatch outcome requires manual reconciliation');
+        uncertain.ambiguous=true;throw uncertain;
+      }
+      throw error;
     }
   }
 
@@ -584,12 +610,17 @@ export class ReportSchedulerService implements OnModuleInit {
     }
   }
 
+  private claimFilter(run:ReportRunDocument){
+    return {_id:run._id,status:'processing' as const,claimedBy:this.instanceId,claimToken:run.claimToken};
+  }
+
   private async markFailed(run: ReportRunDocument, error: string, exhausted?: boolean): Promise<void> {
     const terminal = exhausted || run.attempts >= ReportSchedulerService.MAX_ATTEMPTS;
     await this.runModel.updateOne(
-      { _id: run._id, status: 'processing' },
+      this.claimFilter(run),
       {
         $set: {
+          dispatchStage: exhausted?'uncertain':'preparing',
           status: 'failed',
           ...(terminal ? { attempts: ReportSchedulerService.MAX_ATTEMPTS } : {}),
           lastError: String(error).slice(0, 500),
@@ -601,24 +632,24 @@ export class ReportSchedulerService implements OnModuleInit {
 
   private async suppress(run: ReportRunDocument, reason: string): Promise<void> {
     await this.runModel.updateOne(
-      { _id: run._id, status: 'processing' },
+      this.claimFilter(run),
       { $set: { status: 'suppressed', lastError: reason } },
     );
     this.logger.log(`Report run ${run.runId} suppressed: ${reason}`);
   }
 
-  /** Re-claim runs whose owning instance crashed mid-delivery. */
+  /** Only pre-dispatch leases may be recovered. Legacy processing records
+   * lack evidence of the dispatch boundary and must also fail closed. */
   private async recoverStaleClaims(): Promise<void> {
-    const cutoff = new Date(Date.now() - ReportSchedulerService.STALE_CLAIM_MINUTES * 60_000);
-    const result = await this.runModel
-      .updateMany(
-        { status: 'processing', claimedAt: { $lt: cutoff } },
-        { $set: { status: 'queued', claimedAt: null, claimedBy: null } },
-      )
-      .exec();
-    if (result.modifiedCount > 0) {
-      this.logger.warn(`Recovered ${result.modifiedCount} stale report claim(s)`);
-    }
+    const cutoff=new Date(Date.now()-ReportSchedulerService.STALE_CLAIM_MINUTES*60_000);
+    const stale={status:'processing' as const,claimedAt:{$lt:cutoff}};
+    const uncertain=await this.runModel.updateMany({...stale,dispatchStage:{$ne:'preparing'}},
+      {$set:{status:'failed',dispatchStage:'uncertain',attempts:ReportSchedulerService.MAX_ATTEMPTS,lastError:'Stale dispatch or legacy claim: manual reconciliation required'}}).exec();
+    const exhausted=await this.runModel.updateMany({...stale,dispatchStage:'preparing',attempts:{$gte:ReportSchedulerService.MAX_ATTEMPTS}},
+      {$set:{status:'failed',lastError:'Pre-dispatch recovery exhausted'}}).exec();
+    const safe=await this.runModel.updateMany({...stale,dispatchStage:'preparing',attempts:{$lt:ReportSchedulerService.MAX_ATTEMPTS}},
+      {$set:{status:'queued',claimedAt:null,claimedBy:null,claimToken:null}}).exec();
+    if(uncertain.modifiedCount||exhausted.modifiedCount||safe.modifiedCount)this.logger.warn('Report recovery: '+safe.modifiedCount+' requeued, '+uncertain.modifiedCount+' require reconciliation, '+exhausted.modifiedCount+' exhausted');
   }
 
   // ==================== TIME HELPERS (shop-local correctness) ====================
