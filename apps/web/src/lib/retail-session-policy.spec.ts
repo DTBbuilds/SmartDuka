@@ -1,4 +1,4 @@
-import {canResumeRetailSession,sameRenewedSession,classifySessionRecovery} from './retail-session-policy';
+import {canResumeRetailSession,sameRenewedSession,classifySessionRecovery,isPersonalSessionClaim,canAttemptSessionRecovery} from './retail-session-policy';
 describe('retail session continuity boundaries',()=>{
  const now=1800000000000,claims={sub:'owner',shopId:'shop-a',role:'admin',sessionId:'session-a',exp:now/1000+900};
  it('respects the existing idle boundary',()=>{
@@ -23,5 +23,18 @@ describe('session recovery after a transient renewal failure',()=>{
  it('stops after logout, revocation or malformed replacement',()=>{
   expect(classifySessionRecovery('old',null,previous,null,now)).toBe('stop');
   expect(classifySessionRecovery('old','malformed',previous,null,now)).toBe('stop');
+ });
+});
+
+describe('personal session recovery hint',()=>{
+ const now=1800000000000,claim={role:'admin',sessionId:'session-a',persistentPersonal:true};
+ it('allows a personal owner to attempt server recovery after inactivity',()=>{
+  expect(isPersonalSessionClaim(claim)).toBe(true);
+  expect(canAttemptSessionRecovery(claim,now-86400000,now)).toBe(true);
+ });
+ it('does not change shared cashier or super admin policy',()=>{
+  for(const role of ['cashier','super_admin']) expect(canAttemptSessionRecovery({...claim,role},now-86400000,now)).toBe(false);
+  expect(canAttemptSessionRecovery({...claim,persistentPersonal:false},now-86400000,now)).toBe(false);
+  expect(canAttemptSessionRecovery({...claim,sessionId:undefined},now-86400000,now)).toBe(false);
  });
 });
