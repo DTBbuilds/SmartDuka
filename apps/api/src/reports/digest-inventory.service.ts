@@ -11,8 +11,9 @@ import { InventoryRiskService } from '../inventory/services/inventory-risk.servi
 import { WriteOffService } from '../inventory/services/write-off.service';
 import type { ReplenishmentReviewService } from '../reorder/replenishment-review.service';
 import { catalogCostSnapshot,observedStockSignals } from './digest-inventory-facts';
+import type { InventorySignals } from '../ai/services/report-intelligence';
 type Review=Awaited<ReturnType<ReplenishmentReviewService['read']>>;
-export type InventoryDigest={asOf:string;rows:Array<{label:string;value:string}>;reminders:string[]};
+export type InventoryDigest={asOf:string;rows:Array<{label:string;value:string}>;reminders:string[];signals?:InventorySignals};
 const LIMIT=2000;
 const known=(c:string)=>Object.prototype.hasOwnProperty.call(CURRENCIES,c);
 const count=(n:number,limited:boolean)=>limited?'At least '+n:String(n);
@@ -26,7 +27,8 @@ export class DigestInventoryService{
  ){}
  async read(shopId:string,review:Review|null):Promise<InventoryDigest>{
   const tenant=requireShopObjectId(shopId);
-  const out:InventoryDigest={asOf:new Date().toISOString(),rows:[],reminders:[]};
+  const signals:InventorySignals={stockouts:null,lowStock:null,stockLimited:true,expiry:null,expiryLimited:true,noSales:null,coverageRisk:null,demandLimited:true,writeoffs:null,lossLimited:true,costUnknown:null};
+  const out:InventoryDigest={asOf:new Date().toISOString(),rows:[],reminders:[],signals};
   const add=(label:string,value:string)=>out.rows.push({label,value});
   const [valuation,demand,risk,loss]=await Promise.all([
    (async()=>{
@@ -42,11 +44,13 @@ export class DigestInventoryService{
   ]);
   if(review){
    const limited=review.catalogLimited||review.resultsLimited||review.hasSeparateBranches||review.rows.some(r=>r.state==='review');
-   add('Out-of-stock records',count(review.rows.filter(r=>r.state==='out_of_stock').length,limited));
+   signals.stockouts=review.rows.filter(r=>r.state==='out_of_stock').length;signals.lowStock=review.rows.filter(r=>r.state==='low_stock'||r.state==='reorder_point').length;signals.stockLimited=limited;
+   add('Out-of-stock records',count(signals.stockouts,limited));
    add('Low-stock / reorder records',count(review.rows.filter(r=>r.state==='low_stock'||r.state==='reorder_point').length,limited));
    if(review.rows.some(r=>['out_of_stock','low_stock','reorder_point'].includes(r.state)))out.reminders.push('Review physical stock and pending purchases before replenishing flagged products.');
   }else add('Stock alerts','Unavailable');
   if(valuation){
+   signals.costUnknown=!valuation.complete;
    add('Current catalogue records reviewed',count(valuation.scanned,valuation.limited));
    add('Indicative catalogue stock cost',valuation.value!==null&&valuation.currency?formatMoney(valuation.value,valuation.currency):'Unavailable / incomplete evidence');
    add('Cost snapshot coverage',valuation.valued+' of '+valuation.scanned+' records');
@@ -56,6 +60,7 @@ export class DigestInventoryService{
   if(demand){
    const limited=demand.catalogLimited||demand.ordersLimited||!demand.complete||demand.rows.some(r=>r.observedUnits===null||r.averageDaily===null||r.stock===null);
    const s=observedStockSignals(demand.rows);
+   signals.noSales=s.noSales;signals.coverageRisk=s.coverage.length;signals.demandLimited=limited;
    add('Sales history window',demand.from+' to '+demand.through);
    add('In-stock records without observed sales',count(s.noSales,limited));
    add('Stock coverage below recorded lead time',count(s.coverage.length,limited));
@@ -67,10 +72,12 @@ export class DigestInventoryService{
   }else add('30-day demand analysis','Unavailable');
   if(risk?.expiry.available){
    const rows=risk.expiry.rows.filter(r=>r.state==='past_date'||r.state==='within_7');
-   add('Expiry records passed / within 7 days',count(rows.length,risk.expiry.limited||risk.expiry.rows.some(r=>r.stock===null||r.state==='date_review')));
+   signals.expiry=rows.length;signals.expiryLimited=risk.expiry.limited||risk.expiry.rows.some(r=>r.stock===null||r.state==='date_review');
+   add('Expiry records passed / within 7 days',count(rows.length,signals.expiryLimited));
    if(rows.length)out.reminders.push('Verify recorded expiry dates against physical labels and quantities.');
   }else add('Expiry review','Unavailable');
   if(loss){
+   signals.writeoffs=loss.rows.length;signals.lossLimited=loss.limited||loss.totals===null;
    add('Recorded write-offs (recent 30 local days)',count(loss.rows.length,loss.limited));
    const totals=loss.totals;
    if(!totals)add('Recorded write-off cost','Unavailable / requires review');
