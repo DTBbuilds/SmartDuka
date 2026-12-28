@@ -220,6 +220,14 @@ describe('QUALITY-CORE1 checkout financial integrity', () => {
     },
   ];
 
+  it('rejects Pochi before any checkout mutation during configuration-only rollout', async()=>{
+    await boot();
+    await expect(service.checkout(SHOP,USER_A,undefined as any,{items:incidentItems(),idempotencyKey:'pochi-not-ready',payments:[{method:'pochi_la_biashara',amount:INCIDENT_TOTAL,reference:'TEST12345'}]})).rejects.toThrow(BadRequestException);
+    expect(inventoryService.getProductById).not.toHaveBeenCalled();
+    expect(orderCtorArgs).toHaveLength(0);
+    expect(paymentTxnArgs).toHaveLength(0);
+  });
+
   describe('manual Airtel Till via canonical checkout', () => {
     const settings = { tax: { enabled: true, rate: 0.16 }, airtelMoneyTill: '123456' };
     const dto = () => ({
