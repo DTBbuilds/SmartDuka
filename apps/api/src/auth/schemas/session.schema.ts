@@ -32,6 +32,9 @@ export class Session {
   @Prop({ default: false })
   persistentPersonal?: boolean;
 
+  @Prop({enum:['admin','super_admin']})
+  persistentPersonalRole?: 'admin'|'super_admin';
+
   @Prop()
   deviceId?: string;
 
