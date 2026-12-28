@@ -162,7 +162,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (shouldRefreshToken(token)) {
         console.log('[Auth] Token expiring soon, refreshing...');
         const refreshResult = await refreshAuthToken();
-        if (refreshResult) {
+        if (refreshResult && window.localStorage.getItem('smartduka:token')===refreshResult.accessToken) {
           setToken(refreshResult.accessToken);
           const newDecoded = decodeWorkspaceClaims(refreshResult.accessToken);
           setUser(newDecoded);
@@ -186,7 +186,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const handleTokenRefreshed = (event: CustomEvent<{ accessToken: string; csrfToken: string }>) => {
       const { accessToken } = event.detail;
-      if (accessToken) {
+      if (accessToken && window.localStorage.getItem('smartduka:token')===accessToken) {
         console.log('[Auth] Token refreshed via session extension');
         setToken(accessToken);
         try {
@@ -267,7 +267,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const authToken = tokens?.accessToken;
     if (!authToken) throw new Error('No token received');
     
-    const decoded = JSON.parse(atob(authToken.split('.')[1]));
+    const decoded = decodeWorkspaceClaims(authToken);
     setUser(decoded);
     setToken(authToken);
     setShop(shopData);
@@ -471,7 +471,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const authToken = tokens?.accessToken;
     if (!authToken) throw new Error('No token received');
 
-    const decoded = JSON.parse(atob(authToken.split('.')[1]));
+    const decoded = decodeWorkspaceClaims(authToken);
     setUser(decoded);
     setToken(authToken);
     setShop(shopInfo);
@@ -511,7 +511,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const authToken = tokens.accessToken;
     if (!authToken) return;
 
-    const decoded = JSON.parse(atob(authToken.split('.')[1]));
+    const decoded = decodeWorkspaceClaims(authToken);
     setUser(decoded);
     setToken(authToken);
     
