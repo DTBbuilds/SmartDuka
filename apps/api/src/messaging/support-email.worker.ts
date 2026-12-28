@@ -51,6 +51,9 @@ export class SupportEmailWorker {
     }
   }
 
+  // A successful persisted message wakes the worker immediately; cron recovers missed wakeups.
+  kick(){void this.deliverQueued();}
+
   // Opt-in operational configuration; never send old conversations in bulk.
   @Cron('*/30 * * * * *')
   async deliverQueued() {
@@ -68,7 +71,7 @@ export class SupportEmailWorker {
       }, { $set: { supportEmailState: 'unconfirmed' } });
       for (let i = 0; i < 10 && process.env.SUPPORT_EMAIL_ENABLED === 'true'; i++) {
         const message = await this.messages.findOneAndUpdate(
-          { supportEmailState: 'queued', deleted: { $ne: true } },
+          { supportEmailState: 'queued', supportEmailVersion:2, deleted: { $ne: true } },
           { $set: { supportEmailState: 'sending', supportEmailAttemptedAt: new Date() } },
           { new: true, sort: { createdAt: 1 } },
         ).exec();
@@ -77,13 +80,13 @@ export class SupportEmailWorker {
           const conversation = await this.conversations.findById(message.conversationId).exec();
           if (!conversation) throw new Error('Missing conversation');
           const staff = message.senderType === 'super_admin';
-          if (!staff && message.senderType !== 'admin') throw new Error('Unsupported sender');
+          if (!staff && !['admin','cashier'].includes(message.senderType)) throw new Error('Unsupported sender');
           const owner = staff ? await this.users.findOne({
             _id: conversation.adminUserId, shopId: conversation.shopId,
-            role: 'admin', status: 'active', emailVerified: true,
+            role: conversation.requesterRole==='cashier'?'cashier':'admin', status: 'active', emailVerified: true,
           }).select('email').lean().exec() : null;
-          const recipient = staff ? owner?.email : operations;
-          if (!recipient) throw new Error('No verified support recipient');
+          const recipient = staff ? owner?.email?.trim() : operations;
+          if (!recipient || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(recipient)) throw new Error('No verified support recipient');
           const route = staff ? '/inbox' : '/super-admin/inbox';
           const url = 'https://www.smartduka.org' + route + '?conversation=' + encodeURIComponent(String(conversation._id));
           const subject = staff ? 'SmartDuka Support has replied' : 'New SmartDuka support message';
