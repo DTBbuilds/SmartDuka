@@ -20,6 +20,8 @@ import { CashbookService } from '../financial/cashbook.service';
 import { digestFinancialEvidence } from './digest-financial-evidence';
 import { CURRENCIES } from '../common/currency';
 import { DigestInventoryService } from './digest-inventory.service';
+import { DigestPerformanceService } from './digest-performance.service';
+import { analyseDigest, unavailableComparison } from '../ai/services/report-intelligence';
 
 /**
  * EMAIL-REPORTS-CORE1 (Phase D) — DURABLE, IDEMPOTENT REPORT SCHEDULER.
@@ -71,6 +73,7 @@ export class ReportSchedulerService implements OnModuleInit {
     @Optional() private readonly profitEvidence?: ProfitEvidenceService,
     @Optional() private readonly cashbook?: CashbookService,
     @Optional() private readonly digestInventory?: DigestInventoryService,
+    @Optional() private readonly performance?: DigestPerformanceService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -463,7 +466,7 @@ export class ReportSchedulerService implements OnModuleInit {
                 orders: metrics.orders, itemsSold: metrics.itemsSold, averageOrderValue: metrics.averageOrderValue,
                 profitability: metrics.profitability, financialEvidence: metrics.financialEvidence, previousPeriod: metrics.previousPeriod,
                 paymentMethods: metrics.paymentMethods, topProducts: metrics.topProducts,
-                lowStock: metrics.lowStock, inventoryNote: metrics.inventoryNote, inventoryDigest: metrics.inventoryDigest, insights: metrics.insights,
+                lowStock: metrics.lowStock, inventoryNote: metrics.inventoryNote, inventoryDigest: metrics.inventoryDigest, intelligence: metrics.intelligence, insights: metrics.insights,
               },
             },
           },
@@ -536,19 +539,6 @@ export class ReportSchedulerService implements OnModuleInit {
     base.financialEvidence=digestFinancialEvidence(base.currency,base.orders,profit,movements);
     base.profitability={costOfGoodsSold:base.financialEvidence.costOfGoodsSold,grossProfit:base.financialEvidence.grossProfit,grossMargin:base.financialEvidence.grossMargin,reason:base.financialEvidence.reason,costedLines:orders.profitability?.costedLines??0,totalLines:orders.profitability?.totalLines??0};
 
-    // Previous comparable period for the change indicator.
-    const span = run.periodEnd.getTime() - run.periodStart.getTime();
-    const prev = await this.reportsService.factsForRange(
-      shopId,
-      new Date(run.periodStart.getTime() - span),
-      run.periodStart,
-    );
-    const currentCurrency = [...orders.currencies.keys()][0];
-    const priorCurrency = [...prev.currencies.keys()][0];
-    if (orders.currencies.size === 1 && prev.currencies.size === 1 && currentCurrency === priorCurrency && currentCurrency !== '(unlabelled)') {
-      base.previousPeriod = { billedRevenue: prev.billedRevenue, orders: prev.orders };
-    }
-
     // Use the same tenant-scoped shared-stock review as the owner action centre.
     // This is a current snapshot, not a historical stock balance.
     base.inventoryNote = 'Current shared-stock review unavailable. Check inventory before ordering.';
@@ -569,7 +559,13 @@ export class ReportSchedulerService implements OnModuleInit {
       try{base.inventoryDigest=await this.digestInventory.read(shopId,stockReview);}
       catch{base.inventoryDigest={asOf:new Date().toISOString(),rows:[{label:'Inventory intelligence',value:'Unavailable'}],reminders:[]};}
     }
-    return { ...base, insights: this.narrative.buildInsights({ ...base, insights: [] }) };
+    const report:ReportMetrics={...base,insights:[]};
+    const comparison=await (this.performance?.compare(shopId,report).catch(()=>unavailableComparison('Historical sales source unavailable.'))??Promise.resolve(unavailableComparison('Historical sales source unavailable.')));
+    report.intelligence=analyseDigest(report,comparison);
+    // The advanced analysis records its explicit comparison method; do not relabel
+    // a same-weekday/normalised multi-period baseline as "yesterday" or "last month".
+    report.insights=this.narrative.buildInsights(report);
+    return report;
   }
 
   private periodLabel(run: ReportRunDocument): string {
