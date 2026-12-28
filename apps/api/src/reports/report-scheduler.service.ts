@@ -23,6 +23,7 @@ import { CURRENCIES } from '../common/currency';
 import { DigestInventoryService } from './digest-inventory.service';
 import { DigestPerformanceService } from './digest-performance.service';
 import { analyseDigest, unavailableComparison } from '../ai/services/report-intelligence';
+import { reportPeriod, DuePeriod } from './report-calendar';
 
 /**
  * EMAIL-REPORTS-CORE1 (Phase D) — DURABLE, IDEMPOTENT REPORT SCHEDULER.
@@ -224,6 +225,14 @@ export class ReportSchedulerService implements OnModuleInit {
           continue; // never flood after a long outage
         }
         const runId = this.buildRunId(shopId, d.frequency, d.periodKey);
+        // Prevent resending the same weekly report after correcting the legacy
+        // six-day period key, including records already accepted or in flight.
+        if(d.frequency==='weekly'){
+          const legacyStart=d.periodKey.split('..')[0];
+          const legacyDate=new Date(legacyStart+'T00:00:00Z');legacyDate.setUTCDate(legacyDate.getUTCDate()+1);
+          const legacyKey=legacyDate.toISOString().slice(0,10)+'..'+d.periodKey.split('..')[1];
+          if(await this.runModel.exists({shopId:new Types.ObjectId(shopId),frequency:'weekly',periodKey:legacyKey}))continue;
+        }
         try {
           await this.runModel.create({
             runId,
@@ -254,81 +263,11 @@ export class ReportSchedulerService implements OnModuleInit {
    * A period is due when its scheduled send instant (local hour) has passed
    * and no run exists yet (existence enforced by the unique runId).
    */
-  private computeDuePeriods(
-    prefs: any,
-    tz: string,
-    now: Date,
-    out: Array<{ frequency: 'daily' | 'weekly' | 'monthly'; periodStart: Date; periodEnd: Date; periodKey: string; scheduledAt: Date }>,
-  ): void {
-    const localNowYmd = this.localYmd(now, tz);
-    const localNowH = Number(
-      new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hour12: false }).format(now),
-    );
-
-    // DAILY: report for YESTERDAY (shop-local), sent today at hourLocal.
-    if (prefs.daily?.enabled) {
-      const yesterday = this.shiftYmd(localNowYmd, -1);
-      const scheduledAt = this.localInstant(`${this.todayYmd(now, tz)}T${String(prefs.daily.hourLocal ?? 20).padStart(2, '0')}:00`, tz);
-      if (now >= scheduledAt) {
-        const { start, end } = this.ymdRangeUtc(yesterday, tz);
-        out.push({ frequency: 'daily', periodStart: start, periodEnd: end, periodKey: yesterday, scheduledAt });
-      }
-    }
-
-    // WEEKLY: report for the LAST COMPLETE local week, sent on
-    // dayOfWeekLocal at hourLocal.
-    if (prefs.weekly?.enabled) {
-      const targetDow = prefs.weekly.dayOfWeekLocal ?? 1;
-      const todayDow = this.dowInZone(now, tz);
-      let daysSinceTarget = (todayDow - targetDow + 7) % 7;
-      if (daysSinceTarget === 0 && localNowH < (prefs.weekly.hourLocal ?? 20)) {
-        daysSinceTarget = 7; // scheduled time not reached today → last week's send was 7 days ago
-      }
-      const sendDayYmd = this.shiftYmd(localNowYmd, -daysSinceTarget);
-      const scheduledAt = this.localInstant(`${sendDayYmd}T${String(prefs.weekly.hourLocal ?? 20).padStart(2, '0')}:00`, tz);
-      if (now >= scheduledAt) {
-        // The reported week ENDS on the send day: period = [sendDay-6 .. sendDay] local.
-        const startYmd = this.shiftYmd(sendDayYmd, -6);
-        const { start } = this.ymdRangeUtc(startYmd, tz);
-        const { end } = this.ymdRangeUtc(sendDayYmd, tz);
-        out.push({
-          frequency: 'weekly',
-          periodStart: start,
-          periodEnd: end,
-          periodKey: `${startYmd}..${sendDayYmd}`,
-          scheduledAt,
-        });
-      }
-    }
-
-    // MONTHLY: report for the LAST COMPLETE local month, sent on
-    // dayOfMonthLocal at hourLocal.
-    if (prefs.monthly?.enabled) {
-      const dayOfMonth = Number(localNowYmd.slice(8, 10));
-      const targetDay = Math.min(prefs.monthly.dayOfMonthLocal ?? 1, 28);
-      const scheduledToday = dayOfMonth === targetDay && localNowH >= (prefs.monthly.hourLocal ?? 9);
-      const sendYmd = scheduledToday || dayOfMonth > targetDay
-        ? `${localNowYmd.slice(0, 7)}-${String(targetDay).padStart(2, '0')}`
-        : this.shiftYmd(`${localNowYmd.slice(0, 7)}-01`, -1); // previous month's target day
-      const scheduledAt = this.localInstant(`${sendYmd}T${String(prefs.monthly.hourLocal ?? 9).padStart(2, '0')}:00`, tz);
-      if (now >= scheduledAt) {
-        // Report the PREVIOUS calendar month (complete).
-        const monthOfSend = Number(sendYmd.slice(5, 7));
-        const prevMonth = monthOfSend === 1 ? 12 : monthOfSend - 1;
-        const prevYear = monthOfSend === 1 ? Number(sendYmd.slice(0, 4)) - 1 : Number(sendYmd.slice(0, 4));
-        const startYmd = `${prevYear}-${String(prevMonth).padStart(2, '0')}-01`;
-        const nextM = prevMonth === 12 ? 1 : prevMonth + 1;
-        const nextY = prevMonth === 12 ? prevYear + 1 : prevYear;
-        const { start } = this.ymdRangeUtc(startYmd, tz);
-        const { start: end } = this.ymdRangeUtc(`${nextY}-${String(nextM).padStart(2, '0')}-01`, tz);
-        out.push({
-          frequency: 'monthly',
-          periodStart: start,
-          periodEnd: end,
-          periodKey: `${prevYear}-${String(prevMonth).padStart(2, '0')}`,
-          scheduledAt,
-        });
-      }
+  private computeDuePeriods(prefs:any,tz:string,now:Date,out:DuePeriod[]):void{
+    for(const frequency of ['daily','weekly','monthly'] as const){
+      if(prefs[frequency]?.enabled!==true)continue;
+      try{const due=reportPeriod(frequency,prefs[frequency],tz,now);if(due.scheduledAt<=now)out.push(due);}
+      catch{this.logger.warn('Invalid local report schedule; frequency skipped');}
     }
   }
 
@@ -398,9 +337,9 @@ export class ReportSchedulerService implements OnModuleInit {
 
   private async deliverRun(run: ReportRunDocument): Promise<void> {
     const shopId = String(run.shopId);
-    const shop = (await this.shopModel.findById(run.shopId).select('name currency ownerId').lean().exec()) as any;
-    if (!shop) {
-      await this.suppress(run, 'shop_not_found');
+    const shop = (await this.shopModel.findById(run.shopId).select('name currency ownerId status').lean().exec()) as any;
+    if (!shop || shop.status !== 'active') {
+      await this.suppress(run, 'shop_not_active');
       return;
     }
 
@@ -410,6 +349,10 @@ export class ReportSchedulerService implements OnModuleInit {
     if (!eligible.eligible) {
       await this.suppress(run, eligible.reason || 'not_eligible');
       return;
+    }
+    const currentPrefs=await this.preferencesService.getOrCreate(shopId);
+    if(currentPrefs[run.frequency]?.enabled!==true||currentPrefs.timezone!==run.timezone){
+      await this.suppress(run,'frequency_disabled_or_timezone_changed');return;
     }
     const recipients = await this.preferencesService.resolveRecipients(shopId);
     if (recipients.length === 0) {
@@ -438,23 +381,22 @@ export class ReportSchedulerService implements OnModuleInit {
 
     // Canonical metrics for the run's explicit period (never re-derived
     // from "now" — the period is immutable on the run).
-    const metrics = await this.buildMetrics(run, shop);
-    const withNarrative = await this.narrative.buildAiNarrativeIfEnabled(metrics);
-    metrics.insights = withNarrative;
-    // F1: one existing daily email, not a second scheduler or send. Explicit
-    // per-shop consent plus an independent default-off rollout switch.
-    if (run.frequency === 'daily' && this.ownerActions && this.configService.get<string>('OWNER_ACTION_EMAILS_ENABLED','false') === 'true') {
-      const prefs = await this.preferencesService.getOrCreate(shopId);
-      if (prefs.daily?.enabled === true && prefs.ownerActionsEnabled === true && !prefs.paused && !prefs.unsubscribedAt) {
-        try { metrics.insights = [...metrics.insights, ...await this.ownerActions.insights(shopId)]; }
-        catch { metrics.insights = [...metrics.insights, {kind:'fact',text:'Current owner actions unavailable; review your dashboard.'}]; }
-      }
-    }
+    const metrics = await this.prepareMetrics(run,shop,currentPrefs);
 
     const html = this.renderer.html(metrics);
     const text = this.renderer.text(metrics);
     const pdf = await this.renderer.pdf(metrics);
 
+    // Recheck immediately before invoking the provider. Rendering can take time.
+    const latest=await this.preferencesService.getOrCreate(shopId);
+    if(latest.paused||latest.unsubscribedAt||latest[run.frequency]?.enabled!==true||latest.timezone!==run.timezone){
+      await this.suppress(run,'preferences_changed_before_send');return;
+    }
+    const fresh=await this.preferencesService.resolveRecipients(shopId);
+    const currentEmails=new Set(fresh.map(r=>r.email));
+    if(deliverable.some(e=>!currentEmails.has(e))){
+      await this.suppress(run,'recipients_changed_before_send');return;
+    }
     const periodLabel = run.periodKey;
     const send = await this.emailService.sendEmail({
       to: deliverable,
@@ -513,6 +455,30 @@ export class ReportSchedulerService implements OnModuleInit {
       err.ambiguous = (send as any).ambiguous === true;
       throw err;
     }
+  }
+
+  /** Preview uses the identical evidence and render pipeline, without queuing or sending. */
+  async previewMetrics(shopId:string,frequency:'daily'|'weekly'|'monthly'):Promise<ReportMetrics>{
+    const tenant=await this.activeArchiveShop(shopId);
+    const shop=await this.shopModel.findById(tenant).select('name currency status').lean().exec();
+    if(!shop||shop.status!=='active')throw new NotFoundException('Report not found');
+    const prefs=await this.preferencesService.getOrCreate(shopId);
+    const tz=prefs.timezone||'Africa/Nairobi';
+    const period=reportPeriod(frequency,prefs[frequency],tz,new Date(),true);
+    const run={...period,shopId:tenant,timezone:tz,_id:'preview'} as unknown as ReportRunDocument;
+    const metrics=await this.prepareMetrics(run,shop,prefs);
+    metrics.dashboardUrl=(process.env.FRONTEND_URL||'https://www.smartduka.org')+'/admin/reports';
+    return metrics;
+  }
+
+  private async prepareMetrics(run:ReportRunDocument,shop:any,prefs:ReportPreferencesDocument):Promise<ReportMetrics>{
+    const metrics=await this.buildMetrics(run,shop);
+    metrics.insights=await this.narrative.buildAiNarrativeIfEnabled(metrics);
+    if(run.frequency==='daily'&&this.ownerActions&&this.configService.get<string>('OWNER_ACTION_EMAILS_ENABLED','false')==='true'&&prefs.daily?.enabled===true&&prefs.ownerActionsEnabled===true&&!prefs.paused&&!prefs.unsubscribedAt){
+      try{metrics.insights=[...metrics.insights,...await this.ownerActions.insights(String(run.shopId))];}
+      catch{metrics.insights=[...metrics.insights,{kind:'fact',text:'Current owner actions unavailable; review your dashboard.'}];}
+    }
+    return metrics;
   }
 
   private async buildMetrics(run: ReportRunDocument, shop: any): Promise<ReportMetrics> {
@@ -661,43 +627,4 @@ export class ReportSchedulerService implements OnModuleInit {
     return `${shopId}:${frequency}:${periodKey}:v1`;
   }
 
-  private todayYmd(now: Date, tz: string): string {
-    return this.localYmd(now, tz);
-  }
-
-  private localYmd(instant: Date, tz: string): string {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(instant);
-  }
-
-  private dowInZone(instant: Date, tz: string): number {
-    const ymd = this.localYmd(instant, tz);
-    const [y, m, d] = ymd.split('-').map(Number);
-    return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-  }
-
-  private shiftYmd(ymd: string, days: number): string {
-    const [y, m, d] = ymd.split('-').map(Number);
-    const shifted = new Date(Date.UTC(y, m - 1, d + days));
-    return shifted.toISOString().slice(0, 10);
-  }
-
-  /** UTC instant of a shop-local wall-clock time (noon-probe offset method). */
-  private localInstant(localIso: string, tz: string): Date {
-    const [datePart, timePart] = localIso.split('T');
-    const probe = new Date(`${datePart}T12:00:00Z`);
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: tz, hour12: false,
-      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
-    }).formatToParts(probe);
-    const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
-    const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour') % 24, get('minute'), get('second'));
-    const offsetMs = asUtc - probe.getTime();
-    return new Date(new Date(`${datePart}T${timePart}Z`).getTime() - offsetMs);
-  }
-
-  private ymdRangeUtc(ymd: string, tz: string): { start: Date; end: Date } {
-    const start = this.localInstant(`${ymd}T00:00:00`, tz);
-    const end = this.localInstant(`${ymd}T24:00:00`, tz);
-    return { start, end };
-  }
 }
