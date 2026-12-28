@@ -91,9 +91,10 @@ export function AdminLayout({ children }: AdminLayoutProps) {
       {/* Main Content Area */}
       <main id="workspace-content"
         className={cn(
-          'min-h-screen motion-safe:transition-[margin-left] duration-200',
+          pathname === '/pos' ? 'min-h-0 motion-safe:transition-[margin-left] duration-200' : 'min-h-screen motion-safe:transition-[margin-left] duration-200',
           sidebarCollapsed ? 'lg:ml-16' : 'lg:ml-64',
           'pt-16 lg:pt-0', // Top padding for mobile nav
+          pathname === '/pos' && isDemoMode && '[--pos-top-space:7rem]',
           isDemoMode && 'pt-28 lg:pt-12 lg:[--admin-top:3rem]' // Extra padding for demo banner
         )}
       >
