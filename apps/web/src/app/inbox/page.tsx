@@ -702,13 +702,13 @@ function InboxContent() {
                         key={message._id}
                         className={cn(
                           'flex',
-                          message.senderType === 'admin' ? 'justify-end' : 'justify-start'
+                          (message.senderType === 'admin' || message.senderType === 'cashier') ? 'justify-end' : 'justify-start'
                         )}
                       >
                         <div
                           className={cn(
                             'min-w-0 max-w-[90%] sm:max-w-[80%] rounded-2xl sm:rounded-lg px-3 sm:px-4 py-2',
-                            message.senderType === 'admin'
+                            (message.senderType === 'admin' || message.senderType === 'cashier')
                               ? 'bg-primary text-primary-foreground rounded-br-md'
                               : message.senderType === 'system'
                               ? 'bg-muted text-muted-foreground text-center w-full rounded-lg'
@@ -723,7 +723,7 @@ function InboxContent() {
                             <span className="text-xs opacity-70">
                               {formatTime(message.createdAt)}
                             </span>
-                            {message.senderType === 'admin' && message.status === 'read' && (
+                            {(message.senderType === 'admin' || message.senderType === 'cashier') && message.status === 'read' && (
                               <CheckCheck className="h-3 w-3 opacity-70" />
                             )}
                           </div>
@@ -841,7 +841,7 @@ function InboxContent() {
 
 export default function InboxPage() {
   return (
-    <AuthGuard requiredRole="admin">
+    <AuthGuard allowedRoles={["admin","cashier"]}>
       <InboxContent />
     </AuthGuard>
   );
