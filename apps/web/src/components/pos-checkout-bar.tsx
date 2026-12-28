@@ -192,10 +192,9 @@ export function POSCheckoutBar({
         </div>
       </div>
 
-      {/* Mobile: fixed checkout summary only. Scanner and receipts live in the
-          sticky POS header, so they no longer cover the product grid. */}
+      {/* Mobile: reserve the actual summary height in the POS flex layout. */}
       {cartItemsCount > 0 && (
-        <div className="lg:hidden fixed inset-x-0 bottom-[var(--dock-space,0px)] z-30 border-t border-border bg-background/95 px-3 pt-2 pb-2 shadow-lg backdrop-blur">
+        <div data-pos-mobile-summary className="lg:hidden shrink-0 border-t border-border bg-background px-3 pt-2 pb-2 shadow-lg">
           <button
             type="button"
             onClick={() => handleButtonPress('mobile-checkout', onCheckout)}
