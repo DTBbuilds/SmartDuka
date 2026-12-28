@@ -80,7 +80,7 @@ export function POSProductsListView({
   }
 
   return (
-    <div className={`${maxHeight} overflow-y-auto overscroll-contain pb-24 lg:pb-0 rounded-lg bg-slate-50 dark:bg-slate-950/50`}>
+    <div data-pos-product-scroll className={`${maxHeight} overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg bg-slate-50 dark:bg-slate-950/50`}>
       {/* Mobile: Grid view for better tap targets */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-2 p-2 lg:p-0 lg:gap-0">
         {products.map((product) => {
