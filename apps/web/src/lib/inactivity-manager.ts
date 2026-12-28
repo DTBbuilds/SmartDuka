@@ -1,5 +1,7 @@
 'use client';
 
+import { signOutCurrentSession } from './secure-session';
+
 export interface InactivityState {
   isActive: boolean;
   lastActivity: number;
@@ -176,10 +178,7 @@ class InactivityManager {
    */
   private triggerLogout() {
     // Clear auth data
-    localStorage.removeItem('smartduka:token');
-    localStorage.removeItem('smartduka:shop');
-    localStorage.removeItem('smartduka:lastActivity');
-    document.cookie = 'smartduka_token=; path=/; max-age=0';
+    void signOutCurrentSession();
 
     // Redirect to login with inactivity flag
     if (!window.location.pathname.includes('/login')) {

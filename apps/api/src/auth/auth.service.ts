@@ -12,6 +12,7 @@ import { BillingCycle } from '../subscriptions/schemas/subscription.schema';
 import { RegisterShopDto, RegistrationTaxDto } from './dto/register-shop.dto';
 import { LoginDto } from './dto/login.dto';
 import { TokenService } from './token.service';
+import {registerLockPilotAllowed} from './register-lock-pilot';
 import { OtpService } from './services/otp.service';
 import { LoginAttemptService } from './services/login-attempt.service';
 import { PinAttemptService } from './services/pin-attempt.service';
@@ -1849,6 +1850,37 @@ If you did not request a password reset, you can safely ignore this email — yo
       },
       tokens,
     };
+  }
+
+  async registerLockAvailability(user:any){
+    if(user?.role!=='cashier'||!user.sessionId||!registerLockPilotAllowed(user.shopId)||!this.tokenService||!this.pinAttemptService)return {available:false};
+    const account=await this.usersService.findById(user.sub);
+    const shop=await this.shopsService.findById(user.shopId);
+    return {available:!!account&&account.status==='active'&&account.role==='cashier'&&String((account as any).shopId)===user.shopId&&shop?.status==='active'&&await this.tokenService.isSessionActive(user.sessionId)};
+  }
+
+  async lockCashierRegister(user:any){
+    if(user?.role!=='cashier'||!user.sessionId||!this.tokenService)throw new UnauthorizedException('Cashier session required');
+    const account=await this.usersService.findById(user.sub);
+    const shop=await this.shopsService.findById(user.shopId);
+    if(!account||account.status!=='active'||account.role!=='cashier'||String((account as any).shopId)!==user.shopId||shop?.status!=='active')throw new UnauthorizedException('Register unavailable');
+    return this.tokenService.lockRegister(user.sessionId,user.sub,user.shopId);
+  }
+
+  async unlockCashierRegister(ticket:string,shopId:string,pin:string,ipAddress:string){
+    if(!this.tokenService||!this.pinAttemptService||typeof pin!=='string'||!/^\d{4,6}$/.test(pin)||typeof shopId!=='string'||!Types.ObjectId.isValid(shopId))throw new UnauthorizedException('Register unlock unavailable');
+    this.pinAttemptService.assertAllowed(shopId,ipAddress);
+    const {session,hash}=await this.tokenService.reserveRegisterUnlock(ticket,shopId);
+    const account=await this.usersService.findById(String(session.userId));
+    const shop=await this.shopsService.findById(shopId);
+    if(!account||account.status!=='active'||account.role!=='cashier'||String((account as any).shopId)!==shopId||shop?.status!=='active'||!(await this.usersService.validatePin(account,pin))){
+      this.pinAttemptService.recordFailure(shopId,ipAddress);
+      throw new UnauthorizedException('Register unlock unavailable');
+    }
+    const user={id:String(session.userId),email:account.email,name:(account as any).name,role:'cashier',shopId,branchId:(account as any).branchId?.toString(),cashierId:(account as any).cashierId};
+    const tokens=await this.tokenService.finishRegisterUnlock(session,hash,{sub:user.id,email:user.email,name:user.name,role:user.role,shopId,branchId:user.branchId,cashierId:user.cashierId});
+    this.pinAttemptService.recordSuccess(shopId,ipAddress);
+    return {user,shop:{id:shopId,name:shop.name,status:shop.status,currency:(shop as any).currency},tokens};
   }
 
   /**

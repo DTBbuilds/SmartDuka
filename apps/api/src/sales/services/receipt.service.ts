@@ -4,6 +4,7 @@ import { Model, Types } from 'mongoose';
 import { nanoid } from 'nanoid';
 import { Receipt, ReceiptDocument } from '../schemas/receipt.schema';
 import { Order, OrderDocument } from '../schemas/order.schema';
+import {completedCashEvidence} from '../../financial/cash-outbox-review-facts';
 import { isPochiOrder,completedPochiEvidence } from '../pochi-report-evidence';
 import { CreateReceiptDto } from '../dto/receipt.dto';
 import { formatMoney, getCurrencyConfig } from '../../common/currency';
@@ -67,6 +68,7 @@ export class ReceiptService {
     }
 
     if(isPochiOrder(order)&&!completedPochiEvidence(order))throw new BadRequestException('Pochi sale requires reconciliation before receipt issuance');
+    if(order.cashOutboxCompletion&&!completedCashEvidence(order))throw new BadRequestException('Cash sale requires reconciliation before receipt issuance');
     // Check if receipt already exists for this order
     const existingReceipt = await this.receiptModel.findOne({
       shopId: new Types.ObjectId(shopId),

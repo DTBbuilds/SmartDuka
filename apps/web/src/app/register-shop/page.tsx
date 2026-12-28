@@ -1,5 +1,7 @@
 "use client";
 
+import { DTBAuthCredit } from "@/components/brand/dtb-auth-credit";
+
 import { SmartDukaLogo } from '@/components/brand/smartduka-logo';
 
 import { useState, useEffect, useRef, Suspense } from "react";
@@ -1608,6 +1610,7 @@ function RegisterShopContent() {
               </div>
             </div>
           ) : null}
+          <DTBAuthCredit/>
         </div>
       </div>
     </div>

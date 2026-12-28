@@ -1,6 +1,11 @@
 "use client";
 
 import { airtelShopScope } from "@/lib/airtel-shop-scope";
+import {sameOutboxScope,validOutboxPayload,canonicalCashProof,classifyOutboxResponse,eligibleOutbox,type CashOutboxScope} from "@/lib/cash-outbox";
+import {LockKeyhole} from 'lucide-react';
+import {clearSession,getToken,getCsrfToken} from '@/lib/secure-session';
+import {decodeWorkspaceClaims} from '@/lib/registration-handoff';
+import {REGISTER_LOCK_KEY,REGISTER_DRAFT_KEY,validDraftLines,readRegisterDraft,sameRegisterScope,resolveDraftLines,canPreserveRegisterDraft,type RegisterScope} from '@/lib/register-lock-state';
 import {
   Badge,
   Button,
@@ -47,7 +52,7 @@ import {
 } from "lucide-react";
 
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
-import { db, getPendingOrdersByShop, getPendingOrderCountByShop, addPendingOrder, deletePendingOrder, type PendingOrder } from "@/lib/db";
+import { db, getPendingOrdersByShop, persistCashOutbox,claimCashOutbox,completeCashOutbox,releaseCashOutbox,type PendingOrder } from "@/lib/db";
 import Link from "next/link";
 import { FIRST_PRODUCT_PATH } from "@/lib/first-product-setup";
 import { useAuth } from "@/lib/auth-context";
@@ -92,7 +97,7 @@ import { smartCache } from "@/lib/smart-cache-manager";
 import { usePOSProducts } from "@/hooks/use-smart-cache";
 import { POSStockReview } from "@/components/pos-stock-review";
 import { POSCheckoutStatus } from "@/components/pos-checkout-status";
-import { canQueueCashCheckout, checkoutIssue, PosCheckoutError, PosSettingsError, readPosSettings, settingsIssues, type SettingsFailure } from "@/lib/pos-checkout-errors";
+import { checkoutIssue, PosCheckoutError, PosSettingsError, readPosSettings, settingsIssues, type SettingsFailure } from "@/lib/pos-checkout-errors";
 import { validateCheckoutSession, probeSupportsQuoteIntegrity, type CheckoutQuote } from "@/lib/checkout-session";
 import { CustomerSelect } from "@/components/pos/customer-select";
 import { CustomerWithLoyalty } from "@/hooks/use-customers";
@@ -145,6 +150,7 @@ type PendingOrderRow = {
   // Full stored checkout payload — replayed as-is on manual retry so the
   // original idempotencyKey is preserved.
   payload?: PendingOrder["payload"];
+  outbox?:PendingOrder['outbox'];
 };
 
 const paymentOptions = [
@@ -172,6 +178,10 @@ function POSContent() {
   const [catalogueRevision, setCatalogueRevision] = useState(0);
   const [isCheckingOut, setIsCheckingOut] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
+  const [outboxReviewCount,setOutboxReviewCount]=useState(0);
+  const [cashOutboxCapability,setCashOutboxCapability]=useState<string|null>(null);
+  const syncingRef=useRef(false);
+  const confirmingRef=useRef(false);
   const [isSyncingOffline, setIsSyncingOffline] = useState(false);
   const [customerName, setCustomerName] = useState("");
   const [orderNotes, setOrderNotes] = useState("");
@@ -261,7 +271,7 @@ function POSContent() {
 
   const { user, shop, token, logout } = useAuth();
   const formatCurrency = useCallback((value: number) => formatMoney(value, shop?.currency), [shop?.currency]);
-  const { currentBranch } = useBranch();
+  const { currentBranch, loading:branchLoading } = useBranch();
   const { toasts, toast, dismiss } = useToast();
   const { favorites, toggleFavorite, removeFavorite: removeFromFavorites, clearAll: clearFavorites } = useFavoriteProducts();
   const quantityPad = useQuantityPad();
@@ -467,24 +477,6 @@ function POSContent() {
     },
   ]);
 
-  const requestBackgroundSync = useCallback(() => {
-    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
-    navigator.serviceWorker.ready
-      .then((registration) => {
-        const syncManager = (registration as any)?.sync;
-        if (syncManager && typeof syncManager.register === "function") {
-          syncManager.register("sync-pending-orders").catch(() => {
-            registration.active?.postMessage({ type: "TRIGGER_SYNC" });
-          });
-        } else {
-          registration.active?.postMessage({ type: "TRIGGER_SYNC" });
-        }
-      })
-      .catch(() => {
-        // ignore inability to register background sync
-      });
-  }, []);
-
   // Set current time on client to avoid hydration mismatch
   useEffect(() => {
     setCurrentTime(new Date().toLocaleString("en-KE"));
@@ -492,6 +484,42 @@ function POSContent() {
 
   // Get shopId from user context for multi-tenant isolation (moved up for receipts persistence)
   const shopId = user?.shopId || (shop as any)?._id || shop?.id || '';
+  const [lockCapability,setLockCapability]=useState<string|null>(null);
+  const [lockBusy,setLockBusy]=useState(false);
+  const [draftAvailable,setDraftAvailable]=useState(false);
+  const lockTransition=useRef(false);
+  const currentRegisterScope=():RegisterScope|null=>{
+    if(!token||!user||user.role!=='cashier'||!shopId||branchLoading)return null;
+    try{
+      const claims=decodeWorkspaceClaims(token);
+      return typeof claims.sessionId==='string'&&claims.shopId===shopId&&claims.sub===user.sub
+        ?{userId:user.sub,shopId,branchId:currentBranch?._id??null,sessionId:claims.sessionId}:null;
+    }catch{return null;}
+  };
+  useEffect(()=>{
+    setLockCapability(null);
+    if(!token||user?.role!=='cashier'||!shopId)return;
+    const ctrl=new AbortController();
+    fetch(config.apiUrl+'/auth/register-lock-availability',{headers:{Authorization:'Bearer '+token},signal:AbortSignal.any([ctrl.signal,AbortSignal.timeout(8000)]),cache:'no-store'})
+      .then(async r=>{const data=r.ok?await r.json():null;if(!ctrl.signal.aborted&&data?.available===true)setLockCapability(token);}).catch(()=>{});
+    return()=>ctrl.abort();
+  },[token,user?.role,shopId]);
+  useEffect(()=>{
+    try{
+      const scope=currentRegisterScope(),draft=readRegisterDraft(sessionStorage.getItem(REGISTER_DRAFT_KEY));
+      setDraftAvailable(!!scope&&!!draft&&sameRegisterScope(scope,draft.scope)&&draft.lines.length>0);
+    }catch{setDraftAvailable(false);}
+  },[token,user?.sub,shopId,currentBranch?._id,branchLoading]);
+  const outboxScope=useMemo<CashOutboxScope|null>(()=>{
+    if(!user?.sub||!token||!shopId||user.shopId!==shopId||branchLoading)return null;
+    try{
+      const claims=decodeWorkspaceClaims(token),branchId=String(claims.branchId??'');
+      if(claims.sub!==user.sub||claims.shopId!==shopId||!Number.isFinite(claims.exp)||claims.exp*1000<=Date.now()||!['cashier','admin'].includes(claims.role)||String(currentBranch?._id??'')!==branchId)return null;
+      return {shopId,userId:user.sub,branchId};
+    }catch{return null;}
+  },[user?.sub,user?.shopId,token,shopId,branchLoading,currentBranch?._id]);
+  const outboxScopeRef=useRef(outboxScope);
+  outboxScopeRef.current=outboxScope;
   const inventoryScope = `${shopId}:${currentBranch?._id ?? ''}`;
   const currentInventoryScope = useRef(inventoryScope);
   useEffect(() => { currentInventoryScope.current = inventoryScope; }, [inventoryScope]);
@@ -598,43 +626,22 @@ function POSContent() {
   );
 
   const refreshPendingCount = useCallback(async () => {
-    if (typeof window === "undefined" || !shopId) return;
-    try {
-      // Use shop-isolated query for multi-tenancy
-      const count = await getPendingOrderCountByShop(shopId);
-      setPendingCount(count);
-      if (count > 0) {
-        const orders = await getPendingOrdersByShop(shopId);
-        // Sort by createdAt descending
-        orders.sort((a, b) => b.createdAt - a.createdAt);
-        setPendingOrders(
-          orders.map((order) => {
-            const total = order.payload.items.reduce(
-              (sum, item) => sum + item.unitPrice * item.quantity,
-              0,
-            );
-            return {
-              id: order.id,
-              createdAt: order.createdAt,
-              items: order.payload.items,
-              total,
-              customerName: order.payload.customerName,
-              notes: order.payload.notes,
-              payload: order.payload,
-            };
-          }),
-        );
-        requestBackgroundSync();
-      } else {
-        setPendingOrders([]);
-        requestBackgroundSync();
-      }
-    } catch (err) {
-      if (process.env.NODE_ENV !== "production") {
-        console.warn("Failed to read pending orders count", err);
-      }
+    if(typeof window==='undefined'||!shopId)return;
+    const scope=outboxScope;
+    try{
+      const rows=await getPendingOrdersByShop(shopId);
+      if(outboxScopeRef.current!==scope)return;
+      const visible=scope?rows.filter(r=>sameOutboxScope(r,scope)&&validOutboxPayload(r.payload,scope)):[];
+      setPendingCount(visible.length);
+      setOutboxReviewCount(rows.length-visible.length);
+      setPendingOrders(visible.sort((a,b)=>b.createdAt-a.createdAt).map(order=>({
+        id:order.id,createdAt:order.createdAt,items:order.payload.items,total:order.payload.expectedTotal!,
+        payload:order.payload,outbox:order.outbox,
+      })));
+    }catch{
+      setCheckoutError('Local sales storage could not be read. Do not clear browser data; existing sales may need recovery.');
     }
-  }, [requestBackgroundSync, shopId]);
+  },[shopId,outboxScope]);
 
   useEffect(() => {
     if (tab !== "all" && !categories.find((category) => category._id === tab)) {
@@ -698,41 +705,11 @@ function POSContent() {
     loadCurrentShift();
   }, [token, user]);
 
-  useEffect(() => {
-    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
-    navigator.serviceWorker.register("/sw.js").catch((err) => {
-      if (process.env.NODE_ENV !== "production") {
-        console.warn("Service worker registration failed", err);
-      }
-    });
+  useEffect(()=>{
+    if(typeof window==='undefined'||!('serviceWorker' in navigator))return;
+    navigator.serviceWorker.register('/sw.js').catch(()=>{});
+  },[]);
 
-    const messageHandler = (event: MessageEvent) => {
-      const data = event.data;
-      if (!data || typeof data !== "object") return;
-      if (data.type === "sync-result") {
-        setIsSyncingOffline(false);
-        refreshPendingCount();
-        const { success = 0, failed = 0 } = data.payload ?? {};
-        if (success > 0 && failed === 0) {
-          setCheckoutMessage(`Synced ${success} pending ${success === 1 ? "order" : "orders"}.`);
-        } else if (success > 0 || failed > 0) {
-          setCheckoutError(`Synced ${success}, but ${failed} order(s) failed. Please retry.`);
-        } else {
-          setCheckoutMessage("No pending orders to sync.");
-        }
-      } else if (data.type === "sync-error") {
-        setIsSyncingOffline(false);
-        refreshPendingCount();
-        setCheckoutError(data.payload?.message ?? "Failed to sync pending orders");
-      }
-    };
-
-    navigator.serviceWorker.addEventListener("message", messageHandler);
-
-    return () => {
-      navigator.serviceWorker.removeEventListener("message", messageHandler);
-    };
-  }, [refreshPendingCount]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -838,6 +815,7 @@ function POSContent() {
     setBusinessTypeConfig(null);
     setOrderType('standard');
     setApiSupportsQuoteIntegrity(false);
+    setCashOutboxCapability(null);
     const load = async () => {
       if (!shopId || !token) return;
       const base = config.apiUrl;
@@ -866,6 +844,7 @@ function POSContent() {
       } catch { /* old/offline API: omit the unsupported field */ }
       if (controller.signal.aborted) return;
       setSettings({ ...scope, data });
+      void fetchSetting('/sales/cash-outbox-availability').then(async res=>{const body=res.ok?await res.json():null;if(!controller.signal.aborted&&body?.available===true)setCashOutboxCapability(token);}).catch(()=>{});
 
       void fetchSetting(`${path}/business-type-config`).then(async (res) => {
         const bt = res.ok ? await res.json() : null;
@@ -1084,6 +1063,7 @@ function POSContent() {
     const { fromBarcode = false, showFeedback = true } = options || {};
     
     // Use functional update to get current cart state and avoid stale closures
+    if(lockTransition.current)return;
     setCartItems((prev) => {
       // Check current quantity in cart
       const existingItem = prev.find((item) => item.productId === product._id);
@@ -1263,7 +1243,7 @@ function POSContent() {
 
   // New checkout flow: clicking checkout opens payment method selection
   const handleCheckout = (): boolean => {
-    if (customerDialogOpen || isCheckingOut) return false;
+    if (lockTransition.current || customerDialogOpen || isCheckingOut) return false;
     if (airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shopId) {
       setSelectedPaymentMethod(airtelAttempt.current.method||'airtel_money');
       setShowPaymentConfirmation(true);
@@ -1692,10 +1672,14 @@ function POSContent() {
   };
 
   const handleConfirmPayment = async () => {
+    if(lockTransition.current)return;
     const recordingPochi=selectedPaymentMethod==='pochi_la_biashara';
     const recordingAirtel = selectedPaymentMethod === 'airtel_money'||recordingPochi;
     if (isCheckingOut || (!recordingAirtel && airtelAttempt.current?.submitted && airtelAttempt.current.shopId === shopId)) return;
-    let replayPayload: Parameters<typeof addPendingOrder>[1]['payload'] | undefined;
+    if(confirmingRef.current)return;
+    confirmingRef.current=true;
+    let claimedCash:PendingOrder|undefined;
+    let cashScope:CashOutboxScope|null=null;
     try {
       if (!token || !settingsReady || !checkoutQuote) {
         setIsCheckoutMode(false);
@@ -1796,7 +1780,16 @@ function POSContent() {
         ...(orderType !== 'standard' && { orderType }),
         ...(tableNumber && { tableNumber }),
       };
-      if (selectedPaymentMethod === 'cash') replayPayload = { ...payload, status: 'pending', isOffline: true };
+      if(selectedPaymentMethod==='cash'&&cashOutboxCapability===token&&outboxScope&&apiSupportsQuoteIntegrity&&!selectedCustomer&&!customerName.trim()&&!orderNotes.trim()&&!loyaltyPointsToRedeem&&!cartItems.some(i=>!!i.discount)&&orderType==='standard'&&!tableNumber){
+        cashScope=outboxScope;
+        payload.cashOutbox=true;
+        payload.cashOutboxBranchId=cashScope.branchId;
+        payload.cashierId=cashScope.userId;
+        payload.isOffline=navigator.onLine===false;
+        // Commit immutable intent before any network submission.
+        claimedCash=await persistCashOutbox(cashScope,payload);
+        if(getToken()!==token||outboxScopeRef.current!==cashScope||!navigator.onLine)throw new PosCheckoutError(0);
+      }
       const res = await fetch(`${config.apiUrl}/sales/checkout`, {
         method: "POST",
         headers: {
@@ -1804,6 +1797,7 @@ function POSContent() {
           "Authorization": `Bearer ${token}`,
         },
         body: JSON.stringify(payload),
+        signal:AbortSignal.timeout(20000),
       }).catch(() => { throw new PosCheckoutError(0); });
 
       const responseText = await res.text();
@@ -1815,6 +1809,10 @@ function POSContent() {
       }
 
       if (!res.ok) throw new PosCheckoutError(res.status, order);
+      if(claimedCash&&cashScope){
+        if(!canonicalCashProof(claimedCash,cashScope,order)||!await completeCashOutbox(cashScope,claimedCash,order))throw new PosCheckoutError(409,{code:'POS_CASH_OUTBOX_REVIEW'});
+        claimedCash=undefined;
+      }
       if (!order?._id && !order?.id && !order?.orderNumber) throw new Error('Sale not confirmed');
       if (recordingAirtel) {
         if (order.paymentStatus !== 'paid' || !order.orderNumber || (recordingPochi&&(order.status!=='completed'||order.pochiCompletion!=='complete'))) {
@@ -1934,6 +1932,18 @@ function POSContent() {
       clearCheckoutIdempotencyKey();
       refreshPendingCount();
     } catch (err: any) {
+      if(claimedCash&&cashScope){
+        const result=classifyOutboxResponse(err instanceof PosCheckoutError?err.status:0);
+        try{await releaseCashOutbox(cashScope,claimedCash,result.state,result.reason);}catch{/* Durable row retained; lease will expire. */}
+        if(getToken()===token&&outboxScopeRef.current===cashScope){
+          setCartItems([]);setOrderNotes('');setCustomerName('');setSelectedCustomer(null);setLoyaltyPointsToRedeem(0);
+          setSelectedPaymentMethod(null);setCheckoutQuote(null);setShowPaymentConfirmation(false);setIsCheckoutMode(false);
+          clearCheckoutIdempotencyKey();setFeedbackType(null);setAmountTendered(0);
+          setCheckoutMessage(result.state==='queued'?'Cash sale saved locally — awaiting server confirmation. Do not collect cash again.':'Cash sale preserved — reconciliation required. Do not collect cash again.');
+          refreshPendingCount();
+        }
+        return;
+      }
       if (recordingAirtel) {
         const definitive = !recordingPochi && err instanceof PosCheckoutError && err.status >= 400 && err.status < 500 && ![408, 429].includes(err.status);
         if (definitive && airtelAttempt.current) airtelAttempt.current.submitted = false;
@@ -1954,30 +1964,13 @@ function POSContent() {
       if (token && err instanceof PosCheckoutError && err.taxFailure) {
         setSettings({ shopId, token, request: settingsRequest, failure: err.taxFailure });
       }
-      if (replayPayload && shopId && canQueueCashCheckout(selectedPaymentMethod, err)) {
-        try {
-          await addPendingOrder(shopId, { createdAt: Date.now(), payload: replayPayload });
-          setCheckoutMessage('Cash sale saved on this device. It will sync when the connection returns.');
-          setFeedbackType('success');
-          setFeedbackMessage('Cash sale saved for sync');
-          setCartItems([]);
-          setOrderNotes('');
-          setCustomerName('');
-          setSelectedCustomer(null);
-          setLoyaltyPointsToRedeem(0);
-          clearCheckoutIdempotencyKey();
-          refreshPendingCount();
-          return;
-        } catch {
-          // Local storage failed too. Keep the cart and idempotency key.
-        }
-      }
       const issue = checkoutIssue(err);
       // One persistent cart notice, not competing overlays above and below.
       if (!(err instanceof PosCheckoutError && err.taxFailure)) setCheckoutError(issue.message);
       setFeedbackType(null);
       setShowMobileCart(window.innerWidth < 1024);
     } finally {
+      confirmingRef.current=false;
       setIsCheckingOut(false);
     }
   };
@@ -2125,75 +2118,52 @@ function POSContent() {
     }
   };
 
-  const handleSyncPending = useCallback(async () => {
-    if (typeof window === "undefined") return;
-    try {
-      if (!token) {
-        throw new Error('Authentication token not available. Please log in again.');
-      }
-      if (!shopId) {
-        throw new Error('Shop ID not available. Please log in again.');
-      }
-      setIsSyncingOffline(true);
-      setCheckoutError(null);
-      setCheckoutMessage(null);
-      
-      // Use shop-isolated query for multi-tenancy
-      const orders = await getPendingOrdersByShop(shopId);
-      if (orders.length === 0) {
-        setCheckoutMessage("No pending orders to sync.");
-        setIsSyncingOffline(false);
-        refreshPendingCount();
-        return;
-      }
-
-      let success = 0;
-      let failed = 0;
-
-      for (const order of orders) {
-        try {
-          const payload = { ...order.payload, status: "completed", isOffline: false };
-          const res = await fetch(`${config.apiUrl}/sales/checkout`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "Authorization": `Bearer ${token}`,
-            },
-            body: JSON.stringify(payload),
-          });
-          if (!res.ok) {
-            failed += 1;
-            continue;
-          }
-          if (order.id != null) {
-            // Use shop-isolated delete for multi-tenancy
-            await deletePendingOrder(shopId, order.id);
-          }
-          success += 1;
-        } catch (err) {
-          failed += 1;
+  const handleSyncPending = useCallback(async()=>{
+    const scope=outboxScope;
+    if(!scope||!token||getToken()!==token||cashOutboxCapability!==token||!navigator.onLine||syncingRef.current||confirmingRef.current||lockTransition.current)return;
+    syncingRef.current=true;setIsSyncingOffline(true);
+    let success=0,review=0;
+    try{
+      const rows=(await getPendingOrdersByShop(scope.shopId)).filter(r=>eligibleOutbox(r,scope)).sort((a,b)=>a.createdAt-b.createdAt).slice(0,20);
+      for(const row of rows){
+        if(getToken()!==token||outboxScopeRef.current!==scope||!navigator.onLine||lockTransition.current||confirmingRef.current)break;
+        if(row.id==null)continue;
+        const claim=await claimCashOutbox(scope,row.id);
+        if(!claim)continue;
+        try{
+          if(getToken()!==token||outboxScopeRef.current!==scope||lockTransition.current){await releaseCashOutbox(scope,claim,'queued','Workspace changed');break;}
+          const res=await fetch(config.apiUrl+'/sales/checkout',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(claim.payload),signal:AbortSignal.timeout(20000),cache:'no-store'});
+          const data=await res.json().catch(()=>null);
+          if(res.ok&&canonicalCashProof(claim,scope,data)&&await completeCashOutbox(scope,claim,data)){success++;continue;}
+          const outcome=res.ok?{state:'review' as const,reason:'Canonical sale confirmation missing'}:classifyOutboxResponse(res.status);
+          await releaseCashOutbox(scope,claim,outcome.state,outcome.reason);
+          if(outcome.state==='review')review++;
+          if(!res.ok&&[401,403,429].includes(res.status))break;
+        }catch{
+          await releaseCashOutbox(scope,claim,'queued','Connection unavailable').catch(()=>{});
+          break;
         }
       }
-
-      refreshPendingCount();
-
-      if (failed === 0) {
-        const msg = `Synced ${success} pending ${success === 1 ? "order" : "orders"}.`;
-        setCheckoutMessage(msg);
-        toast({ type: 'success', title: 'Sync complete', message: msg });
-      } else {
-        const msg = `Synced ${success}, but ${failed} order(s) failed. Please retry.`;
-        setCheckoutError(msg);
-        toast({ type: 'error', title: 'Partial sync', message: msg });
+    }catch{if(getToken()===token)setCheckoutError('Offline sales could not be synchronised. Local records retained.');}
+    finally{
+      syncingRef.current=false;setIsSyncingOffline(false);
+      if(getToken()===token&&outboxScopeRef.current===scope){
+        await refreshPendingCount();
+        if(success)setCheckoutMessage(`${success} cash sale(s) confirmed by SmartDuka.`);
+        if(review)setCheckoutError(`${review} cash sale(s) require reconciliation. Do not collect cash again.`);
       }
-    } catch (err: any) {
-      const errMsg = err?.message ?? "Failed to sync pending orders";
-      setCheckoutError(errMsg);
-      toast({ type: 'error', title: 'Sync error', message: errMsg });
-    } finally {
-      setIsSyncingOffline(false);
     }
-  }, [refreshPendingCount, shopId, token, toast]);
+  },[outboxScope,token,cashOutboxCapability,refreshPendingCount]);
+  useEffect(()=>{
+    if(!outboxScope||!token||cashOutboxCapability!==token)return;
+    const run=()=>{if(document.visibilityState==='visible')void handleSyncPending();};
+    const workerMessage=(event:MessageEvent)=>{if(event.data?.type==='sync-requested')run();};
+    window.addEventListener('online',run);window.addEventListener('focus',run);
+    document.addEventListener('visibilitychange',run);
+    navigator.serviceWorker?.addEventListener('message',workerMessage);
+    const timer=setInterval(run,30000);run();
+    return()=>{clearInterval(timer);window.removeEventListener('online',run);window.removeEventListener('focus',run);document.removeEventListener('visibilitychange',run);navigator.serviceWorker?.removeEventListener('message',workerMessage);};
+  },[handleSyncPending,outboxScope,token,cashOutboxCapability]);
 
   const shopHeldSales = heldSales.filter(sale => sale.heldShopId === shopId);
   const shortcutsEnabled = !(customerDialogOpen || isCheckoutMode || isCheckingOut ||
@@ -2213,8 +2183,66 @@ function POSContent() {
       }
     },
     onOpenScanner: () => setIsScannerOpen(true),
-    enabled: shortcutsEnabled,
+    enabled: shortcutsEnabled&&!lockBusy,
   });
+
+  const lockSafe=canPreserveRegisterDraft({
+    busy:!shortcutsEnabled||isSyncingOffline||isProcessingBarcode||branchLoading||loading||draftAvailable||lockBusy,
+    paymentPending:!!pendingOrderId||!!airtelAttempt.current||!!checkoutIdempotencyKeyRef.current||!!selectedPaymentMethod||!!checkoutQuote,
+    hasCustomer:!!selectedCustomer||!!customerName.trim(),
+    hasDiscount:!!loyaltyPointsToRedeem||cartItems.some(i=>!!i.discount),
+    hasHeldSales:heldSales.length>0,
+    hasNotes:!!orderNotes.trim(),
+    hasSpecialOrder:orderType!=='standard'||!!tableNumber,
+  });
+  const lockRegister=async()=>{
+    const scope=currentRegisterScope();
+    if(!scope||!token||lockCapability!==token||!lockSafe||lockTransition.current||!navigator.onLine)return;
+    if(!window.confirm('Lock this register? The original cashier must enter their PIN to resume. Simple cart items will be saved for review.'))return;
+    const lines=cartItems.map(({productId,quantity,unitPrice})=>({productId,quantity,unitPrice}));
+    if(!validDraftLines(lines)){toast({type:'error',title:'Cannot preserve this cart',message:'Complete or clear the sale before locking.'});return;}
+    try{sessionStorage.setItem(REGISTER_DRAFT_KEY,JSON.stringify({scope,lines,expiresAt:Date.now()+8*3600000}));}
+    catch{toast({type:'error',title:'Register not locked',message:'Local draft storage is unavailable.'});return;}
+    lockTransition.current=true;setLockBusy(true);
+    try{
+      const csrf=getCsrfToken();
+      const res=await fetch(config.apiUrl+'/auth/register-lock',{method:'POST',credentials:'include',headers:{Authorization:'Bearer '+token,...(csrf?{'X-CSRF-Token':csrf}:{})},signal:AbortSignal.timeout(12000),cache:'no-store'});
+      if(!res.ok)throw Error('Lock not confirmed');
+      const result=await res.json(),expiresAt=Date.parse(result.expiresAt);
+      if(getToken()!==token||typeof result.ticket!=='string'||!/^[a-f0-9]{64}$/.test(result.ticket)||!Number.isFinite(expiresAt)||expiresAt<=Date.now())throw Error('Lock not confirmed');
+      sessionStorage.setItem(REGISTER_LOCK_KEY,JSON.stringify({scope,ticket:result.ticket,expiresAt}));
+      sessionStorage.setItem(REGISTER_DRAFT_KEY,JSON.stringify({scope,lines,expiresAt}));
+      clearSession();
+      window.location.replace('/auth/register-unlock');
+    }catch{
+      // A timeout may have committed the lock. Do not resume taking sales
+      // or retry the lock automatically. The offline outbox stays intact.
+      if(getToken()===token)clearSession();
+      window.location.replace('/login?reason=register-lock-unconfirmed');
+    }
+  };
+  const restoreRegisterDraft=async()=>{
+    if(lockTransition.current||cartItems.length||!token||!navigator.onLine)return;
+    const scope=currentRegisterScope();
+    try{
+      const draft=readRegisterDraft(sessionStorage.getItem(REGISTER_DRAFT_KEY));
+      if(!scope||!draft||!sameRegisterScope(scope,draft.scope))throw Error('Draft scope changed');
+      lockTransition.current=true;setLockBusy(true);
+      const params=new URLSearchParams({status:'active'});
+      if(scope.branchId)params.set('branchId',scope.branchId);
+      const res=await fetch(config.apiUrl+'/inventory/products?'+params,{headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(10000)});
+      if(!res.ok)throw Error('Catalogue unavailable');
+      const data=await res.json();
+      if(getToken()!==token||!Array.isArray(data))throw Error('Session or catalogue changed');
+      const rows=data.map(p=>({_id:p._id??p.id,name:p.name,price:p.price,stock:Number.isFinite(p.checkoutStock)?p.checkoutStock:p.stock,sku:p.sku,image:p.image}));
+      const restored=resolveDraftLines(draft.lines,rows);
+      if(!restored)throw Error('Price or stock changed');
+      sessionStorage.removeItem(REGISTER_DRAFT_KEY);
+      setCartItems(restored);setDraftAvailable(false);
+      toast({type:'success',title:'Cart restored',message:'Review the current total before checkout.'});
+    }catch{toast({type:'error',title:'Cart requires review',message:'Current prices, stock or workspace could not be confirmed. Draft retained.'});}
+    finally{lockTransition.current=false;setLockBusy(false);}
+  };
 
   const stockReviewPanel = <POSStockReview lines={stockReviewLines}
     checking={currentStockReview?.checking}
@@ -2373,6 +2401,7 @@ function POSContent() {
                 </div>
               )}
 
+              {lockCapability===token&&token&&user?.role==='cashier'&&<button type="button" aria-label="Lock register" title={lockSafe?'Lock register':'Finish payment or complex sale first'} disabled={!lockSafe} onClick={()=>void lockRegister()} className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg border border-border px-2 text-xs font-semibold disabled:opacity-50"><LockKeyhole className="h-4 w-4"/><span className="hidden sm:inline">Lock</span></button>}
               {/* Logout Button */}
               <Button
                 variant="ghost"
@@ -2389,6 +2418,8 @@ function POSContent() {
         </div>
       </header>
       <ToastContainer toasts={toasts} onDismiss={dismiss} inlineOnMobile />
+      {draftAvailable&&<div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/50 px-3 py-2 text-sm"><span className="flex-1">An unfinished cart is available. Confirm current prices and stock before resuming.</span><Button size="sm" disabled={lockBusy||cartItems.length>0} onClick={()=>void restoreRegisterDraft()}>Review and restore</Button><Button size="sm" variant="outline" disabled={lockBusy} onClick={()=>{sessionStorage.removeItem(REGISTER_DRAFT_KEY);setDraftAvailable(false);}}>Discard draft</Button></div>}
+      {lockBusy&&<div className="fixed inset-0 z-[1000] flex items-center justify-center bg-background/95" role="status" aria-live="polite"><div className="rounded-xl border bg-card p-6 text-center shadow-sm"><LockKeyhole className="mx-auto mb-3 h-8 w-8 text-primary"/>Securing register workspace…</div></div>}
 
       {/* Scanner Bar removed - using modal-based BarcodeScannerZXing instead */}
 
@@ -2571,9 +2602,10 @@ function POSContent() {
                 </div>
               </CardHeader>
               <CardContent className="flex-1 overflow-y-auto min-h-0 space-y-1 px-3 py-2">
+                {outboxReviewCount>0&&<p role="status" className="text-xs text-muted-foreground">{outboxReviewCount} older or differently scoped sale(s) preserved for authorised review.</p>}
                 {pendingCount === 0 ? (
                   <div className="flex items-center justify-center h-full text-xs text-muted-foreground">
-                    <p>All orders synced</p>
+                    <p>{outboxReviewCount?'Other or legacy local sales require authorised review.':'No pending sales for this workspace'}</p>
                   </div>
                 ) : (
                   <>
@@ -2581,7 +2613,7 @@ function POSContent() {
                       <Button
                         variant="outline"
                         size="sm"
-                        disabled={isSyncingOffline}
+                        disabled={isSyncingOffline||cashOutboxCapability!==token||!outboxScope}
                         onClick={handleSyncPending}
                         className="flex-1 h-8 text-xs"
                         aria-label="Sync pending orders"
@@ -2600,56 +2632,9 @@ function POSContent() {
                             <p className="text-muted-foreground text-xs">{order.items.reduce((sum, item) => sum + item.quantity, 0)} items • {formatCurrency(order.total)}</p>
                           </div>
                         </div>
-                        <div className="flex gap-0.5">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={async () => {
-                              if (order.id != null) {
-                                await db.pendingOrders.delete(order.id);
-                                refreshPendingCount();
-                                toast({ type: 'info', title: 'Order cancelled' });
-                              }
-                            }}
-                            className="flex-1 h-6 text-xs"
-                          >
-                            Cancel
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={async () => {
-                              if (order.id != null) {
-                                try {
-                                  if (!token) {
-                                    throw new Error('Authentication token not available. Please log in again.');
-                                  }
-                                  const payload = { ...order.payload, status: "completed", isOffline: false };
-                                  const res = await fetch(`${config.apiUrl}/sales/checkout`, {
-                                    method: "POST",
-                                    headers: { 
-                                      "Content-Type": "application/json",
-                                      "Authorization": `Bearer ${token}`,
-                                    },
-                                    body: JSON.stringify(payload),
-                                  });
-                                  if (res.ok) {
-                                    await db.pendingOrders.delete(order.id);
-                                    refreshPendingCount();
-                                    toast({ type: 'success', title: 'Order synced' });
-                                  } else {
-                                    toast({ type: 'error', title: 'Sync failed', message: `Status ${res.status}` });
-                                  }
-                                } catch (err: any) {
-                                  toast({ type: 'error', title: 'Sync error', message: err?.message });
-                                }
-                              }
-                            }}
-                            className="flex-1 h-6 text-xs"
-                          >
-                            Retry
-                          </Button>
-                        </div>
+                        <p className="text-muted-foreground">{order.outbox?.state==='review'||(order.outbox?.attempts??0)>=12?'Reconciliation required':order.outbox?.state==='sending'?'Awaiting server confirmation':'Queued for automatic sync'}</p>
+                        <p className="text-xs text-muted-foreground">{order.outbox?.reason}</p>
+
                       </div>
                     ))}
                   </>

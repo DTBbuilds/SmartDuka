@@ -10,7 +10,10 @@ describe('cashier login shop memory', () => {
     expect(resolveCashierShopChoice(shops, 'deleted-shop', 'shop-a')).toEqual({ shopId: 'shop-a', step: 'pin' });
   });
   it('does not skip directly to PIN on a public first-shop fallback', () => {
-    expect(resolveCashierShopChoice(shops, 'deleted-shop', 'old-shop')).toEqual({ shopId: 'shop-a', step: 'shop' });
+    expect(resolveCashierShopChoice(shops, 'deleted-shop', 'old-shop')).toEqual({ shopId: '', step: 'shop' });
+  });
+  it('does not remember suspended shops', () => {
+    expect(resolveCashierShopChoice([{id:'shop-a',status:'suspended'}], 'shop-a', 'shop-a')).toEqual({shopId:'',step:'shop'});
   });
   it('handles an empty shop directory without inventing a selection', () => {
     expect(resolveCashierShopChoice([], undefined, 'old-shop')).toEqual({ shopId: '', step: 'shop' });

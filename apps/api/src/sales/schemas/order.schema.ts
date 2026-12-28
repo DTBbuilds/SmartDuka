@@ -260,6 +260,15 @@ export class Order {
   @Prop({enum:['recording','review','complete']})
   pochiCompletion?: 'recording'|'review'|'complete';
 
+  @Prop({enum:['recording','review','complete']})
+  cashOutboxCompletion?: 'recording'|'review'|'complete';
+
+  @Prop()
+  cashOutboxReviewReason?: string;
+
+  @Prop()
+  cashOutboxCompletedAt?: Date;
+
   @Prop()
   pochiReviewReason?: string;
 

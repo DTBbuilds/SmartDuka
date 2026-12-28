@@ -1,3 +1,4 @@
+import {completedCashEvidence} from '../financial/cash-outbox-review-facts';
 import {isPochiOrder,completedPochiEvidence} from '../sales/pochi-report-evidence';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -36,6 +37,7 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 interface CanonicalOrderFacts {
   pochiReviewCount:number;
+  cashOutboxReviewCount:number;
   profitability: { costOfGoodsSold: number | null; grossProfit: number | null; grossMargin: number | null; costedLines: number; totalLines: number; reason: string | null };
   billedRevenue: number;
   collectedPayments: number;
@@ -52,6 +54,7 @@ interface CanonicalOrderFacts {
 function accumulateOrders(orders: any[]): CanonicalOrderFacts {
   const facts: CanonicalOrderFacts = {
     pochiReviewCount:0,
+    cashOutboxReviewCount:0,
     profitability: { costOfGoodsSold: null, grossProfit: null, grossMargin: null, costedLines: 0, totalLines: 0, reason: null },
     billedRevenue: 0,
     collectedPayments: 0,
@@ -72,6 +75,7 @@ function accumulateOrders(orders: any[]): CanonicalOrderFacts {
     // Canonical sales scope: COMPLETED orders only. Pending orders have not
     // settled; void orders are reversed — neither is recognised revenue.
     if(isPochiOrder(order)&&order.status!=='void'&&!order.deletedAt&&!completedPochiEvidence(order)){facts.pochiReviewCount++;continue;}
+    if(order.cashOutboxCompletion&&order.status!=='void'&&!order.deletedAt&&!completedCashEvidence(order)){facts.cashOutboxReviewCount++;continue;}
     if (order.status !== 'completed') continue;
 
     facts.orders += 1;
@@ -345,6 +349,8 @@ export class ReportsService {
       // Reuse accumulate on the single order for consistent semantics.
       const single = accumulateOrders([order]);
       const acc = dayFacts.get(ymd)!;
+      acc.cashOutboxReviewCount+=single.cashOutboxReviewCount;
+      acc.pochiReviewCount+=single.pochiReviewCount;
       acc.orders += single.orders;
       acc.billedRevenue = round2(acc.billedRevenue + single.billedRevenue);
       acc.collectedPayments = round2(acc.collectedPayments + single.collectedPayments);

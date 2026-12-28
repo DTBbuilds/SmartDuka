@@ -1,0 +1,9 @@
+/** Client-side guard only; the server must authenticate every renewal. */
+export function canResumeRetailSession(lastActivity:unknown,now:number):boolean{
+ const timestamp=typeof lastActivity==='string'&&lastActivity.trim()?Number(lastActivity):lastActivity;
+ return typeof timestamp==='number'&&Number.isFinite(timestamp)&&timestamp>0&&timestamp<=now&&now-timestamp<30*60*1000;
+}
+type Claims={sub?:unknown;shopId?:unknown;role?:unknown;sessionId?:unknown;exp?:unknown};
+export function sameRenewedSession(previous:Claims|null,next:Claims|null,now:number):boolean{
+ return !!previous&&!!next&&typeof previous.sub==='string'&&previous.sub.length>0&&previous.sub===next.sub&&previous.shopId===next.shopId&&previous.role===next.role&&typeof previous.sessionId==='string'&&previous.sessionId.length>0&&previous.sessionId===next.sessionId&&typeof next.exp==='number'&&Number.isFinite(next.exp)&&next.exp*1000>now;
+}

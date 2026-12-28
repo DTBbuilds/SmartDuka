@@ -62,7 +62,7 @@ export function CashierLoginForm({
     setValidationError('');
 
     // Validate shop selection
-    if (!shopId) {
+    if (!shopId || !shops.some(s => s.id === shopId && s.status !== 'suspended')) {
       setValidationError('Please select your shop first. Your admin should have registered the shop already.');
       setStep('shop');
       return;
@@ -87,7 +87,7 @@ export function CashierLoginForm({
     await onSubmit(pin, shopId);
   };
 
-  const canProceedToPin = !!shopId;
+  const canProceedToPin = shops.some(s => s.id === shopId && s.status !== 'suspended');
   const canSubmit = pin.length >= 4;
 
   return (

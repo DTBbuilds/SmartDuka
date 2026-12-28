@@ -188,6 +188,15 @@ export class CheckoutDto {
   isOffline?: boolean;
 
   @IsOptional()
+  @IsBoolean()
+  cashOutbox?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^(?:[a-fA-F0-9]{24})?$/)
+  cashOutboxBranchId?: string;
+
+  @IsOptional()
   @IsString()
   shiftId?: string;
 }

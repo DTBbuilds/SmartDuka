@@ -1,5 +1,7 @@
 'use client';
 
+import { DTBAuthCredit } from '@/components/brand/dtb-auth-credit';
+
 import { SmartDukaLogo } from '@/components/brand/smartduka-logo';
 
 import { useState, useEffect, useRef } from 'react';
@@ -117,6 +119,8 @@ export default function LoginPage() {
     }
     if (logoutReason === 'inactivity') {
       setError('You were logged out due to inactivity. Please log in again.');
+    } else if(logoutReason==='local-signout') {
+      setError('Signed out on this browser. Server session revocation could not be confirmed.');
     }
   }, [googleError, expired, logoutReason]);
 
@@ -712,6 +716,7 @@ export default function LoginPage() {
           <p className="mt-5 text-center text-xs text-muted-foreground">
             © {new Date().getFullYear()} SmartDuka. All rights reserved.
           </p>
+          <DTBAuthCredit/>
           </div>
         </div>
       </main>

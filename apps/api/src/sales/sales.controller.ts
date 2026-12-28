@@ -181,6 +181,12 @@ export class SalesController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Get('cash-outbox-availability')
+  async cashOutboxAvailability(@CurrentUser() user:any){
+    return {available:await this.salesService.cashOutboxAvailable(user.shopId)};
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Get('checkout-capabilities')
   @HttpCode(HttpStatus.OK)
   checkoutCapabilities() {

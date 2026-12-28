@@ -17,6 +17,7 @@ import { ReplenishmentReviewService } from '../reorder/replenishment-review.serv
 import { NotFoundException, BadRequestException } from '@nestjs/common';
 import { requireShopObjectId } from '../common/shop-record-scope';
 import { ProfitEvidenceService } from '../financial/profit-evidence.service';
+import {CashOutboxReviewService} from '../financial/cash-outbox-review.service';
 import { CashbookService } from '../financial/cashbook.service';
 import { digestFinancialEvidence } from './digest-financial-evidence';
 import { CURRENCIES } from '../common/currency';
@@ -76,6 +77,7 @@ export class ReportSchedulerService implements OnModuleInit {
     @Optional() private readonly cashbook?: CashbookService,
     @Optional() private readonly digestInventory?: DigestInventoryService,
     @Optional() private readonly performance?: DigestPerformanceService,
+    @Optional() private readonly cashOutboxReview?: CashOutboxReviewService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -459,7 +461,7 @@ export class ReportSchedulerService implements OnModuleInit {
                 refunds: metrics.refunds, tax: metrics.tax, discounts: metrics.discounts,
                 orders: metrics.orders, itemsSold: metrics.itemsSold, averageOrderValue: metrics.averageOrderValue,
                 profitability: metrics.profitability, financialEvidence: metrics.financialEvidence, previousPeriod: metrics.previousPeriod,
-                paymentMethods: metrics.paymentMethods, pochiReviewCount:metrics.pochiReviewCount, topProducts: metrics.topProducts,
+                paymentMethods: metrics.paymentMethods, pochiReviewCount:metrics.pochiReviewCount,cashOutboxReviewCount:metrics.cashOutboxReviewCount,cashReviewBacklog:metrics.cashReviewBacklog, topProducts: metrics.topProducts,
                 lowStock: metrics.lowStock, inventoryNote: metrics.inventoryNote, inventoryDigest: metrics.inventoryDigest, intelligence: metrics.intelligence, insights: metrics.insights,
               },
             },
@@ -542,6 +544,9 @@ export class ReportSchedulerService implements OnModuleInit {
     if (orders.currencies.size > 1 || (orders.orders > 0 && (orders.currencies.size !== 1 || [...orders.currencies.keys()].some(k=>!Object.prototype.hasOwnProperty.call(CURRENCIES,k))))) throw new Error('Mixed or ambiguous sale currencies; digest requires review');
     // Profit figures come only from the dedicated financial evidence service.
     base.pochiReviewCount=orders.pochiReviewCount;
+    base.cashOutboxReviewCount=orders.cashOutboxReviewCount;
+    const backlog=await this.cashOutboxReview?.read(shopId).catch(()=>null);
+    base.cashReviewBacklog=backlog?{count:backlog.count,limited:backlog.limited,olderThanHour:backlog.olderThanHour,stockReview:backlog.stockReview,paymentReview:backlog.paymentReview,asOf:backlog.asOf}:null;
     base.billedRevenue = orders.billedRevenue;
     base.collectedPayments = orders.collectedPayments;
     base.outstanding = Math.round((orders.billedRevenue - orders.collectedPayments) * 100) / 100;

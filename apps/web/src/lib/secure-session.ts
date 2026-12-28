@@ -1,6 +1,7 @@
 'use client';
 
 import { config } from './config';
+import { sameRenewedSession } from './retail-session-policy';
 import { getDeviceId, getDeviceFingerprint } from './device-memory';
 
 /**
@@ -11,7 +12,8 @@ import { getDeviceId, getDeviceFingerprint } from './device-memory';
  * - Access tokens are stored in httpOnly cookies (set by server) - NOT accessible by JS
  * - We also store in localStorage for client-side token expiry checks
  * - CSRF tokens are stored in regular cookies (readable by JS)
- * - Refresh tokens are httpOnly cookies only (never in localStorage)
+ * - Legacy cross-origin deployments also store a refresh-token fallback in localStorage.
+ *   Remove that fallback after same-site cookie-only authentication is verified.
  */
 
 const TOKEN_KEY = 'smartduka:token';
@@ -42,12 +44,18 @@ export function storeToken(token: string, sessionId?: string, expiresIn?: number
   
   // Store access token in localStorage for client-side access
   // The actual secure token is in httpOnly cookie set by server
-  localStorage.setItem(TOKEN_KEY, token);
+  // Publish the access token only after its refresh credential and metadata.
+  // The storage event is used by other tabs to observe a coherent session.
   
+  const previousToken=getToken();
+  const sameSession=!!previousToken&&sameRenewedSession(parseToken(previousToken),parseToken(token),Date.now());
+  if(!sameSession)localStorage.setItem('smartduka:lastActivity',String(Date.now()));
   // Store refresh token as fallback for cross-origin cookie issues
   // This is less secure but necessary when cookies don't work
   if (refreshToken) {
     localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+  } else if(!sameSession) {
+    localStorage.removeItem(REFRESH_TOKEN_KEY);
   }
   
   // Store session metadata
@@ -61,6 +69,7 @@ export function storeToken(token: string, sessionId?: string, expiresIn?: number
     expiresAt: expiresIn ? Date.now() + (expiresIn * 1000) : undefined,
   };
   localStorage.setItem(SESSION_META_KEY, JSON.stringify(meta));
+  localStorage.setItem(TOKEN_KEY, token);
 }
 
 /** First-party route marker used by the Next.js proxy. The API continues
@@ -217,7 +226,7 @@ export function validateSessionIntegrity(): { valid: boolean; reason?: string } 
  */
 export function parseToken(token: string): any | null {
   try {
-    const payload = JSON.parse(atob(token.split('.')[1]));
+    const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')), c=>c.charCodeAt(0))));
     return payload;
   } catch {
     return null;
@@ -263,119 +272,66 @@ export function isTokenAboutToExpire(token: string): boolean {
   return expiryTime < 120; // Less than 2 minutes
 }
 
-// Track refresh attempts to prevent infinite loops
-let refreshAttempts = 0;
-let lastRefreshAttempt = 0;
-const MAX_REFRESH_ATTEMPTS = 3;
-const REFRESH_COOLDOWN_MS = 5000; // 5 seconds between refresh attempts
+// Single-flight refresh prevents multiple same-tab consumers from racing token rotation.
+// Web Locks serialize cooperating tabs; the server fences all refresh requests.
+let refreshAttempts=0;
+let lastRefreshAttempt=0;
+const REFRESH_COOLDOWN_MS=5000;
+let refreshInFlight:Promise<{accessToken:string;csrfToken:string}|null>|null=null;
 
-/**
- * Refresh the auth token using refresh token rotation
- * The refresh token is in httpOnly cookie - we don't need to send it manually
- */
-export async function refreshToken(): Promise<{ accessToken: string; csrfToken: string } | null> {
-  // Rate limiting to prevent refresh loops
-  const now = Date.now();
-  if (now - lastRefreshAttempt < REFRESH_COOLDOWN_MS) {
-    console.warn('[SecureSession] Refresh rate limited, waiting...');
-    return null;
+export function refreshToken():Promise<{accessToken:string;csrfToken:string}|null>{
+ if(refreshInFlight)return refreshInFlight;
+ const source=getToken();
+ if(!source||typeof window==='undefined'||navigator.onLine===false)return Promise.resolve(null);
+ const now=Date.now();
+ const cooldown=Math.min(60000,REFRESH_COOLDOWN_MS*Math.max(1,refreshAttempts));
+ if(now-lastRefreshAttempt<cooldown)return Promise.resolve(null);
+ lastRefreshAttempt=now;refreshAttempts=Math.min(12,refreshAttempts+1);
+ const run=async()=>{
+  const latest=getToken();
+  if(latest!==source){
+   // Reuse a renewal from another tab, never a different account/session.
+   return latest&&sameRenewedSession(parseToken(source),parseToken(latest),Date.now())
+    ? {accessToken:latest,csrfToken:getCsrfToken()||''}:null;
   }
-  
-  if (refreshAttempts >= MAX_REFRESH_ATTEMPTS) {
-    console.error('[SecureSession] Max refresh attempts reached, clearing session');
-    clearSession();
-    // Reset for next session
-    refreshAttempts = 0;
-    return null;
+  return performRefresh(source);
+ };
+ const task=navigator.locks
+  ? navigator.locks.request('smartduka-session-renewal',{signal:AbortSignal.timeout(18000)},run)
+  : run();
+ refreshInFlight=(async()=>await task)().catch(()=>null).finally(()=>{refreshInFlight=null;});
+ return refreshInFlight;
+}
+async function performRefresh(source:string):Promise<{accessToken:string;csrfToken:string}|null>{
+ try{
+  const csrfToken=getCsrfToken();
+  const fallback=localStorage.getItem(REFRESH_TOKEN_KEY);
+  const response=await fetch(`${config.apiUrl}/auth/refresh`,{
+   method:'POST',credentials:'include',signal:AbortSignal.timeout(12000),
+   headers:{'Content-Type':'application/json',...(csrfToken?{'X-CSRF-Token':csrfToken}:{}),...(fallback?{Authorization:`Bearer ${fallback}`}:{})},
+   body:JSON.stringify({deviceId:getDeviceId(),deviceFingerprint:getDeviceFingerprint(),refreshToken:fallback||undefined}),
+  });
+  // A logout, login, or another tab's token update must never be overwritten.
+  if(getToken()!==source)return null;
+  if(response.status===401){clearSession();resetRefreshAttempts();return null;}
+  // A concurrent request may have consumed the old credential. Do not
+  // erase the other tab's session merely because this request lost the race.
+  if(response.status===409)return null;
+  if(!response.ok)return null; // network/server/rate-limit failure is not revocation
+  const data=await response.json(), next=data.tokens?.accessToken;
+  if(getToken()!==source)return null;
+  if(typeof next!=='string'||!sameRenewedSession(parseToken(source),parseToken(next),Date.now())){
+   clearSession();return null;
   }
-  
-  lastRefreshAttempt = now;
-  refreshAttempts++;
-  
-  try {
-    const csrfToken = getCsrfToken();
-    
-    console.log(`[SecureSession] Attempting token refresh (attempt ${refreshAttempts}/${MAX_REFRESH_ATTEMPTS})...`);
-    
-    // Get fallback refresh token from localStorage (for cross-origin scenarios)
-    const fallbackRefreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
-    
-    const response = await fetch(`${config.apiUrl}/auth/refresh`, {
-      method: 'POST',
-      credentials: 'include', // Important: sends httpOnly cookies
-      headers: {
-        'Content-Type': 'application/json',
-        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
-        // Send refresh token in header as fallback
-        ...(fallbackRefreshToken ? { 'Authorization': `Bearer ${fallbackRefreshToken}` } : {}),
-      },
-      body: JSON.stringify({
-        deviceId: getDeviceId(),
-        deviceFingerprint: getDeviceFingerprint(),
-        // Also send in body as another fallback
-        refreshToken: fallbackRefreshToken || undefined,
-      }),
-    });
-    
-    if (response.ok) {
-      const data = await response.json();
-      if (data.tokens?.accessToken) {
-        console.log('[SecureSession] Token refresh successful');
-        
-        // Reset refresh attempts on success
-        refreshAttempts = 0;
-        
-        // Store new tokens - include new refresh token for rotation
-        storeToken(data.tokens.accessToken, data.tokens.sessionId, data.tokens.expiresIn, data.tokens.refreshToken);
-        if (data.tokens.csrfToken) {
-          storeCsrfToken(data.tokens.csrfToken);
-        }
-        
-        // Update refresh count
-        const meta = getSessionMeta();
-        if (meta) {
-          meta.refreshCount++;
-          meta.lastActivityAt = Date.now();
-          localStorage.setItem(SESSION_META_KEY, JSON.stringify(meta));
-        }
-        
-        return {
-          accessToken: data.tokens.accessToken,
-          csrfToken: data.tokens.csrfToken,
-        };
-      }
-    }
-    
-    // Log the error response for debugging
-    const errorText = await response.text().catch(() => 'Unknown error');
-    console.error('[SecureSession] Token refresh failed:', response.status, errorText);
-    
-    // Handle specific error cases
-    if (response.status === 401) {
-      // Check if it's a "No refresh token provided" error - this means cookies aren't being sent
-      // This happens in cross-origin setups where sameSite cookies are blocked
-      if (errorText.includes('No refresh token provided')) {
-        console.warn('[SecureSession] Refresh token cookie not sent - cross-origin cookie issue or session expired');
-        // Don't spam the console - this is expected when session has expired
-        // User will be redirected to login
-      }
-      
-      // Only clear session after max attempts to avoid premature logout
-      if (refreshAttempts >= MAX_REFRESH_ATTEMPTS) {
-        console.warn('[SecureSession] Refresh token invalid after max attempts, clearing session');
-        clearSession();
-        refreshAttempts = 0; // Reset for next session
-      }
-    }
-    // 403 = Forbidden (might be CSRF issue - don't clear, let user retry)
-    // 5xx = Server error (don't clear, let user retry)
-    
-    return null;
-  } catch (err) {
-    // Network errors - don't clear session, user might just be offline
-    console.error('[SecureSession] Failed to refresh token (network error):', err);
-    return null;
-  }
+  const previousMeta=getSessionMeta();
+  if(data.tokens.csrfToken)storeCsrfToken(data.tokens.csrfToken);
+  storeToken(next,data.tokens.sessionId,data.tokens.expiresIn,data.tokens.refreshToken);
+  syncWorkspaceRoutingCookie(next);
+  const meta=getSessionMeta();
+  if(meta&&previousMeta){meta.createdAt=previousMeta.createdAt;meta.lastActivityAt=previousMeta.lastActivityAt;meta.refreshCount=previousMeta.refreshCount+1;localStorage.setItem(SESSION_META_KEY,JSON.stringify(meta));}
+  resetRefreshAttempts();
+  return {accessToken:next,csrfToken:data.tokens.csrfToken};
+ }catch{return null;}
 }
 
 /**
@@ -403,6 +359,22 @@ export function clearSession(): void {
   // Clear client-side cookies (httpOnly cookies cleared by server on logout)
   document.cookie = 'smartduka_token=; path=/; max-age=0';
   document.cookie = 'smartduka_csrf=; path=/; max-age=0';
+}
+
+/** Local sign-out is immediate; online revocation uses the existing authenticated endpoint.
+ * A network failure is not proof of server revocation.
+ */
+export async function signOutCurrentSession():Promise<boolean>{
+ const source=getToken(), csrf=getCsrfToken();
+ clearSession();
+ if(!source||typeof window==='undefined')return false;
+ try{
+  const response=await fetch(`${config.apiUrl}/auth/logout`,{
+   method:'POST',credentials:'include',keepalive:true,signal:AbortSignal.timeout(5000),
+   headers:{Authorization:`Bearer ${source}`,...(csrf?{'X-CSRF-Token':csrf}:{})},
+  });
+  return response.ok;
+ }catch{return false;}
 }
 
 /**

@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException, Logger } from '@nestjs/common';
+import { Injectable, UnauthorizedException, ConflictException, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
@@ -9,6 +9,7 @@ import { RefreshToken, RefreshTokenDocument } from './schemas/refresh-token.sche
 import { PasswordResetToken, PasswordResetTokenDocument } from './schemas/password-reset-token.schema';
 import { Session, SessionDocument } from './schemas/session.schema';
 import { CsrfService } from './services/csrf.service';
+import {registerLockPilotAllowed} from './register-lock-pilot';
 
 export interface TokenPayload {
   sub: string;
@@ -97,6 +98,7 @@ export class TokenService {
       ipAddress?: string;
       clientType?: string;
     },
+    maximumExpiry?: Date,
   ): Promise<TokenPair> {
     const jti = this.generateJti();
     const sessionId = this.generateSecureToken(16);
@@ -113,6 +115,10 @@ export class TokenService {
     
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + this.REFRESH_TOKEN_EXPIRY_DAYS);
+    if(maximumExpiry){
+      if(!Number.isFinite(maximumExpiry.getTime())||maximumExpiry.getTime()<=Date.now())throw new UnauthorizedException('Session expired');
+      expiresAt.setTime(Math.min(expiresAt.getTime(),maximumExpiry.getTime()));
+    }
 
     // Store refresh token in database
     const storedRefreshToken = await this.refreshTokenModel.create({
@@ -154,7 +160,7 @@ export class TokenService {
       refreshToken,
       csrfToken,
       expiresIn: 15 * 60, // 15 minutes in seconds
-      refreshExpiresIn: this.REFRESH_TOKEN_EXPIRY_DAYS * 24 * 60 * 60,
+      refreshExpiresIn: Math.max(0,Math.floor((expiresAt.getTime()-Date.now())/1000)),
       sessionId,
     };
   }
@@ -170,102 +176,135 @@ export class TokenService {
       ipAddress?: string;
     },
   ): Promise<TokenPair> {
-    // Find refresh token by partial match
     const tokenPrefix = refreshToken.substring(0, 16);
     const storedToken = await this.refreshTokenModel.findOne({
       token: tokenPrefix,
-      isRevoked: false,
       expiresAt: { $gt: new Date() },
     });
-
-    if (!storedToken) {
+    if (!storedToken || !(await this.verifyTokenHash(refreshToken, storedToken.tokenHash))) {
+      // A prefix match alone is not evidence of theft and must not revoke another user's sessions.
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
-
-    // Verify full token hash
-    const isValid = await this.verifyTokenHash(refreshToken, storedToken.tokenHash);
-    if (!isValid) {
-      // Potential token theft - revoke all tokens for this user
-      await this.revokeAllUserTokens(storedToken.userId.toString(), 'Potential token theft detected');
-      throw new UnauthorizedException('Invalid refresh token');
-    }
-
-    // Check device fingerprint if provided
-    if (deviceInfo?.deviceFingerprint && storedToken.deviceFingerprint) {
-      if (deviceInfo.deviceFingerprint !== storedToken.deviceFingerprint) {
-        this.logger.warn(`Device fingerprint mismatch for user ${storedToken.userId}`);
-        // Don't fail, but log for security monitoring
+    if (storedToken.isRevoked) {
+      if (storedToken.revokedReason === 'Token rotation') {
+        throw new ConflictException('Refresh already consumed; use the current session token');
       }
+      throw new UnauthorizedException('Refresh token revoked');
     }
-
-    // Check rotation count to prevent infinite rotation attacks
+    const session = await this.sessionModel.findOne({
+      refreshTokenId: storedToken._id,
+      userId: storedToken.userId,
+      isActive: true,
+      registerLockedAt: { $exists: false },
+      expiresAt: { $gt: new Date() },
+    });
+    if (!session || String(session.shopId ?? '') !== String(storedToken.shopId ?? '')) {
+      throw new UnauthorizedException('Session not found or expired');
+    }
+    if (deviceInfo?.deviceFingerprint && storedToken.deviceFingerprint &&
+        deviceInfo.deviceFingerprint !== storedToken.deviceFingerprint) {
+      this.logger.warn('Refresh device fingerprint changed');
+    }
     if (storedToken.rotationCount >= this.MAX_REFRESH_ROTATIONS) {
-      this.logger.warn(`Max refresh rotations reached for user ${storedToken.userId}`);
-      await this.revokeAllUserTokens(storedToken.userId.toString(), 'Max refresh rotations exceeded');
+      await this.terminateSession(session.sessionId, 'Max refresh rotations exceeded');
       throw new UnauthorizedException('Session expired. Please log in again.');
     }
 
-    // Revoke old refresh token (token rotation)
-    storedToken.isRevoked = true;
-    storedToken.revokedAt = new Date();
-    storedToken.revokedReason = 'Token rotation';
-    await storedToken.save();
-
-    // Get user info from old token to create new payload
-    const session = await this.sessionModel.findOne({
-      refreshTokenId: storedToken._id,
-      isActive: true,
-    });
-
-    if (!session) {
-      throw new UnauthorizedException('Session not found');
+    // Single-consumer compare-and-set. Concurrent requests cannot both
+    // mint a usable replacement. Crashes fail closed, never resurrect a token.
+    const claimed = await this.refreshTokenModel.updateOne(
+      { _id: storedToken._id, isRevoked: false, expiresAt: { $gt: new Date() } },
+      { $set: { isRevoked: true, revokedAt: new Date(), revokedReason: 'Token rotation' } },
+    );
+    if (claimed.modifiedCount !== 1) {
+      throw new ConflictException('Refresh already consumed; use the current session token');
     }
 
-    // Decode the old access token to get payload (we need user info)
-    // For now, we'll need to fetch user from database
-    // This would be passed from the auth service in real implementation
-    
-    // Generate new token pair with rotation
     const newRefreshToken = this.generateSecureToken(64);
     const newRefreshTokenHash = await this.hashToken(newRefreshToken);
-    
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + this.REFRESH_TOKEN_EXPIRY_DAYS);
-
+    // Preserve the existing session expiration; renewal is not a lifetime extension.
+    const expiresAt = new Date(Math.min(session.expiresAt.getTime(), Date.now() + this.REFRESH_TOKEN_EXPIRY_DAYS * 86400000));
     const newStoredRefreshToken = await this.refreshTokenModel.create({
       userId: storedToken.userId,
       shopId: storedToken.shopId,
       token: newRefreshToken.substring(0, 16),
       tokenHash: newRefreshTokenHash,
       expiresAt,
-      deviceId: deviceInfo?.deviceId || storedToken.deviceId,
-      deviceFingerprint: deviceInfo?.deviceFingerprint || storedToken.deviceFingerprint,
+      deviceId: storedToken.deviceId || deviceInfo?.deviceId,
+      deviceFingerprint: storedToken.deviceFingerprint || deviceInfo?.deviceFingerprint,
       ipAddress: deviceInfo?.ipAddress,
       clientType: storedToken.clientType,
       rotationCount: storedToken.rotationCount + 1,
     });
+    try {
+      const advanced = await this.sessionModel.updateOne(
+        { _id: session._id, refreshTokenId: storedToken._id, isActive: true, registerLockedAt:{$exists:false}, expiresAt: { $gt: new Date() } },
+        { $set: { refreshTokenId: newStoredRefreshToken._id, lastActivityAt: new Date() } },
+      );
+      if (advanced.modifiedCount !== 1) throw new UnauthorizedException('Session ended during renewal');
+    } catch (err) {
+      await this.refreshTokenModel.updateOne(
+        { _id: newStoredRefreshToken._id },
+        { $set: { isRevoked: true, revokedAt: new Date(), revokedReason: 'Session renewal not confirmed' } },
+      ).catch(() => undefined);
+      throw err;
+    }
+    // Audit linkage is non-authoritative; the session pointer is the authority.
+    await this.refreshTokenModel.updateOne(
+      { _id: storedToken._id },
+      { $set: { replacedByToken: newStoredRefreshToken._id } },
+    ).catch(() => undefined);
 
-    // Update old token with replacement reference
-    storedToken.replacedByToken = newStoredRefreshToken._id as Types.ObjectId;
-    await storedToken.save();
-
-    // Update session
-    session.refreshTokenId = newStoredRefreshToken._id as Types.ObjectId;
-    session.lastActivityAt = new Date();
-    await session.save();
-
-    // Generate new CSRF token
-    const csrfToken = this.csrfService.generateToken();
-
-    // Return partial result - caller needs to provide user payload
     return {
-      accessToken: '', // Will be set by auth service
+      accessToken: '',
       refreshToken: newRefreshToken,
-      csrfToken,
+      csrfToken: this.csrfService.generateToken(),
+      // Preserve the auth module's existing 30-minute renewal JWT policy.
       expiresIn: 30 * 60,
-      refreshExpiresIn: this.REFRESH_TOKEN_EXPIRY_DAYS * 24 * 60 * 60,
+      refreshExpiresIn: Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000)),
       sessionId: session.sessionId,
     };
+  }
+
+  /** A lock is a server-side access denial, not a client overlay. */
+  async lockRegister(sessionId:string,userId:string,shopId:string){
+    if(!registerLockPilotAllowed(shopId))throw new UnauthorizedException('Register locking is not available');
+    if(!Types.ObjectId.isValid(userId)||!Types.ObjectId.isValid(shopId)||!sessionId)throw new UnauthorizedException('Session unavailable');
+    const now=new Date();
+    const session=await this.sessionModel.findOne({sessionId,userId:new Types.ObjectId(userId),shopId:new Types.ObjectId(shopId),isActive:true,registerLockedAt:{$exists:false},expiresAt:{$gt:now}});
+    if(!session)throw new UnauthorizedException('Session unavailable');
+    const ticket=this.generateSecureToken(32);
+    const lockHash=crypto.createHash('sha256').update(ticket).digest('hex');
+    const until=new Date(Math.min(session.expiresAt.getTime(),now.getTime()+8*60*60*1000));
+    const locked=await this.sessionModel.updateOne({_id:session._id,isActive:true,registerLockedAt:{$exists:false},expiresAt:{$gt:now}},{$set:{registerLockedAt:now,registerLockExpiresAt:until,registerLockHash:lockHash,registerUnlockAttempts:0}});
+    if(locked.modifiedCount!==1)throw new ConflictException('Register lock could not be confirmed');
+    return {ticket,expiresAt:until.toISOString()};
+  }
+
+  /** Count each attempt durably before validating the PIN. No plaintext ticket is stored. */
+  async reserveRegisterUnlock(ticket:string,shopId:string){
+    if(!registerLockPilotAllowed(shopId)||!Types.ObjectId.isValid(shopId)||typeof ticket!=='string'||!/^[a-f0-9]{64}$/.test(ticket))throw new UnauthorizedException('Register unlock unavailable');
+    const hash=crypto.createHash('sha256').update(ticket).digest('hex');
+    const now=new Date();
+    const session=await this.sessionModel.findOneAndUpdate({shopId:new Types.ObjectId(shopId),registerLockHash:hash,isActive:true,registerLockedAt:{$exists:true},registerLockExpiresAt:{$gt:now},expiresAt:{$gt:now},registerUnlockAttempts:{$lt:5}},{$inc:{registerUnlockAttempts:1}},{new:true});
+    if(!session)throw new UnauthorizedException('Register unlock unavailable. Sign in again.');
+    return {session,hash};
+  }
+
+  /** Old JWTs never become valid again: issue a replacement session, then
+   * consume the locked parent by CAS before returning any credentials. */
+  async finishRegisterUnlock(parent:SessionDocument,hash:string,payload:TokenPayload){
+    if(!registerLockPilotAllowed(payload.shopId)||payload.role!=='cashier'||payload.sub!==String(parent.userId)||payload.shopId!==String(parent.shopId))throw new UnauthorizedException('Register unlock unavailable');
+    const tokens=await this.generateTokenPair(payload,{clientType:'pos'},parent.expiresAt);
+    try{
+      const consumed=await this.sessionModel.updateOne({_id:parent._id,isActive:true,registerLockHash:hash,registerLockExpiresAt:{$gt:new Date()},expiresAt:{$gt:new Date()}},{$set:{isActive:false,terminatedAt:new Date(),terminatedReason:'Register unlocked into replacement session'},$unset:{registerLockHash:1}});
+      if(consumed.modifiedCount!==1)throw new UnauthorizedException('Register unlock no longer available');
+      if(!(await this.isSessionActive(tokens.sessionId)))throw new UnauthorizedException('Replacement session unavailable');
+      return tokens;
+    }catch(err){
+      await this.terminateSession(tokens.sessionId,'Register unlock not confirmed').catch(()=>undefined);
+      throw err;
+    }
   }
 
   /**
@@ -391,13 +430,12 @@ export class TokenService {
    * Terminate a specific session
    */
   async terminateSession(sessionId: string, reason?: string): Promise<void> {
-    const session = await this.sessionModel.findOne({ sessionId });
+    const session = await this.sessionModel.findOneAndUpdate(
+      { sessionId },
+      { $set: { isActive: false, terminatedAt: new Date(), terminatedReason: reason } },
+      { new: true },
+    );
     if (session) {
-      session.isActive = false;
-      session.terminatedAt = new Date();
-      session.terminatedReason = reason;
-      await session.save();
-
       // Revoke associated refresh token
       if (session.refreshTokenId) {
         await this.refreshTokenModel.updateOne(
@@ -415,6 +453,7 @@ export class TokenService {
     const session = await this.sessionModel.findOne({
       sessionId,
       isActive: true,
+      registerLockedAt:{$exists:false},
       expiresAt: { $gt: new Date() },
     });
     return !!session;
@@ -425,7 +464,7 @@ export class TokenService {
    */
   async getSessionById(sessionId: string): Promise<SessionDocument | null> {
     // sessionId here is the random `sessionId` field (hex string), not Mongo _id
-    return this.sessionModel.findOne({ sessionId, isActive: true }).exec();
+    return this.sessionModel.findOne({ sessionId, isActive: true, registerLockedAt:{$exists:false} }).exec();
   }
 
   async getAllActiveSessions(): Promise<SessionDocument[]> {

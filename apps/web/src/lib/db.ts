@@ -1,4 +1,5 @@
 import Dexie, { Table } from 'dexie';
+import {sameOutboxScope,validOutboxPayload,eligibleOutbox,canonicalCashProof,nextOutboxAttempt,type CashOutboxScope,type OutboxMeta} from './cash-outbox';
 
 export interface StoredProduct {
   _id: string;
@@ -15,6 +16,7 @@ export interface PendingOrder {
   id?: number;
   shopId: string; // Multi-tenancy: isolate orders by shop
   createdAt: number;
+  outbox?: OutboxMeta;
   payload: {
     items: Array<{
       productId: string;
@@ -29,6 +31,8 @@ export interface PendingOrder {
       method: string;
       amount: number;
       reference?: string;
+      amountTendered?:number;
+      change?:number;
     }>;
     status: 'pending' | 'completed' | 'void';
     isOffline: boolean;
@@ -37,6 +41,13 @@ export interface PendingOrder {
     cashierId?: string;
     cashierName?: string;
     idempotencyKey?: string;
+    expectedTotal?:number;
+    cashOutbox?:boolean;
+    cashOutboxBranchId?:string;
+    customerId?:string;
+    customerPhone?:string;
+    loyaltyPointsToRedeem?:number;
+    shiftId?:string;
   };
 }
 
@@ -71,6 +82,7 @@ class SmartDukaDB extends Dexie {
  * Delete the database completely - used for recovery from version errors
  */
 export async function deleteDatabase(): Promise<void> {
+  if(await db.pendingOrders.count()>0)throw Error('Unsynchronised sales must be preserved.');
   await Dexie.delete(DB_NAME);
 }
 
@@ -81,10 +93,9 @@ export const db = new SmartDukaDB();
 if (typeof window !== 'undefined') {
   db.open().catch(async (err) => {
     if (err?.name === 'VersionError') {
-      console.warn('Database version mismatch. Deleting old database for multi-tenancy security...');
-      await Dexie.delete(DB_NAME);
-      // Reload the page to get a fresh database
-      window.location.reload();
+      // Never destroy unsynchronised sales to resolve a schema mismatch.
+      // A compatible migration or recovery/export is required.
+      console.error('Offline database version mismatch. Local records preserved; offline checkout requires recovery.');
     } else {
       console.error('Failed to open database:', err);
     }
@@ -126,7 +137,7 @@ export async function addPendingOrder(shopId: string, order: Omit<PendingOrder, 
 export async function deletePendingOrder(shopId: string, orderId: number): Promise<void> {
   if (!shopId) throw new Error('shopId is required for multi-tenant isolation');
   const order = await db.pendingOrders.get(orderId);
-  if (order && order.shopId === shopId) {
+  if (order && order.shopId === shopId && !order.outbox) {
     await db.pendingOrders.delete(orderId);
   }
 }
@@ -146,7 +157,7 @@ export async function clearShopData(shopId: string): Promise<void> {
   if (!shopId) return;
   await Promise.all([
     db.products.where('shopId').equals(shopId).delete(),
-    db.pendingOrders.where('shopId').equals(shopId).delete(),
+    // Unsynchronised sales are never part of cache cleanup.
     db.metadata.where('shopId').equals(shopId).delete(),
   ]);
 }
@@ -157,7 +168,7 @@ export async function clearShopData(shopId: string): Promise<void> {
 export async function clearAllLocalData(): Promise<void> {
   await Promise.all([
     db.products.clear(),
-    db.pendingOrders.clear(),
+    // Unsynchronised sales are never part of cache cleanup.
     db.metadata.clear(),
   ]);
 }
@@ -180,4 +191,47 @@ export async function clearAllLocalData(): Promise<void> {
  */
 export async function clearSessionDataPreservingPendingOrders(): Promise<void> {
   await Promise.all([db.products.clear(), db.metadata.clear()]);
+}
+
+/** Initial persistence and claim are one IndexedDB transaction across tabs.
+ * No network call occurs until the immutable cash intent has been committed.
+ */
+export async function persistCashOutbox(scope:CashOutboxScope,payload:PendingOrder['payload']){
+ if(!validOutboxPayload(payload,scope))throw Error('Unsupported cash outbox payload');
+ return db.transaction('rw',db.pendingOrders,async()=>{
+  const rows=await db.pendingOrders.where('shopId').equals(scope.shopId).toArray();
+  if(rows.some(r=>r.payload?.idempotencyKey===payload.idempotencyKey))throw Error('Existing cash sale requires review');
+  const now=Date.now(),leaseToken=crypto.randomUUID();
+  const row:PendingOrder={shopId:scope.shopId,createdAt:now,payload,outbox:{version:1,userId:scope.userId,branchId:scope.branchId,state:'sending',attempts:1,nextAttemptAt:now,leaseToken,leaseUntil:now+120000}};
+  row.id=await db.pendingOrders.add(row);
+  return row;
+ });
+}
+export async function claimCashOutbox(scope:CashOutboxScope,id:number){
+ return db.transaction('rw',db.pendingOrders,async()=>{
+  const row=await db.pendingOrders.get(id);
+  const now=Date.now();
+  if(!row||!eligibleOutbox(row,scope,now)||row.outbox!.attempts>=12)return null;
+  const outbox:OutboxMeta={...row.outbox!,state:'sending',attempts:row.outbox!.attempts+1,leaseToken:crypto.randomUUID(),leaseUntil:now+120000};
+  await db.pendingOrders.update(id,{outbox});
+  return {...row,outbox};
+ });
+}
+export async function completeCashOutbox(scope:CashOutboxScope,claimed:PendingOrder,order:unknown){
+ return db.transaction('rw',db.pendingOrders,async()=>{
+  if(claimed.id==null)return false;
+  const row=await db.pendingOrders.get(claimed.id);
+  if(!row||!sameOutboxScope(row,scope)||!claimed.outbox?.leaseToken||row.outbox?.leaseToken!==claimed.outbox.leaseToken||!canonicalCashProof(row,scope,order))return false;
+  await db.pendingOrders.delete(claimed.id);
+  return true;
+ });
+}
+export async function releaseCashOutbox(scope:CashOutboxScope,claimed:PendingOrder,state:'queued'|'review',reason:string){
+ return db.transaction('rw',db.pendingOrders,async()=>{
+  if(claimed.id==null)return;
+  const row=await db.pendingOrders.get(claimed.id);
+  if(!row||!sameOutboxScope(row,scope)||!claimed.outbox?.leaseToken||row.outbox?.leaseToken!==claimed.outbox.leaseToken)return;
+  const {leaseToken,leaseUntil,...meta}=row.outbox!;
+  await db.pendingOrders.update(claimed.id,{outbox:{...meta,state:meta.attempts>=12?'review':state,reason:meta.attempts>=12?'Retry limit reached; review existing sale':reason,nextAttemptAt:nextOutboxAttempt(meta.attempts)}});
+ });
 }

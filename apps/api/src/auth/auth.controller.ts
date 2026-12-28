@@ -187,6 +187,29 @@ export class AuthController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Get('register-lock-availability')
+  async registerLockAvailability(@CurrentUser() user:any){
+    return this.authService.registerLockAvailability(user);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('register-lock')
+  @Throttle({default:{limit:5,ttl:60000}})
+  async lockRegister(@CurrentUser() user:any){
+    return this.authService.lockCashierRegister(user);
+  }
+
+  @Post('register-unlock')
+  @SkipCsrf()
+  @Throttle({default:{limit:10,ttl:60000}})
+  @UseGuards(PinRateLimitGuard)
+  async unlockRegister(@Body() body:{ticket:string;shopId:string;pin:string},@Req() req:any,@Res({passthrough:true}) res:Response){
+    const result=await this.authService.unlockCashierRegister(body.ticket,body.shopId,body.pin,req.ip||req.connection?.remoteAddress||'unknown');
+    this.cookieService.setAuthCookies(res,result.tokens.accessToken,result.tokens.refreshToken,result.tokens.csrfToken);
+    return result;
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Post('set-pin')
   async setPin(@Body() body: { pin: string }, @CurrentUser() user: any) {
     await this.authService.setPin(user.sub, body.pin);

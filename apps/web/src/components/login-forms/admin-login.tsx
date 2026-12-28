@@ -33,10 +33,10 @@ export function AdminLoginForm({
   const [password, setPassword] = useState('');
   // Use preferred shop if available and exists in shops list, otherwise first shop
   const [shopId, setShopId] = useState(() => {
-    if (preferredShopId && shops.some(s => s.id === preferredShopId)) {
+    if (preferredShopId && shops.some(s => s.id === preferredShopId && s.status !== 'suspended')) {
       return preferredShopId;
     }
-    return shops[0]?.id || '';
+    return '';
   });
   const [showPassword, setShowPassword] = useState(false);
 
@@ -47,7 +47,7 @@ export function AdminLoginForm({
     setValidationError('');
 
     // Validate shop selection
-    if (!shopId) {
+    if (!shopId || !shops.some(s => s.id === shopId && s.status !== 'suspended')) {
       setValidationError('Please select your shop before signing in. If you don\'t see your shop, it may not be registered yet.');
       return;
     }

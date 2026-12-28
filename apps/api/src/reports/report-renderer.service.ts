@@ -38,6 +38,8 @@ export interface ReportMetrics {
   averageOrderValue: number;
   paymentMethods: Array<{ method: string; amount: number }>;
   pochiReviewCount?:number;
+  cashOutboxReviewCount?:number;
+  cashReviewBacklog?:import('../financial/cash-outbox-review-facts').CashReviewSummary|null;
   topProducts: Array<{ productName: string; quantity: number; revenue: number }>;
   lowStock: Array<{ name: string; stock: number; reorderPoint: number }>;
   profitability?: { costOfGoodsSold: number | null; grossProfit: number | null; grossMargin: number | null; costedLines: number; totalLines: number; reason: string | null };

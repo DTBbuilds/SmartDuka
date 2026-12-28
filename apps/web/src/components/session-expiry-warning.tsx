@@ -45,12 +45,31 @@ export function SessionExpiryWarning() {
 
   // Handle session expiry
   useEffect(() => {
-    if (sessionState.isExpired && isAuthenticated) {
-      // Session expired - redirect to login
+    if (!sessionState.isExpired || !isAuthenticated || !token) return;
+    // Give the existing server-side session one bounded renewal attempt.
+    // Never restore an expired access token or bypass a real idle logout.
+    let cancelled=false;
+    const recover=async()=>{
+      const {refreshToken,getToken}=await import('@/lib/secure-session');
+      const {canResumeRetailSession}=await import('@/lib/retail-session-policy');
+      const {decodeWorkspaceClaims}=await import('@/lib/registration-handoff');
+      const claims=decodeWorkspaceClaims(token);
+      if(claims.role!=='super_admin'&&canResumeRetailSession(localStorage.getItem('smartduka:lastActivity'),Date.now())){
+        const result=await refreshToken();
+        if(cancelled)return;
+        if(result&&getToken()===result.accessToken){
+          window.dispatchEvent(new CustomEvent('token-refreshed',{detail:result}));
+          return;
+        }
+      }
+      if(cancelled|| (getToken()&&getToken()!==token))return;
+      // Keep the durable offline queue; logout clears the active workspace.
       logout();
       router.push('/login?expired=true');
-    }
-  }, [sessionState.isExpired, isAuthenticated, logout, router]);
+    };
+    void recover().catch(()=>{if(!cancelled)logout();});
+    return()=>{cancelled=true;};
+  }, [sessionState.isExpired, isAuthenticated, token, logout, router]);
 
   // Reset dismissed state when session state changes significantly
   useEffect(() => {

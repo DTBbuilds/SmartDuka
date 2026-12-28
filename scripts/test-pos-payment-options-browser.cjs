@@ -7,12 +7,13 @@ const shopId = '507f1f77bcf86cd799439011';
 const product = { _id: '507f1f77bcf86cd799439013', name: 'Fixture charger', price: 6450, stock: 9 };
 
 async function run(browser, fixture) {
-  const { currency, width, role = 'admin', configured = false, allowed = true, legacy = false, canary = false, pochiConfigured=false, pochiAvailable=false, pochiOnly=false } = fixture;
+  const { currency, width, role = 'admin', configured = false, allowed = true, legacy = false, canary = false, pochiConfigured=false, pochiAvailable=false, pochiOnly=false, cashContinuity=false } = fixture;
   const user = { sub: '507f1f77bcf86cd799439012', role, email: 'checkout-fixture@example.test', shopId, exp: Math.floor(Date.now()/1000)+3600 };
   const shop = { id: shopId, name: 'Fixture shop', status: 'active', currency };
   const token = 'fixture.' + Buffer.from(JSON.stringify(user)).toString('base64url') + '.fixture';
   const context = await browser.newContext({ viewport: {width,height:760}, serviceWorkers:'block' });
   const writes = [];
+  const cashAttempts=[];
   await context.addCookies([{name:'smartduka_token',value:token,url:origin}]);
   await context.addInitScript(({origin,user,shop,token}) => {
     if(location.origin !== origin) return;
@@ -24,10 +25,17 @@ async function run(browser, fixture) {
     const req=route.request(), url=new URL(req.url());
     if(url.origin === origin) return route.continue();
     if(url.origin !== api && url.origin !== 'http://localhost:5000') return route.abort();
-    const headers = {'access-control-allow-origin':origin,'access-control-allow-credentials':'true','access-control-allow-headers':'Authorization, Content-Type, X-CSRF-Token','access-control-allow-methods':'GET, OPTIONS'};
+    const headers = {'access-control-allow-origin':origin,'access-control-allow-credentials':'true','access-control-allow-headers':'Authorization, Content-Type, X-CSRF-Token','access-control-allow-methods':'GET, POST, OPTIONS'};
     const send = (json,status=200) => route.fulfill({status,json,headers});
     if(req.method()==='OPTIONS') return route.fulfill({status:204,headers});
     const p=url.pathname;
+    if(cashContinuity&&req.method()==='POST'&&p.endsWith('/sales/checkout')){
+      const body=req.postDataJSON();cashAttempts.push(body);
+      if(body.cashOutbox!==true||body.cashierId!==user.sub||body.cashOutboxBranchId!==''||body.payments?.length!==1||body.payments[0]?.method!=='cash'||body.expectedTotal!==product.price||!body.idempotencyKey)return send({message:'Unexpected cash intent'},400);
+      if(cashAttempts.length===1)return send({message:'Fixture connection interruption'},503);
+      if(JSON.stringify(body)!==JSON.stringify(cashAttempts[0]))return send({message:'Changed replay'},409);
+      return send({_id:'507f1f77bcf86cd799439015',orderNumber:'STK-CASH-ACCEPTANCE',shopId,userId:user.sub,idempotencyKey:body.idempotencyKey,status:'completed',paymentStatus:'paid',cashOutboxCompletion:'complete',total:body.expectedTotal,currency,items:body.items,payments:body.payments.map(p=>({...p,status:'completed'}))});
+    }
     if(req.method()!=='GET' && /\/(?:payments|sales|stripe|shop-settings)(?:\/|$)/.test(p)) {
       writes.push(p); return send({message:'unexpected fixture write'},403);
     }
@@ -38,6 +46,7 @@ async function run(browser, fixture) {
     if(p.endsWith('/shop-settings/'+shopId)) return send({tax:{enabled:false,rate:0},airtelMoneyTill:configured?'123456':'',pochiBusinessPhone:pochiConfigured?'+254700000001':''});
     if(p.endsWith('/sales/manual-pochi-availability')) return send({available:pochiAvailable});
     if(p.endsWith('/sales/manual-airtel-availability')) return send({available:true});
+    if(p.endsWith('/sales/cash-outbox-availability')) return send({available:cashContinuity});
     if(p.endsWith('/sales/checkout-capabilities')) return send({quoteIntegrity:true});
     if(p.endsWith('/payments/mpesa/config/status')) return send({isConfigured:configured,isEnabled:configured,isVerified:configured,...(legacy?{}:{initiationAllowed:allowed})});
     if(p.endsWith('/payments/mpesa/pause-status')) return send({paused:true,mode:canary?'canary':'paused'});
@@ -57,6 +66,38 @@ async function run(browser, fixture) {
     }
     const select=page.getByRole('dialog',{name:'Select Payment Method'});
     await select.waitFor();
+    if(cashContinuity){
+      await select.getByRole('button',{name:/Exact cash/}).click();
+      const confirm=page.getByRole('dialog',{name:'Confirm Payment'});
+      await confirm.getByRole('button',{name:/^Confirm/}).click();
+      // Read the actual IndexedDB outbox; no fixture writes local sale data.
+      const queue=()=>page.evaluate(()=>new Promise((resolve,reject)=>{
+        const open=indexedDB.open('SmartDukaPOS');
+        open.onerror=()=>reject(open.error);
+        open.onsuccess=()=>{
+          const db=open.result;
+          if(!db.objectStoreNames.contains('pendingOrders')){db.close();resolve([]);return;}
+          const tx=db.transaction('pendingOrders','readonly'),request=tx.objectStore('pendingOrders').getAll();
+          request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+          tx.oncomplete=()=>db.close();
+        };
+      }));
+      const deadline=Date.now()+15000;
+      let rows=[];
+      while(Date.now()<deadline){rows=await queue();if(rows.some(r=>r.outbox?.state==='queued'))break;await page.waitForTimeout(250);}
+      assert.equal(cashAttempts.length,1);
+      assert.equal(rows.length,1);assert.equal(rows[0].outbox.state,'queued');
+      assert.equal(rows[0].payload.idempotencyKey,cashAttempts[0].idempotencyKey);
+      await page.waitForTimeout(Math.max(0,rows[0].outbox.nextAttemptAt-Date.now())+500);
+      await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+      const end=Date.now()+15000;
+      while(Date.now()<end){if((await queue()).length===0)break;await page.waitForTimeout(250);}
+      assert.equal((await queue()).length,0);
+      assert.equal(cashAttempts.length,2);
+      assert.deepEqual(cashAttempts[1],cashAttempts[0]);
+      assert.deepEqual(writes,[]);
+      console.log('PASS durable cash retry with identical intent and confirmed queue removal');return;
+    }
     const mpesa=select.getByText('M-Pesa',{exact:true});
     const airtel=select.getByText('Airtel Money',{exact:true});
     const pochi=select.getByText('Pochi la Biashara',{exact:true});
@@ -135,5 +176,6 @@ async function run(browser, fixture) {
     await run(browser,{currency:'KES',width:390,pochiOnly:true,pochiConfigured:true});
     await run(browser,{currency:'KES',width:390,pochiOnly:true,pochiConfigured:true,pochiAvailable:true});
     await run(browser,{currency:'KES',width:1440,pochiOnly:true,pochiConfigured:true,pochiAvailable:true});
+    await run(browser,{currency:'KES',width:390,cashContinuity:true});
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

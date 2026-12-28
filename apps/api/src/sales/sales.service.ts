@@ -18,6 +18,7 @@ import { ActivityService } from '../activity/activity.service';
 import { validateManualAirtel } from './manual-airtel';
 import { POCHI_PAYMENT_METHOD } from '../shop-settings/pochi-configuration';
 import {assertPochiIntent,validateManualPochi} from './manual-pochi';
+import {assertCashOutboxIntent,assertCashOutboxReplay,cashOutboxPilotAllowed} from './cash-outbox';
 import {pochiPilotAllowed} from './pochi-pilot';
 import {completedPochiEvidence,isPochiOrder} from './pochi-report-evidence';
 import { PaymentTransactionService } from '../payments/services/payment-transaction.service';
@@ -104,6 +105,7 @@ export class SalesService {
   ): Promise<OrderDocument> {
     // Validate before loyalty redemption or other side effects.
     const pochiIntent=assertPochiIntent(dto);
+    const cashOutbox=assertCashOutboxIntent(dto,userId,branchId);
     // STEP 1: VALIDATE INPUT
     if (!dto.items || dto.items.length === 0) {
       throw new BadRequestException('Cart must contain at least one item');
@@ -123,6 +125,7 @@ export class SalesService {
       if (existing) {
         this.assertSameLogicalCheckout(existing, dto);
         this.assertPochiCompleted(existing);
+        assertCashOutboxReplay(existing,dto,userId,branchId);
         this.logger.log(
           `Duplicate checkout detected for key ${dto.idempotencyKey} - returning canonical order ${existing.orderNumber}`,
         );
@@ -130,6 +133,7 @@ export class SalesService {
       }
     }
 
+    if(cashOutbox&&!(await this.cashOutboxAvailable(shopId)))throw new ConflictException({code:'POS_CASH_OUTBOX_REVIEW',message:'Cash outbox is not available. Preserve the original record.'});
     if(pochiIntent&&!(await this.manualPochiAvailable(shopId)))throw new ConflictException({code:'POS_POCHI_NOT_READY',message:'Pochi recording is unavailable. Check existing payment evidence.'});
     const stockItems = new Map<string, { productId: string; name: string; quantity: number }>();
     for (const item of dto.items) {
@@ -357,7 +361,7 @@ export class SalesService {
     // canonical order first.)
     if (
       dto.expectedTotal !== undefined &&
-      Math.abs(round2(dto.expectedTotal) - finalTotal) > TENDER_TOLERANCE
+      (cashOutbox ? dto.expectedTotal !== finalTotal : Math.abs(round2(dto.expectedTotal) - finalTotal) > TENDER_TOLERANCE)
     ) {
       throw new ConflictException(
         { code: 'POS_QUOTE_CHANGED', message: `Checkout quote mismatch: the confirmed total was ${round2(dto.expectedTotal).toFixed(2)} but the current authoritative total is ${finalTotal.toFixed(2)}. The cart or pricing changed — restart the checkout.` },
@@ -505,12 +509,14 @@ export class SalesService {
           ? 'partial'
           : 'unpaid';
 
+    if(cashOutbox&&(paymentStatus!=='paid'||finalPayments.length!==1||finalPayments[0].method!=='cash'||finalPayments[0].amount!==finalTotal))throw new ConflictException({code:'POS_CASH_OUTBOX_REVIEW',message:'Cash tender could not be matched exactly to the authoritative sale.'});
+
     // ORDER STATUS AUTHORITY — server-derived lifecycle state.
     // A sale is born 'pending' only while an external payment awaits provider
     // confirmation; it is never born 'void' and never completed because the
     // client asked.
     const hasUnconfirmedExternal = finalPayments.some((p) => p.isExternal);
-    const orderStatus: 'pending' | 'completed' = (hasUnconfirmedExternal||!!pochiReceipt)
+    const orderStatus: 'pending' | 'completed' = (hasUnconfirmedExternal||!!pochiReceipt||cashOutbox)
       ? 'pending'
       : 'completed';
 
@@ -530,6 +536,7 @@ export class SalesService {
         airtelReceiptKey: airtelReceipt,
         pochiReceiptKey: pochiReceipt,
         pochiCompletion: pochiReceipt?'recording':undefined,
+        cashOutboxCompletion:cashOutbox?'recording':undefined,
         shiftId: shiftObjectId,
         items: authoritativeItems,
         subtotal,
@@ -566,6 +573,7 @@ export class SalesService {
         if (canonical) {
           this.assertSameLogicalCheckout(canonical, dto);
           this.assertPochiCompleted(canonical);
+          assertCashOutboxReplay(canonical,dto,userId,branchId);
           this.logger.log(
             `Concurrent duplicate checkout resolved for key ${dto.idempotencyKey} - returning canonical order ${canonical.orderNumber}`,
           );
@@ -702,6 +710,10 @@ export class SalesService {
       await order.save();
     }
 
+    if(cashOutbox&&stockReductionErrors.length){
+      await this.markCashOutboxReview(order,'stock_reconciliation_required');
+      throw new ConflictException({code:'POS_CASH_OUTBOX_REVIEW',message:'Cash sale preserved; stock reconciliation required.'});
+    }
     if(pochiReceipt&&stockReductionErrors.length){
       await this.markPochiReview(order,'stock_reconciliation_required');
       throw new ConflictException({code:'POS_POCHI_REVIEW',message:'Receipt saved; stock reconciliation required. Review existing order, do not record another sale.'});
@@ -742,6 +754,10 @@ export class SalesService {
           notes: payment.notes,
         });
       } catch (error: any) {
+        if(cashOutbox){
+          await this.markCashOutboxReview(order,'payment_projection_required');
+          throw new ConflictException({code:'POS_CASH_OUTBOX_REVIEW',message:'Cash sale preserved; payment reconciliation required.'});
+        }
         if(pochiReceipt){
           await this.markPochiReview(order,'payment_projection_required');
           throw new ConflictException({code:'POS_POCHI_REVIEW',message:'Receipt saved; payment record reconciliation required. Review existing order.'});
@@ -754,6 +770,11 @@ export class SalesService {
       }
     }
 
+    if(cashOutbox){
+      const result=await this.orderModel.updateOne({_id:order._id,shopId:new Types.ObjectId(shopId),cashOutboxCompletion:'recording',status:'pending'},{$set:{cashOutboxCompletion:'complete',status:'completed',cashOutboxCompletedAt:new Date()}});
+      if(result.modifiedCount!==1)throw new ConflictException({code:'POS_CASH_OUTBOX_REVIEW',message:'Cash sale completion unconfirmed. Preserve the original record.'});
+      order.cashOutboxCompletion='complete';order.status='completed';
+    }
     if(pochiReceipt){
       const result=await this.orderModel.updateOne({_id:order._id,shopId:new Types.ObjectId(shopId),pochiReceiptKey:pochiReceipt,pochiCompletion:'recording',status:'pending'},
         {$set:{pochiCompletion:'complete',status:'completed',pochiCompletedAt:new Date()}});
@@ -770,6 +791,19 @@ export class SalesService {
    * DUPLICATE-SUBMISSION PROTECTION HELPERS
    */
 
+  async cashOutboxAvailable(shopId:string):Promise<boolean>{
+    if(!cashOutboxPilotAllowed(shopId))return false;
+    try{
+      const shop=await this.shopModel.findById(new Types.ObjectId(shopId)).select('status').lean<{status?:string}|null>().exec();
+      if(shop?.status!=='active')return false;
+      const indexes=await this.orderModel.collection.listIndexes().toArray();
+      return indexes.some(i=>i.unique===true&&Object.keys(i.key??{}).length===2&&i.key?.shopId===1&&i.key?.idempotencyKey===1&&i.partialFilterExpression?.idempotencyKey?.$exists===true&&Object.keys(i.partialFilterExpression??{}).length===1);
+    }catch{return false;}
+  }
+  private async markCashOutboxReview(order:OrderDocument,reason:string){
+    await this.orderModel.updateOne({_id:order._id,shopId:order.shopId,cashOutboxCompletion:'recording'},{$set:{cashOutboxCompletion:'review',cashOutboxReviewReason:reason}});
+    this.cacheService.deletePattern('shop:'+String(order.shopId)+':orders:*');
+  }
   private assertPochiCompleted(order:OrderDocument){
     if(isPochiOrder(order)&&!completedPochiEvidence(order)){
       throw new ConflictException({code:'POS_POCHI_REVIEW',message:'Existing Pochi receipt requires reconciliation. Do not create another sale.'});
