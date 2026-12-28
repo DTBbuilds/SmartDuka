@@ -10,6 +10,8 @@ import {
   Logger,
   HttpCode,
   HttpStatus,
+  Header,
+  StreamableFile,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -127,8 +129,26 @@ export class ReportPreferencesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
   @Get('digest/:id')
+  @Header('Cache-Control','private, no-store')
   async digest(@CurrentUser() user: any, @Param('id') id: string) {
     return this.scheduler.shopDigest(user.shopId, id);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Get('archive')
+  @Header('Cache-Control','private, no-store')
+  async archive(@CurrentUser() user:any,@Query('frequency') frequency?:string,@Query('before') before?:string){
+    return this.scheduler.shopDigests(user.shopId,frequency,before);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Get('digest/:id/pdf')
+  @Header('Cache-Control','private, no-store')
+  async digestPdf(@CurrentUser() user:any,@Param('id') id:string){
+    const pdf=await this.scheduler.shopDigestPdf(user.shopId,id);
+    return new StreamableFile(pdf,{type:'application/pdf',disposition:'attachment; filename="smartduka-business-report.pdf"'});
   }
 
   // ==================== SUPER-ADMIN MONITORING SURFACE ====================
