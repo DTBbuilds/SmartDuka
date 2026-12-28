@@ -32,6 +32,7 @@ export interface TokenPair {
   refreshExpiresIn: number;
   sessionId: string;
   persistentPersonal?: boolean;
+  persistentPersonalRole?: 'admin'|'super_admin';
 }
 
 @Injectable()
@@ -103,7 +104,8 @@ export class TokenService {
     maximumExpiry?: Date,
     persistentPersonal = false,
   ): Promise<TokenPair> {
-    if (persistentPersonal && (process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED !== 'true' || payload.role !== 'admin' || !payload.shopId || !validPersonalDeviceId(deviceInfo?.deviceId) || maximumExpiry)) throw new UnauthorizedException('Personal session unavailable');
+    const persistentPersonalRole = payload.role === 'admin' && payload.shopId ? 'admin' : payload.role === 'super_admin' && !payload.shopId && process.env.PERSISTENT_SUPER_ADMIN_SESSIONS_ENABLED === 'true' ? 'super_admin' : undefined;
+    if (persistentPersonal && (process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED !== 'true' || !persistentPersonalRole || !validPersonalDeviceId(deviceInfo?.deviceId) || maximumExpiry)) throw new UnauthorizedException('Personal session unavailable');
     const jti = this.generateJti();
     const sessionId = this.generateSecureToken(16);
     
@@ -148,7 +150,7 @@ export class TokenService {
       refreshTokenId: storedRefreshToken._id,
       lastActivityAt: new Date(),
       expiresAt: sessionExpiry,
-      ...(persistentPersonal ? {persistentPersonal:true} : {}),
+      ...(persistentPersonal ? {persistentPersonal:true,persistentPersonalRole} : {}),
       deviceId: deviceInfo?.deviceId,
       deviceFingerprint: deviceInfo?.deviceFingerprint,
       userAgent: deviceInfo?.userAgent,
@@ -168,7 +170,7 @@ export class TokenService {
       expiresIn: 15 * 60, // 15 minutes in seconds
       refreshExpiresIn: Math.max(0,Math.floor((expiresAt.getTime()-Date.now())/1000)),
       sessionId,
-      ...(persistentPersonal ? {persistentPersonal:true} : {}),
+      ...(persistentPersonal ? {persistentPersonal:true,persistentPersonalRole} : {}),
     };
   }
 
@@ -212,6 +214,7 @@ export class TokenService {
       throw new UnauthorizedException('Session not found or expired');
     }
     if (session.persistentPersonal === true) {
+      if (session.persistentPersonalRole !== 'admin' && !(session.persistentPersonalRole === 'super_admin' && process.env.PERSISTENT_SUPER_ADMIN_SESSIONS_ENABLED === 'true')) throw new UnauthorizedException('Personal session unavailable');
       if (!personalRenewalAllowed({transportAllowed: deviceInfo?.transportAllowed === true && process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED === 'true', tokenSource:deviceInfo?.tokenSource, deviceId:deviceInfo?.deviceId, storedDeviceId:session.deviceId, expectedSessionId:deviceInfo?.expectedSessionId, storedSessionId:session.sessionId})) throw new UnauthorizedException('Personal session verification required');
     } else if (deviceInfo?.tokenSource === 'personal_cookie') { throw new UnauthorizedException('Personal session unavailable'); }
     if (deviceInfo?.deviceFingerprint && storedToken.deviceFingerprint &&
@@ -276,7 +279,7 @@ export class TokenService {
       expiresIn: 30 * 60,
       refreshExpiresIn: Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000)),
       sessionId: session.sessionId,
-      ...(session.persistentPersonal === true ? {persistentPersonal:true} : {}),
+      ...(session.persistentPersonal === true ? {persistentPersonal:true,persistentPersonalRole:session.persistentPersonalRole} : {}),
     };
   }
 
@@ -443,12 +446,13 @@ export class TokenService {
   /**
    * Terminate a specific session
    */
-  async terminateSession(sessionId: string, reason?: string): Promise<void> {
+  async terminateSession(sessionId: string, reason?: string, ownerId?: string): Promise<void> {
     const session = await this.sessionModel.findOneAndUpdate(
-      { sessionId },
+      { sessionId, ...(ownerId ? {userId:new Types.ObjectId(ownerId)} : {}) },
       { $set: { isActive: false, terminatedAt: new Date(), terminatedReason: reason } },
       { new: true },
     );
+    if (!session && ownerId) throw new UnauthorizedException('Session unavailable');
     if (session) {
       // Revoke associated refresh token
       if (session.refreshTokenId) {
@@ -480,7 +484,7 @@ export class TokenService {
       registerLockedAt:{$exists:false},
       expiresAt: { $gt: new Date() },
     });
-    return !!session && (session.persistentPersonal !== true || process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED === 'true');
+    return !!session && (session.persistentPersonal !== true || (process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED === 'true' && (session.persistentPersonalRole === 'admin' || (session.persistentPersonalRole === 'super_admin' && process.env.PERSISTENT_SUPER_ADMIN_SESSIONS_ENABLED === 'true'))));
   }
 
   /**
