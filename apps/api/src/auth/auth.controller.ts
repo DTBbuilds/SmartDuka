@@ -33,7 +33,7 @@ import { SkipSubscriptionCheck } from './guards/subscription-status.guard';
 import { CurrentUser } from './decorators/current-user.decorator';
 import { ConfigService } from '@nestjs/config';
 import { CookieService } from './services/cookie.service';
-import { personalTransportAllowed } from './persistent-session-policy';
+import { personalTransportAllowed, PERSONAL_REFRESH_COOKIE } from './persistent-session-policy';
 import { Throttle } from '@nestjs/throttler';
 import { Logger } from '@nestjs/common';
 
@@ -703,6 +703,17 @@ export class AuthController {
       message: 'Logged out from all devices',
       sessionsTerminated: count,
     };
+  }
+
+  /** Cookie-bound logout does not depend on an unexpired access JWT. */
+  @Post('personal-logout')
+  @Throttle({default:{limit:10,ttl:60000}})
+  @SkipCsrf()
+  async personalLogout(@Body() body:{deviceId?:string;personalSessionId?:string}, @Req() req:any,@Res({passthrough:true}) res:Response){
+    const transportAllowed=personalTransportAllowed({enabled:process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED,environment:process.env.NODE_ENV,hostname:req.hostname,origin:req.get('origin')});
+    await this.tokenService.revokePersonalSession(req.cookies?.[PERSONAL_REFRESH_COOKIE],body.deviceId,body.personalSessionId,transportAllowed);
+    this.cookieService.clearAuthCookies(res);
+    return {message:'Session terminated'};
   }
 
   /**
