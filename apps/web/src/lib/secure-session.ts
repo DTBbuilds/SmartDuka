@@ -12,7 +12,8 @@ import { getDeviceId, getDeviceFingerprint } from './device-memory';
  * - Access tokens are stored in httpOnly cookies (set by server) - NOT accessible by JS
  * - We also store in localStorage for client-side token expiry checks
  * - CSRF tokens are stored in regular cookies (readable by JS)
- * - Refresh tokens are httpOnly cookies only (never in localStorage)
+ * - Legacy cross-origin deployments also store a refresh-token fallback in localStorage.
+ *   Remove that fallback after same-site cookie-only authentication is verified.
  */
 
 const TOKEN_KEY = 'smartduka:token';
@@ -46,10 +47,15 @@ export function storeToken(token: string, sessionId?: string, expiresIn?: number
   // Publish the access token only after its refresh credential and metadata.
   // The storage event is used by other tabs to observe a coherent session.
   
+  const previousToken=getToken();
+  const sameSession=!!previousToken&&sameRenewedSession(parseToken(previousToken),parseToken(token),Date.now());
+  if(!sameSession)localStorage.setItem('smartduka:lastActivity',String(Date.now()));
   // Store refresh token as fallback for cross-origin cookie issues
   // This is less secure but necessary when cookies don't work
   if (refreshToken) {
     localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+  } else if(!sameSession) {
+    localStorage.removeItem(REFRESH_TOKEN_KEY);
   }
   
   // Store session metadata
