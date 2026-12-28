@@ -31,3 +31,7 @@ export function personalRenewalAllowed(input: {transportAllowed:boolean; tokenSo
 export function personalExpiry(now:number, absoluteExpiry:number): number {
   return Math.min(absoluteExpiry, now + PERSONAL_IDLE_DAYS * 86400000);
 }
+
+export function privilegedEnrollmentAllowed(input: {transportAllowed:boolean; optedIn:unknown; role:unknown; accountStatus:unknown; freshPasswordAndOtp:boolean; deviceId:unknown}): boolean {
+  return input.transportAllowed && input.optedIn === true && input.role === 'super_admin' && input.accountStatus === 'active' && input.freshPasswordAndOtp === true && validPersonalDeviceId(input.deviceId);
+}
