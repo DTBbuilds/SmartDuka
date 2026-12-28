@@ -81,10 +81,9 @@ export const db = new SmartDukaDB();
 if (typeof window !== 'undefined') {
   db.open().catch(async (err) => {
     if (err?.name === 'VersionError') {
-      console.warn('Database version mismatch. Deleting old database for multi-tenancy security...');
-      await Dexie.delete(DB_NAME);
-      // Reload the page to get a fresh database
-      window.location.reload();
+      // Never destroy unsynchronised sales to resolve a schema mismatch.
+      // A compatible migration or recovery/export is required.
+      console.error('Offline database version mismatch. Local records preserved; offline checkout requires recovery.');
     } else {
       console.error('Failed to open database:', err);
     }
