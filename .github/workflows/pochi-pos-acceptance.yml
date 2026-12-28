@@ -1,0 +1,53 @@
+name: Pochi POS browser acceptance
+on:
+  pull_request:
+    paths:
+      - 'apps/web/**'
+      - 'apps/api/src/sales/**'
+      - 'apps/api/src/shop-settings/**'
+      - 'apps/api/src/payments/**'
+      - 'scripts/test-pos-payment-options-browser.cjs'
+      - '.github/workflows/pochi-pos-acceptance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pochi-pos-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:5000
+      NEXT_PUBLIC_FRONTEND_URL: http://127.0.0.1:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v2
+        with:
+          version: 9.15.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @smartduka/web build
+      - name: Install isolated browser runner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pochi-browser" --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/pochi-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Run intercepted POS acceptance
+        run: |
+          pnpm --filter @smartduka/web exec next start --hostname 127.0.0.1 -p 3000 > "$RUNNER_TEMP/pochi-web.log" 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:3000/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3000/ >/dev/null
+          export NODE_PATH="$RUNNER_TEMP/pochi-browser/node_modules"
+          node scripts/test-pos-payment-options-browser.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pochi-pos-server-log
+          path: ${{ runner.temp }}/pochi-web.log
+          if-no-files-found: ignore
