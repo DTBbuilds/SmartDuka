@@ -17,7 +17,7 @@ import { CashierLoginForm } from '@/components/login-forms/cashier-login';
 import { LoginWorkspaceIntro } from '@/components/login-forms/login-workspace-intro';
 import { safeLoginRedirect } from '@/lib/safe-login-redirect';
 import { ThemeToggleOutline } from '@/components/theme-toggle';
-import { getPreferredShop, getRecentShops, getPreferredRole } from '@/lib/device-memory';
+import { getPreferredShop, getRecentShops, getPreferredRole, getDeviceId } from '@/lib/device-memory';
 
 export default function LoginPage() {
   // The initial render is stable across SSR/hydration; device role is restored after mount.
@@ -38,6 +38,10 @@ export default function LoginPage() {
   const [superAdminLoading, setSuperAdminLoading] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [loginSuccess, setLoginSuccess] = useState(false);
+  const [personalDevice,setPersonalDevice]=useState(false);
+  const [personalOtp,setPersonalOtp]=useState(false);
+  const [personalPassword,setPersonalPassword]=useState('');
+  const personalAvailable=process.env.NEXT_PUBLIC_PERSISTENT_PERSONAL_SESSIONS_ENABLED === 'true' && config.apiUrl === 'https://api.smartduka.org/api/v1';
   const [googleConfigured, setGoogleConfigured] = useState(false);
 
   // OTP verification state
@@ -262,6 +266,7 @@ export default function LoginPage() {
       setOtpError('Please enter the full 6-digit code');
       return;
     }
+    if(personalOtp && personalPassword.length<6){setOtpError('Confirm your password to enrol this personal device.');return;}
     setOtpLoading(true);
     setOtpError('');
     try {
@@ -269,7 +274,7 @@ export default function LoginPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ email: otpEmail, code }),
+        body: JSON.stringify({ email: otpEmail, code, ...(personalOtp?{personalDevice:true,deviceId:getDeviceId(),password:personalPassword}:{}) }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -289,7 +294,9 @@ export default function LoginPage() {
       }
       // Import and use secure session utilities
       const { storeToken, storeShop, storeUser, storeCsrfToken, resetRefreshAttempts } = await import('@/lib/secure-session');
-      const decoded = JSON.parse(atob(authToken.split('.')[1]));
+      const { decodeWorkspaceClaims } = await import('@/lib/registration-handoff');
+      const decoded = decodeWorkspaceClaims(authToken);
+      setPersonalPassword('');
       storeToken(authToken, tokens?.sessionId, tokens?.expiresIn, tokens?.refreshToken);
       storeShop(shopData);
       storeUser(userData);
@@ -340,7 +347,7 @@ export default function LoginPage() {
     setError('');
     setIsLoading(true);
     try {
-      await login(email, password, 'admin', shopId);
+      await login(email, password, 'admin', shopId, personalAvailable && personalDevice);
       const selectedShop = shops.find(s => s.id === shopId);
       if (selectedShop?.status === 'pending' || selectedShop?.demoMode) {
         enterDemoMode(selectedShop as any);
@@ -351,6 +358,8 @@ export default function LoginPage() {
     } catch (err: any) {
       // Handle email verification requirement
       if (err.requiresEmailVerification) {
+        setPersonalOtp(personalAvailable && personalDevice);
+        setPersonalPassword('');
         setOtpEmail(err.email);
         setOtpUserName(err.userName || '');
         setOtpShopName(err.shopName || '');
@@ -537,6 +546,14 @@ export default function LoginPage() {
                   </div>
                 )}
 
+                {personalOtp && (
+                  <div className="space-y-2 rounded-xl border border-border p-4">
+                    <p className="text-sm font-semibold">Keep me signed in on this personal device</p>
+                    <label htmlFor="personal-confirm-password" className="text-sm text-muted-foreground">Confirm your password once to enable secure session recovery.</label>
+                    <input id="personal-confirm-password" type="password" autoComplete="current-password" value={personalPassword} onChange={e=>setPersonalPassword(e.target.value)} className="min-h-11 w-full rounded-lg border border-border bg-background px-3 text-sm" />
+                    <button type="button" onClick={()=>{setPersonalOtp(false);setPersonalDevice(false);setPersonalPassword('');}} className="text-sm underline">Continue without remembering this device</button>
+                  </div>
+                )}
                 {/* Verify Button */}
                 <Button
                   onClick={handleVerifyLoginOtp}
@@ -655,6 +672,12 @@ export default function LoginPage() {
                 </div>
               </section>
 
+              {role === 'admin' && personalAvailable && (
+                <label className="flex items-start gap-3 rounded-xl border border-border p-3 text-sm">
+                  <input type="checkbox" checked={personalDevice} onChange={e=>setPersonalDevice(e.target.checked)} className="mt-1 h-4 w-4 accent-primary" />
+                  <span><span className="font-semibold">Keep me signed in</span><span className="block text-xs text-muted-foreground">Only select this on your own device. A one-time verification is required.</span></span>
+                </label>
+              )}
               {/* Login Forms */}
               {role === 'admin' ? (
                 <AdminLoginForm 
