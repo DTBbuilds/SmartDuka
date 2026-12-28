@@ -1,3 +1,5 @@
+import {CashOutboxReviewService} from './cash-outbox-review.service';
+import {StockAdjustment,StockAdjustmentSchema} from '../inventory/schemas/stock-adjustment.schema';
 import { Expense, ExpenseSchema } from './expense.schema';
 import { SupplierPurchaseReviewService } from './supplier-purchase-review.service';
 import { SupplierPurchaseReviewController } from './supplier-purchase-review.controller';
@@ -26,6 +28,7 @@ import { Shop, ShopSchema } from '../shops/schemas/shop.schema';
     MongooseModule.forFeature([
       { name: Reconciliation.name, schema: ReconciliationSchema },
       { name: 'Order', schema: OrderSchema },
+      {name:StockAdjustment.name,schema:StockAdjustmentSchema},
       { name: Shop.name, schema: ShopSchema },
       { name: Expense.name, schema: ExpenseSchema },
       { name: Invoice.name, schema: InvoiceSchema },
@@ -34,8 +37,8 @@ import { Shop, ShopSchema } from '../shops/schemas/shop.schema';
       { name: PaymentTransaction.name, schema: PaymentTransactionSchema },
     ]),
   ],
-  providers: [ReconciliationService, ExpenseService, CustomerBalancesService, SupplierPurchaseReviewService, CashbookService, ProfitEvidenceService],
+  providers: [ReconciliationService, ExpenseService, CustomerBalancesService, SupplierPurchaseReviewService, CashbookService, ProfitEvidenceService, CashOutboxReviewService],
   controllers: [ReconciliationController, ExpenseController, CustomerBalancesController, SupplierPurchaseReviewController, CashbookController, ProfitEvidenceController],
-  exports: [ReconciliationService, CustomerBalancesService, SupplierPurchaseReviewService, ProfitEvidenceService, CashbookService],
+  exports: [ReconciliationService, CustomerBalancesService, SupplierPurchaseReviewService, ProfitEvidenceService, CashbookService,CashOutboxReviewService],
 })
 export class FinancialModule {}
