@@ -39,6 +39,10 @@ export class ShopSettings extends Document {
   @Prop({ type: String })
   airtelMoneyTill?: string;
 
+  /** Merchant-declared Pochi destination, canonical Kenyan mobile format. Blank disables configuration. Not provider-verified. */
+  @Prop({ type: String, match: /^(?:\+254[17]\d{8})?$/ })
+  pochiBusinessPhone?: string;
+
   @Prop({ type: [String], default: [] })
   taxExemptProducts: string[];
 
