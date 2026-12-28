@@ -361,7 +361,7 @@ export class SalesService {
     // canonical order first.)
     if (
       dto.expectedTotal !== undefined &&
-      Math.abs(round2(dto.expectedTotal) - finalTotal) > TENDER_TOLERANCE
+      (cashOutbox ? dto.expectedTotal !== finalTotal : Math.abs(round2(dto.expectedTotal) - finalTotal) > TENDER_TOLERANCE)
     ) {
       throw new ConflictException(
         { code: 'POS_QUOTE_CHANGED', message: `Checkout quote mismatch: the confirmed total was ${round2(dto.expectedTotal).toFixed(2)} but the current authoritative total is ${finalTotal.toFixed(2)}. The cart or pricing changed — restart the checkout.` },
@@ -508,6 +508,8 @@ export class SalesService {
         : confirmedTotal > 0
           ? 'partial'
           : 'unpaid';
+
+    if(cashOutbox&&(paymentStatus!=='paid'||finalPayments.length!==1||finalPayments[0].method!=='cash'||finalPayments[0].amount!==finalTotal))throw new ConflictException({code:'POS_CASH_OUTBOX_REVIEW',message:'Cash tender could not be matched exactly to the authoritative sale.'});
 
     // ORDER STATUS AUTHORITY — server-derived lifecycle state.
     // A sale is born 'pending' only while an external payment awaits provider
