@@ -75,9 +75,9 @@ export class ReportSchedulerService implements OnModuleInit {
     @Optional() private readonly replenishment?: ReplenishmentReviewService,
     @Optional() private readonly profitEvidence?: ProfitEvidenceService,
     @Optional() private readonly cashbook?: CashbookService,
-    @Optional() private readonly cashOutboxReview?: CashOutboxReviewService,
     @Optional() private readonly digestInventory?: DigestInventoryService,
     @Optional() private readonly performance?: DigestPerformanceService,
+    @Optional() private readonly cashOutboxReview?: CashOutboxReviewService,
   ) {}
 
   async onModuleInit(): Promise<void> {
