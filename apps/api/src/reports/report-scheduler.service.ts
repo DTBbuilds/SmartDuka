@@ -14,7 +14,8 @@ import { EmailService } from '../notifications/email.service';
 import { Shop } from '../shops/schemas/shop.schema';
 import { OwnerEmailActionsService } from './owner-email-actions.service';
 import { ReplenishmentReviewService } from '../reorder/replenishment-review.service';
-import { NotFoundException } from '@nestjs/common';
+import { NotFoundException, BadRequestException } from '@nestjs/common';
+import { requireShopObjectId } from '../common/shop-record-scope';
 import { ProfitEvidenceService } from '../financial/profit-evidence.service';
 import { CashbookService } from '../financial/cashbook.service';
 import { digestFinancialEvidence } from './digest-financial-evidence';
@@ -122,11 +123,45 @@ export class ReportSchedulerService implements OnModuleInit {
     };
   }
 
+  private async activeArchiveShop(shopId:string){
+    const tenant=requireShopObjectId(shopId);
+    const active=await this.shopModel.findOne({_id:tenant,status:'active'}).select('_id').lean().exec();
+    if(!active)throw new NotFoundException('Report not found');
+    return tenant;
+  }
+
+  /** Bounded, read-only archive. Cursor is creation order, not a date filter. */
+  async shopDigests(shopId:string,frequency?:string,before?:string){
+    const tenant=await this.activeArchiveShop(shopId);
+    if(frequency!==undefined&&!['daily','weekly','monthly'].includes(frequency))throw new BadRequestException('Invalid report frequency');
+    if(before!==undefined&&!/^[a-f0-9]{24}$/i.test(before))throw new BadRequestException('Invalid report cursor');
+    const filter={shopId:tenant,status:{$in:['accepted','delivered']},'metricsSummary.digest.version':1,
+      ...(frequency?{frequency}:{}),...(before?{_id:{$lt:new Types.ObjectId(before)}}:{})};
+    const docs=await this.runModel.find(filter).select('frequency periodKey periodStart periodEnd timezone status metricsSummary.digest.periodLabel metricsSummary.digest.generatedAt metricsSummary.digest.currency metricsSummary.digest.billedRevenue metricsSummary.digest.orders metricsSummary.digest.profitability.grossProfit metricsSummary.digest.intelligence.actions.priority').sort({_id:-1}).limit(26).lean().exec();
+    const visible=docs.slice(0,25);
+    return {scope:'shop-digests',items:visible.map(r=>{
+      const d=r.metricsSummary?.digest;
+      return {id:String(r._id),frequency:r.frequency,periodKey:r.periodKey,periodStart:r.periodStart,periodEnd:r.periodEnd,timezone:r.timezone,status:r.status,
+        periodLabel:d?.periodLabel,generatedAt:d?.generatedAt,currency:d?.currency,billedRevenue:d?.billedRevenue,orders:d?.orders,grossProfit:d?.profitability?.grossProfit??null,
+        highPriority:Array.isArray(d?.intelligence?.actions)?d.intelligence.actions.filter((a:any)=>a.priority==='high').length:null};
+    }),nextCursor:docs.length>25?String(visible[visible.length-1]._id):null};
+  }
+
+  /** Re-render a saved snapshot, not today's live metrics. No send side effect. */
+  async shopDigestPdf(shopId:string,id:string){
+    const s=await this.shopDigest(shopId,id);
+    const metrics={...s.digest,frequency:s.frequency,periodStart:new Date(s.periodStart),periodEnd:new Date(s.periodEnd),timezone:s.timezone,generatedAt:new Date(s.digest.generatedAt),
+      dashboardUrl:(process.env.FRONTEND_URL||'https://www.smartduka.org')+'/admin/reports/digest/'+id,
+      preferencesUrl:(process.env.FRONTEND_URL||'https://www.smartduka.org')+'/settings?tab=reports'} as ReportMetrics;
+    return this.renderer.pdf(metrics);
+  }
+
   /** Read-only report snapshot. Never return recipient addresses or provider metadata. */
   async shopDigest(shopId: string, id: string) {
-    if (!Types.ObjectId.isValid(shopId) || !/^[a-f0-9]{24}$/i.test(id)) throw new NotFoundException('Report not found');
+    if (!/^[a-f0-9]{24}$/i.test(id)) throw new NotFoundException('Report not found');
+    const tenant=await this.activeArchiveShop(shopId);
     const run = await this.runModel.findOne({
-      _id: new Types.ObjectId(id), shopId: new Types.ObjectId(shopId),
+      _id: new Types.ObjectId(id), shopId: tenant,
       status: { $in: ['accepted', 'delivered'] }, 'metricsSummary.digest.version': 1,
     }).select('frequency periodKey periodStart periodEnd timezone metricsSummary').lean().exec();
     if (!run?.metricsSummary?.digest) throw new NotFoundException('Report not found');
