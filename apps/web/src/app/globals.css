@@ -181,5 +181,15 @@
   }
   html:has(.workspace-dock) { scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px)); }
   .workspace-with-dock #workspace-menu { bottom: var(--dock-space); }
+  /* POS owns one bounded catalogue scroller. Top navigation and bottom dock
+     are outside this height; the cart summary occupies a real flex row. */
+  .pos-register-viewport {
+    height: calc(100vh - var(--pos-top-space, 4rem) - var(--dock-space, 4rem));
+    height: calc(100dvh - var(--pos-top-space, 4rem) - var(--dock-space, 4rem));
+    min-height: 20rem;
+  }
+  .pos-register-viewport [data-pos-category-strip] {
+    -webkit-overflow-scrolling: touch;
+  }
 }
 @media print { .workspace-dock { display: none !important; } }
