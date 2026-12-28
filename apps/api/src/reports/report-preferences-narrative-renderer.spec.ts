@@ -196,7 +196,7 @@ describe('EMAIL-REPORTS-CORE1 preferences, narrative & renderer', () => {
       const narrative = new ReportNarrativeService();
       const insights = narrative.buildInsights({ ...base, orders: 0, billedRevenue: 0, topProducts: [] });
       expect(insights.some((i) => i.kind === 'fact' && /No completed sales/.test(i.text))).toBe(true);
-      expect(insights.some((i) => i.kind === 'suggestion' && /first checkout/.test(i.text))).toBe(true);
+      expect(insights.some((i) => i.kind === 'suggestion' && /whether the shop traded and whether transactions have been recorded/.test(i.text))).toBe(true);
       expect(insights.some((i) => /Keep up the great work/.test(i.text))).toBe(false);
     });
 
