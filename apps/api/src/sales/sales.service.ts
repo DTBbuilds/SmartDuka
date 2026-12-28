@@ -1156,7 +1156,7 @@ export class SalesService {
       ...(branchId ? { branchId: new Types.ObjectId(branchId) } : {}),
       createdAt: { $gte: start, $lt: end, $lte: asOf },
       status: { $in: ['pending', 'completed'] }, transactionType: 'sale', deletedAt: null,
-    }).select('status total currency payments refunds').limit(5001).lean().exec();
+    }).select('status total currency payments refunds paymentStatus pochiReceiptKey pochiCompletion').limit(5001).lean().exec();
     if (orders.length > 5000) throw new ServiceUnavailableException('Daily summary exceeds supported snapshot size');
     return { date: localYmd(asOf, timezone), timezone, asOf: asOf.toISOString(), branchId: branchId ?? null, ...ownerDailyFacts(orders, shop.currency) };
   }
