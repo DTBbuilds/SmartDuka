@@ -170,8 +170,8 @@ export class SalesController {
    */
   @UseGuards(JwtAuthGuard)
   @Get('manual-pochi-availability')
-  async manualPochiAvailability(){
-    return {available:await this.salesService.manualPochiAvailable()};
+  async manualPochiAvailability(@CurrentUser() user:any){
+    return {available:await this.salesService.manualPochiAvailable(user?.shopId)};
   }
 
   @UseGuards(JwtAuthGuard)
