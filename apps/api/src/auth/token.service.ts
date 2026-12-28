@@ -10,6 +10,7 @@ import { PasswordResetToken, PasswordResetTokenDocument } from './schemas/passwo
 import { Session, SessionDocument } from './schemas/session.schema';
 import { CsrfService } from './services/csrf.service';
 import {registerLockPilotAllowed} from './register-lock-pilot';
+import { PERSONAL_SESSION_DAYS, PERSONAL_MAX_ROTATIONS, personalExpiry, personalRenewalAllowed, validPersonalDeviceId } from './persistent-session-policy';
 
 export interface TokenPayload {
   sub: string;
@@ -30,6 +31,7 @@ export interface TokenPair {
   expiresIn: number;
   refreshExpiresIn: number;
   sessionId: string;
+  persistentPersonal?: boolean;
 }
 
 @Injectable()
@@ -99,13 +101,15 @@ export class TokenService {
       clientType?: string;
     },
     maximumExpiry?: Date,
+    persistentPersonal = false,
   ): Promise<TokenPair> {
+    if (persistentPersonal && (process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED !== 'true' || payload.role !== 'admin' || !payload.shopId || !validPersonalDeviceId(deviceInfo?.deviceId) || maximumExpiry)) throw new UnauthorizedException('Personal session unavailable');
     const jti = this.generateJti();
     const sessionId = this.generateSecureToken(16);
     
     // Generate access token with short expiry
     const accessToken = this.jwtService.sign(
-      { ...payload, jti, sessionId },
+      { ...payload, jti, sessionId, ...(persistentPersonal ? {persistentPersonal:true} : {}) },
       { expiresIn: this.ACCESS_TOKEN_EXPIRY },
     );
 
@@ -120,6 +124,7 @@ export class TokenService {
       expiresAt.setTime(Math.min(expiresAt.getTime(),maximumExpiry.getTime()));
     }
 
+    const sessionExpiry = persistentPersonal ? new Date(Date.now() + PERSONAL_SESSION_DAYS * 86400000) : expiresAt;
     // Store refresh token in database
     const storedRefreshToken = await this.refreshTokenModel.create({
       userId: new Types.ObjectId(payload.sub),
@@ -142,7 +147,8 @@ export class TokenService {
       accessTokenJti: jti,
       refreshTokenId: storedRefreshToken._id,
       lastActivityAt: new Date(),
-      expiresAt,
+      expiresAt: sessionExpiry,
+      ...(persistentPersonal ? {persistentPersonal:true} : {}),
       deviceId: deviceInfo?.deviceId,
       deviceFingerprint: deviceInfo?.deviceFingerprint,
       userAgent: deviceInfo?.userAgent,
@@ -162,6 +168,7 @@ export class TokenService {
       expiresIn: 15 * 60, // 15 minutes in seconds
       refreshExpiresIn: Math.max(0,Math.floor((expiresAt.getTime()-Date.now())/1000)),
       sessionId,
+      ...(persistentPersonal ? {persistentPersonal:true} : {}),
     };
   }
 
@@ -174,6 +181,9 @@ export class TokenService {
       deviceId?: string;
       deviceFingerprint?: string;
       ipAddress?: string;
+      transportAllowed?: boolean;
+      tokenSource?: string;
+      expectedSessionId?: string;
     },
   ): Promise<TokenPair> {
     const tokenPrefix = refreshToken.substring(0, 16);
@@ -201,11 +211,14 @@ export class TokenService {
     if (!session || String(session.shopId ?? '') !== String(storedToken.shopId ?? '')) {
       throw new UnauthorizedException('Session not found or expired');
     }
+    if (session.persistentPersonal === true) {
+      if (!personalRenewalAllowed({transportAllowed: deviceInfo?.transportAllowed === true && process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED === 'true', tokenSource:deviceInfo?.tokenSource, deviceId:deviceInfo?.deviceId, storedDeviceId:session.deviceId, expectedSessionId:deviceInfo?.expectedSessionId, storedSessionId:session.sessionId})) throw new UnauthorizedException('Personal session verification required');
+    } else if (deviceInfo?.tokenSource === 'personal_cookie') { throw new UnauthorizedException('Personal session unavailable'); }
     if (deviceInfo?.deviceFingerprint && storedToken.deviceFingerprint &&
         deviceInfo.deviceFingerprint !== storedToken.deviceFingerprint) {
       this.logger.warn('Refresh device fingerprint changed');
     }
-    if (storedToken.rotationCount >= this.MAX_REFRESH_ROTATIONS) {
+    if (storedToken.rotationCount >= (session.persistentPersonal === true ? PERSONAL_MAX_ROTATIONS : this.MAX_REFRESH_ROTATIONS)) {
       await this.terminateSession(session.sessionId, 'Max refresh rotations exceeded');
       throw new UnauthorizedException('Session expired. Please log in again.');
     }
@@ -223,7 +236,7 @@ export class TokenService {
     const newRefreshToken = this.generateSecureToken(64);
     const newRefreshTokenHash = await this.hashToken(newRefreshToken);
     // Preserve the existing session expiration; renewal is not a lifetime extension.
-    const expiresAt = new Date(Math.min(session.expiresAt.getTime(), Date.now() + this.REFRESH_TOKEN_EXPIRY_DAYS * 86400000));
+    const expiresAt = new Date(session.persistentPersonal === true ? personalExpiry(Date.now(),session.expiresAt.getTime()) : Math.min(session.expiresAt.getTime(), Date.now() + this.REFRESH_TOKEN_EXPIRY_DAYS * 86400000));
     const newStoredRefreshToken = await this.refreshTokenModel.create({
       userId: storedToken.userId,
       shopId: storedToken.shopId,
@@ -263,6 +276,7 @@ export class TokenService {
       expiresIn: 30 * 60,
       refreshExpiresIn: Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000)),
       sessionId: session.sessionId,
+      ...(session.persistentPersonal === true ? {persistentPersonal:true} : {}),
     };
   }
 
@@ -456,7 +470,7 @@ export class TokenService {
       registerLockedAt:{$exists:false},
       expiresAt: { $gt: new Date() },
     });
-    return !!session;
+    return !!session && (session.persistentPersonal !== true || process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED === 'true');
   }
 
   /**
