@@ -41,7 +41,7 @@ type AuthContextType = {
   isAuthenticated: boolean;
   isDemoMode: boolean;
   isShopPending: boolean;
-  login: (email: string, password: string, role?: 'admin' | 'cashier' | 'super_admin', shopId?: string) => Promise<void>;
+  login: (email: string, password: string, role?: 'admin' | 'cashier' | 'super_admin', shopId?: string, personalDevice?: boolean) => Promise<void>;
   loginWithPin: (pin: string, shopId: string) => Promise<void>;
   loginWithGoogle: () => void;
   registerShopWithGoogle: (onboardingProof: string, shopData: any) => Promise<RegistrationDestination>;
@@ -271,7 +271,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return()=>window.removeEventListener('storage',safe);
   },[token]);
 
-  const login = async (email: string, password: string, role?: 'admin' | 'cashier' | 'super_admin', shopId?: string) => {
+  const login = async (email: string, password: string, role?: 'admin' | 'cashier' | 'super_admin', shopId?: string, personalDevice?: boolean) => {
     const res = await fetch(`${config.apiUrl}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -282,6 +282,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         role,
         shopId,
         deviceId: getDeviceId(),
+        ...(personalDevice === true ? {personalDevice:true} : {}),
       }),
     });
     const text = await res.text();
