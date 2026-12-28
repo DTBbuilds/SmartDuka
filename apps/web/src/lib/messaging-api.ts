@@ -7,6 +7,7 @@ export interface Conversation {
   _id: string;
   shopId: string;
   adminUserId?: string;
+  requesterRole?: 'admin'|'cashier';
   superAdminId?: string;
   subject: string;
   type: 'support' | 'inquiry' | 'billing' | 'technical' | 'general';
@@ -25,7 +26,7 @@ export interface Message {
   _id: string;
   conversationId: string;
   senderId: string;
-  senderType: 'admin' | 'super_admin' | 'system';
+  senderType: 'admin' | 'cashier' | 'super_admin' | 'system';
   senderName?: string;
   content: string;
   status: 'sent' | 'delivered' | 'read';
@@ -228,6 +229,7 @@ export async function getSuperAdminUnreadCount(token: string): Promise<{ unreadC
 export interface SupportEmailHealth {
   enabled: boolean;
   recipientConfigured: boolean;
+  dispatchStartConfigured?: boolean;
   providerReady: boolean;
   counts: Record<string, number>;
   asOf: string;

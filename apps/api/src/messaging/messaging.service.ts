@@ -12,17 +12,31 @@ export class MessagingService {
     @InjectModel(Message.name) private messageModel: Model<MessageDocument>,
   ) {}
 
-  // Create a new conversation (shop admin initiates)
+  private shopScope(shopId:string,userId:string,role:'admin'|'cashier'){
+    if(!Types.ObjectId.isValid(shopId)||!Types.ObjectId.isValid(userId))throw new ForbiddenException('Shop account required');
+    const scope={shopId:new Types.ObjectId(shopId)};
+    return role==='cashier'?{...scope,requesterRole:'cashier',adminUserId:new Types.ObjectId(userId)}:{...scope,requesterRole:{$ne:'cashier'}};
+  }
+
+  private assertThreadAccess(conversation:ConversationDocument,userId:string,role:'admin'|'cashier'|'super_admin',shopId?:string){
+    if(role==='super_admin')return;
+    if(!shopId||String(conversation.shopId)!==shopId||
+       (role==='cashier'?(conversation.requesterRole!=='cashier'||String(conversation.adminUserId)!==userId):conversation.requesterRole==='cashier'))throw new ForbiddenException('Access denied to this conversation');
+  }
+
+  // Create a new conversation (shop account initiates)
   async createConversation(
     shopId: string,
     userId: string,
     dto: CreateConversationDto,
+    requesterRole:'admin'|'cashier'='admin',
   ): Promise<ConversationDocument> {
     if (!Types.ObjectId.isValid(shopId) || !Types.ObjectId.isValid(userId)) throw new ForbiddenException('Shop account required');
     if (!dto.subject?.trim() || !dto.initialMessage?.trim()) throw new BadRequestException('Subject and message required');
     const conversation = new this.conversationModel({
       shopId: new Types.ObjectId(shopId),
       adminUserId: new Types.ObjectId(userId),
+      requesterRole,
       subject: dto.subject,
       type: dto.type || 'general',
       priority: dto.priority || 'normal',
@@ -34,7 +48,7 @@ export class MessagingService {
 
     // If there's an initial message, create it
     if (dto.initialMessage) {
-      await this.sendMessage(shopId, userId, 'admin', {
+      await this.sendMessage(shopId, userId, requesterRole, {
         conversationId: (saved._id as any).toString(),
         content: dto.initialMessage,
       });
@@ -47,7 +61,7 @@ export class MessagingService {
   async sendMessage(
     shopId: string,
     senderId: string,
-    senderType: 'admin' | 'super_admin',
+    senderType: 'admin' | 'cashier' | 'super_admin',
     dto: SendMessageDto,
   ): Promise<MessageDocument> {
     if (!Types.ObjectId.isValid(dto.conversationId) || !Types.ObjectId.isValid(senderId)) throw new BadRequestException('Invalid message identity');
@@ -58,9 +72,7 @@ export class MessagingService {
     }
 
     // Verify access
-    if (senderType === 'admin' && conversation.shopId.toString() !== shopId) {
-      throw new ForbiddenException('Access denied to this conversation');
-    }
+    this.assertThreadAccess(conversation,senderId,senderType,shopId);
 
     if (conversation.status === 'closed') throw new BadRequestException('This ticket is closed');
     const message = new this.messageModel({
@@ -71,6 +83,7 @@ export class MessagingService {
       attachments: dto.attachments || [],
       status: 'sent',
       supportEmailState: 'queued',
+      supportEmailVersion:2,
     });
 
     const saved = await message.save();
@@ -80,11 +93,11 @@ export class MessagingService {
       lastMessageId: saved._id,
       lastMessageAt: new Date(),
       lastMessagePreview: dto.content.substring(0, 100),
-      status: senderType === 'admin' && ['resolved', 'pending'].includes(conversation.status) ? 'open' : conversation.status,
+      status: senderType !== 'super_admin' && ['resolved', 'pending'].includes(conversation.status) ? 'open' : conversation.status,
     };
 
     // Increment unread count for the other party
-    if (senderType === 'admin') {
+    if (senderType !== 'super_admin') {
       updateData.$inc = { unreadCountSuperAdmin: 1 };
     } else {
       updateData.$inc = { unreadCountAdmin: 1 };
@@ -99,11 +112,14 @@ export class MessagingService {
   async getAdminConversations(
     shopId: string,
     options: { status?: string; page?: number; limit?: number } = {},
+    userId?:string,
+    role:'admin'|'cashier'='admin',
   ) {
     const { status } = options;
     const page = Math.max(1, Math.min(10000, Number.isSafeInteger(options.page) ? options.page! : 1));
     const limit = Math.max(1, Math.min(100, Number.isSafeInteger(options.limit) ? options.limit! : 20));
-    const query: any = { shopId: new Types.ObjectId(shopId) };
+    if(!Types.ObjectId.isValid(shopId))throw new ForbiddenException('Shop account required');
+    const query: any = role==='cashier'?this.shopScope(shopId,userId??'',role):{shopId:new Types.ObjectId(shopId),requesterRole:{$ne:'cashier'}};
     if (status) query.status = status;
 
     const [conversations, total] = await Promise.all([
@@ -147,7 +163,7 @@ export class MessagingService {
   async getMessages(
     conversationId: string,
     userId: string,
-    userType: 'admin' | 'super_admin',
+    userType: 'admin' | 'cashier' | 'super_admin',
     shopId?: string,
     options: { page?: number; limit?: number } = {},
   ) {
@@ -160,9 +176,7 @@ export class MessagingService {
     }
 
     // Verify access
-    if (userType === 'admin' && (!shopId || conversation.shopId.toString() !== shopId)) {
-      throw new ForbiddenException('Access denied');
-    }
+    this.assertThreadAccess(conversation,userId,userType,shopId);
 
     const [messages, total] = await Promise.all([
       this.messageModel
@@ -191,7 +205,7 @@ export class MessagingService {
   async markAsRead(
     conversationId: string,
     userId: string,
-    userType: 'admin' | 'super_admin',
+    userType: 'admin' | 'cashier' | 'super_admin',
     shopId?: string,
   ) {
     const conversation = await this.conversationModel.findById(conversationId);
@@ -199,9 +213,9 @@ export class MessagingService {
       throw new NotFoundException('Conversation not found');
     }
 
-    if (userType === 'admin' && (!shopId || conversation.shopId.toString() !== shopId)) throw new ForbiddenException('Access denied');
+    this.assertThreadAccess(conversation,userId,userType,shopId);
     // Mark all unread messages from the other party as read
-    const otherSenderType = userType === 'admin' ? 'super_admin' : 'admin';
+    const otherSenderType = userType === 'super_admin' ? {$in:['admin','cashier']} : 'super_admin';
     await this.messageModel.updateMany(
       {
         conversationId: new Types.ObjectId(conversationId),
@@ -216,7 +230,7 @@ export class MessagingService {
     );
 
     // Reset unread count
-    const updateField = userType === 'admin' ? 'unreadCountAdmin' : 'unreadCountSuperAdmin';
+    const updateField = userType !== 'super_admin' ? 'unreadCountAdmin' : 'unreadCountSuperAdmin';
     // Do not erase a newer message's unread count if it arrived during this read.
     await this.conversationModel.updateOne({ _id: conversation._id, lastMessageId: conversation.lastMessageId ?? null }, { $set: { [updateField]: 0 } });
 
@@ -252,11 +266,11 @@ export class MessagingService {
   }
 
   // Get unread counts
-  async getUnreadCount(userId: string, userType: 'admin' | 'super_admin', shopId?: string) {
-    if (userType === 'admin' && !shopId) throw new ForbiddenException('Shop account required');
-    if (userType === 'admin' && shopId) {
+  async getUnreadCount(userId: string, userType: 'admin' | 'cashier' | 'super_admin', shopId?: string) {
+    if (userType !== 'super_admin' && !shopId) throw new ForbiddenException('Shop account required');
+    if (userType !== 'super_admin' && shopId) {
       const result = await this.conversationModel.aggregate([
-        { $match: { shopId: new Types.ObjectId(shopId) } },
+        { $match: this.shopScope(shopId,userId,userType) },
         { $group: { _id: null, total: { $sum: '$unreadCountAdmin' } } },
       ]);
       return { unreadCount: result[0]?.total || 0 };

@@ -1,0 +1,7 @@
+# SD-SUPPORT-003 — two-way support notification acceptance
+
+- New support messages from a shop admin or cashier wake the durable email worker after persistence; a 30-second scheduled scan recovers missed wakeups. Delivery is asynchronous and not guaranteed to be instant.
+- Staff replies target only the original active verified account, scoped to the original shop and role. Cashier conversations are private to that cashier and platform support; legacy shop admin conversations preserve their existing shop scope.
+- Notifications contain a sign-in link, not the message body. Email replies themselves are not ingested.
+- Before enabling production verify exact-head CI, signed HTTP tests, browser tests, provider identity, authorised operations mailbox and provider webhook evidence. Configure SUPPORT_EMAIL_ENABLED=true, SUPER_ADMIN_NOTIFICATION_EMAIL=<verified authorised operations mailbox>, SUPPORT_EMAIL_START_AT=<UTC activation timestamp>. Do not guess the mailbox, retrieve secrets, or activate until the release is accepted. Old unversioned or pre-activation intents remain held; review separately rather than bulk send.
+- Test both directions with controlled accounts and confirm provider delivery evidence; accepted does not mean delivered. No blind replay of ambiguous attempts. Cashiers without verified email still use in-app replies. Existing non-atomic message/summary persistence and request retry idempotency remain follow-up work.

@@ -3,7 +3,7 @@ import { Document, Types } from 'mongoose';
 
 export type MessageDocument = Message & Document;
 
-export type MessageSenderType = 'admin' | 'super_admin' | 'system';
+export type MessageSenderType = 'admin' | 'cashier' | 'super_admin' | 'system';
 export type MessageStatus = 'sent' | 'delivered' | 'read';
 
 @Schema({ timestamps: true })
@@ -26,6 +26,10 @@ export class Message {
   // Durable transactional notification intent; existing messages are not replayed.
   @Prop({ enum: ['queued', 'sending', 'accepted', 'delivered', 'failed', 'unconfirmed'], index: true })
   supportEmailState?: string;
+
+  // Only new versioned intents are eligible for dispatch; old queued messages remain for review.
+  @Prop({type:Number,index:true})
+  supportEmailVersion?: number;
 
   @Prop()
   supportEmailAttemptedAt?: Date;

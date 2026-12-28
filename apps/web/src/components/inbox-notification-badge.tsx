@@ -17,7 +17,7 @@ export function InboxNotificationBadge({ className }: InboxNotificationBadgeProp
     if (!token || !user) return;
 
     try {
-      if (user.role === 'admin') {
+      if ((user.role === 'admin' || user.role === 'cashier')) {
         const data = await getAdminUnreadCount(token);
         setUnreadCount(data.unreadCount);
       } else if (user.role === 'super_admin') {
@@ -63,7 +63,7 @@ export function useInboxUnreadCount() {
     }
 
     try {
-      if (user.role === 'admin') {
+      if ((user.role === 'admin' || user.role === 'cashier')) {
         const data = await getAdminUnreadCount(token);
         setUnreadCount(data.unreadCount);
       } else if (user.role === 'super_admin') {

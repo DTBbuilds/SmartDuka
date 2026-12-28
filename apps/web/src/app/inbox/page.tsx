@@ -38,7 +38,6 @@ import {
   Sparkles,
   Bot,
   User,
-  HeadphonesIcon,
   FileText,
   CreditCard,
   ShoppingCart,
@@ -367,40 +366,38 @@ function InboxContent() {
         <div className="mb-4 sm:mb-6">
           <div className={cn("flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4", showMobileChat && "hidden sm:flex")}>
             <div className="flex items-center gap-2 sm:gap-3">
-              <div className="p-1.5 sm:p-2 rounded-xl bg-gradient-to-br from-primary to-primary/80 text-primary-foreground shadow-lg">
-                <HeadphonesIcon className="h-5 w-5 sm:h-6 sm:w-6" />
+              <div className="shrink-0 rounded-xl bg-orange-100 p-2 text-orange-900 dark:bg-orange-950 dark:text-orange-200">
+                <HelpCircle aria-hidden="true" className="h-6 w-6" />
               </div>
               <div>
                 <h1 className="text-xl sm:text-2xl font-bold">Help Center</h1>
                 <p className="text-xs sm:text-sm text-muted-foreground">
-                  Get guidance, submit a ticket and follow replies
+                  Find answers, ask for help and follow your requests
                 </p>
               </div>
             </div>
             <Button 
               onClick={() => setShowNewConversation(true)} 
-              className="gap-2 h-10 shadow-md hover:shadow-lg transition-shadow"
+              className="gap-2 min-h-11 shadow-sm"
             >
-              <MessageSquare className="h-4 w-4" />
+              <MessageSquare aria-hidden="true" className="h-5 w-5" />
               <span>New support request</span>
             </Button>
           </div>
 
           {/* Tabs */}
           <Tabs value={activeTab} onValueChange={setActiveTab} className="mt-6">
-            <TabsList className={cn("grid w-full grid-cols-2 sm:grid-cols-3 lg:max-w-md", showMobileChat && "hidden sm:grid")}>
-              <TabsTrigger value="chat" className="gap-2">
-                <MessageCircle className="h-4 w-4" />
-                <span className="hidden sm:inline">Chat Support</span>
-                <span className="sm:hidden">Chat</span>
+            <TabsList className={cn("grid h-auto min-h-12 w-full grid-cols-3 lg:max-w-md", showMobileChat && "hidden sm:grid")}>
+              <TabsTrigger value="chat" className="min-h-10 gap-1.5 px-1.5">
+                <MessageCircle aria-hidden="true" className="h-4 w-4 shrink-0" />
+                <span>Requests</span>
               </TabsTrigger>
-              <TabsTrigger value="faq" className="gap-2">
-                <BookOpen className="h-4 w-4" />
-                <span className="hidden sm:inline">FAQ & Guides</span>
-                <span className="sm:hidden">FAQ</span>
+              <TabsTrigger value="faq" className="min-h-10 gap-1.5 px-1.5">
+                <BookOpen aria-hidden="true" className="h-4 w-4 shrink-0" />
+                <span>Guides</span>
               </TabsTrigger>
-              <TabsTrigger value="contact" className="gap-2 hidden sm:flex">
-                <HelpCircle className="h-4 w-4" />
+              <TabsTrigger value="contact" className="min-h-10 gap-1.5 px-1.5">
+                <Mail aria-hidden="true" className="h-4 w-4 shrink-0" />
                 Contact
               </TabsTrigger>
             </TabsList>
@@ -578,7 +575,7 @@ function InboxContent() {
                 <div className="flex-1 relative">
                   <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                   <Input
-                    placeholder="Search this page…"
+                    placeholder="Search requests…"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className="pl-10 h-9 sm:h-10 text-sm"
@@ -705,13 +702,13 @@ function InboxContent() {
                         key={message._id}
                         className={cn(
                           'flex',
-                          message.senderType === 'admin' ? 'justify-end' : 'justify-start'
+                          (message.senderType === 'admin' || message.senderType === 'cashier') ? 'justify-end' : 'justify-start'
                         )}
                       >
                         <div
                           className={cn(
                             'min-w-0 max-w-[90%] sm:max-w-[80%] rounded-2xl sm:rounded-lg px-3 sm:px-4 py-2',
-                            message.senderType === 'admin'
+                            (message.senderType === 'admin' || message.senderType === 'cashier')
                               ? 'bg-primary text-primary-foreground rounded-br-md'
                               : message.senderType === 'system'
                               ? 'bg-muted text-muted-foreground text-center w-full rounded-lg'
@@ -726,7 +723,7 @@ function InboxContent() {
                             <span className="text-xs opacity-70">
                               {formatTime(message.createdAt)}
                             </span>
-                            {message.senderType === 'admin' && message.status === 'read' && (
+                            {(message.senderType === 'admin' || message.senderType === 'cashier') && message.status === 'read' && (
                               <CheckCheck className="h-3 w-3 opacity-70" />
                             )}
                           </div>
@@ -844,7 +841,7 @@ function InboxContent() {
 
 export default function InboxPage() {
   return (
-    <AuthGuard requiredRole="admin">
+    <AuthGuard allowedRoles={["admin","cashier"]}>
       <InboxContent />
     </AuthGuard>
   );

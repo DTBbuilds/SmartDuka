@@ -25,16 +25,27 @@ export class SupportEmailWorker {
     return value && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(value) ? value : null;
   }
 
+  private dispatchStart(){
+    const value=process.env.SUPPORT_EMAIL_START_AT?.trim();
+    if(!value||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value))return null;
+    const timestamp=new Date(value);
+    return Number.isFinite(+timestamp)?timestamp:null;
+  }
+
   async health() {
     const rows = await this.messages.aggregate<{ _id: string; count: number }>([
       { $match: { supportEmailState: { $exists: true }, deleted: { $ne: true } } },
       { $group: { _id: '$supportEmailState', count: { $sum: 1 } } },
     ]);
+    const start=this.dispatchStart();
+    const counts=Object.fromEntries(rows.map(row => [row._id, row.count]));
+    const held=await this.messages.countDocuments({supportEmailState:'queued',deleted:{$ne:true},...(start?{$or:[{supportEmailVersion:{$ne:2}},{createdAt:{$lt:start}}]}:{})});
     return {
+      dispatchStartConfigured:!!start,
       enabled: process.env.SUPPORT_EMAIL_ENABLED === 'true',
       recipientConfigured: !!this.operationsRecipient(),
       providerReady: this.email.getProviderStatus().ready,
-      counts: Object.fromEntries(rows.map(row => [row._id, row.count])),
+      counts:{...counts,queued:Math.max(0,(counts.queued??0)-held),held},
       asOf: new Date(),
     };
   }
@@ -51,6 +62,9 @@ export class SupportEmailWorker {
     }
   }
 
+  // A successful persisted message wakes the worker immediately; cron recovers missed wakeups.
+  kick(){void this.deliverQueued();}
+
   // Opt-in operational configuration; never send old conversations in bulk.
   @Cron('*/30 * * * * *')
   async deliverQueued() {
@@ -60,7 +74,8 @@ export class SupportEmailWorker {
       await this.reconcileDelivery();
       if (process.env.SUPPORT_EMAIL_ENABLED !== 'true') return;
       const operations = this.operationsRecipient();
-      if (!operations || !this.email.getProviderStatus().ready) return;
+      const start=this.dispatchStart();
+      if (!operations || !start || !this.email.getProviderStatus().ready) return;
       // A crashed/ambiguous provider attempt needs review, not blind replay.
       await this.messages.updateMany({
         supportEmailState: 'sending',
@@ -68,7 +83,7 @@ export class SupportEmailWorker {
       }, { $set: { supportEmailState: 'unconfirmed' } });
       for (let i = 0; i < 10 && process.env.SUPPORT_EMAIL_ENABLED === 'true'; i++) {
         const message = await this.messages.findOneAndUpdate(
-          { supportEmailState: 'queued', deleted: { $ne: true } },
+          { supportEmailState: 'queued', supportEmailVersion:2, createdAt:{$gte:start}, deleted: { $ne: true } },
           { $set: { supportEmailState: 'sending', supportEmailAttemptedAt: new Date() } },
           { new: true, sort: { createdAt: 1 } },
         ).exec();
@@ -77,13 +92,13 @@ export class SupportEmailWorker {
           const conversation = await this.conversations.findById(message.conversationId).exec();
           if (!conversation) throw new Error('Missing conversation');
           const staff = message.senderType === 'super_admin';
-          if (!staff && message.senderType !== 'admin') throw new Error('Unsupported sender');
+          if (!staff && !['admin','cashier'].includes(message.senderType)) throw new Error('Unsupported sender');
           const owner = staff ? await this.users.findOne({
             _id: conversation.adminUserId, shopId: conversation.shopId,
-            role: 'admin', status: 'active', emailVerified: true,
+            role: conversation.requesterRole==='cashier'?'cashier':'admin', status: 'active', emailVerified: true,
           }).select('email').lean().exec() : null;
-          const recipient = staff ? owner?.email : operations;
-          if (!recipient) throw new Error('No verified support recipient');
+          const recipient = staff ? owner?.email?.trim() : operations;
+          if (!recipient || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(recipient)) throw new Error('No verified support recipient');
           const route = staff ? '/inbox' : '/super-admin/inbox';
           const url = 'https://www.smartduka.org' + route + '?conversation=' + encodeURIComponent(String(conversation._id));
           const subject = staff ? 'SmartDuka Support has replied' : 'New SmartDuka support message';

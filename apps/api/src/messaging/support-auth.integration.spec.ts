@@ -38,7 +38,7 @@ describe('Support authenticated HTTP acceptance (disposable database)', () => {
         { provide: ConfigService, useValue: new ConfigService({ JWT_SECRET: secret }) },
         { provide: TokenService, useValue: { isSessionActive: async (id: string) => id === 'active' } },
         { provide: MessagingService, useValue: new MessagingService(conversations as any, messages as any) },
-        { provide: SupportEmailWorker, useValue: { health: async () => ({ enabled: false, recipientConfigured: false, providerReady: false, counts: {} }) } },
+        { provide: SupportEmailWorker, useValue: { kick: jest.fn(), health: async () => ({ enabled: false, recipientConfigured: false, providerReady: false, counts: {} }) } },
       ],
     }).compile();
     app = module.createNestApplication();
@@ -54,9 +54,29 @@ describe('Support authenticated HTTP acceptance (disposable database)', () => {
     await request(app.getHttpServer()).get(base + '/super-admin/conversations').set('Authorization', auth('admin')).expect(403);
     await request(app.getHttpServer()).get(base + '/super-admin/email-health').set('Authorization', auth('admin')).expect(403);
     await request(app.getHttpServer()).get(base + '/super-admin/email-health').set('Authorization', auth('super_admin', shopA, operator)).expect(200);
-    await request(app.getHttpServer()).post(base + '/conversations').set('Authorization', auth('cashier')).send({subject:'Fixture',initialMessage:'Help'}).expect(403);
+    await request(app.getHttpServer()).get(base + '/super-admin/conversations').set('Authorization', auth('cashier')).expect(403);
   });
 
+  it('isolates cashier tickets from other cashiers and shop admins and permits the originating cashier to reply',async()=>{
+    const cashierId=new Types.ObjectId(), otherId=new Types.ObjectId();
+    const cashier=auth('cashier',shopA,cashierId), other=auth('cashier',shopA,otherId), owner=auth('admin'), foreign=auth('cashier',shopB,cashierId), staff=auth('super_admin',shopA,operator);
+    const created=await request(app.getHttpServer()).post(base+'/conversations').set('Authorization',cashier).send({subject:'Cashier help',initialMessage:'Fixture help'}).expect(201);
+    expect(created.body.requesterRole).toBe('cashier');
+    const id=String(created.body._id),thread=base+'/conversations/'+id;
+    for(const actor of [other,owner,foreign]){
+      await request(app.getHttpServer()).get(thread+'/messages').set('Authorization',actor).expect(403);
+      await request(app.getHttpServer()).post(thread+'/read').set('Authorization',actor).expect(403);
+      await request(app.getHttpServer()).post(base+'/messages').set('Authorization',actor).send({conversationId:id,content:'Forbidden'}).expect(403);
+      const list=await request(app.getHttpServer()).get(base+'/conversations').set('Authorization',actor).expect(200);
+      expect(list.body.conversations.some((x:any)=>x._id===id)).toBe(false);
+    }
+    const sent=await request(app.getHttpServer()).post(base+'/super-admin/messages').set('Authorization',staff).send({conversationId:id,content:'Fixture response'}).expect(201);
+    expect(sent.body.supportEmailVersion).toBe(2);
+    const list=await request(app.getHttpServer()).get(thread+'/messages').set('Authorization',cashier).expect(200);
+    expect(list.body.messages[0]).toMatchObject({senderType:'cashier',supportEmailVersion:2});
+    await request(app.getHttpServer()).post(thread+'/read').set('Authorization',cashier).expect(201);
+    await request(app.getHttpServer()).post(base+'/messages').set('Authorization',cashier).send({conversationId:id,content:'Thank you'}).expect(201);
+  });
   it('persists request and reply, isolates tenants, tracks unread, reopens and closes tickets', async () => {
     const owner = auth('admin'), foreign = auth('admin', shopB, ownerB), staff = auth('super_admin', shopA, operator);
     const created = await request(app.getHttpServer()).post(base + '/conversations').set('Authorization', owner).send({ subject: 'Fixture import help', type: 'support', initialMessage: 'My fixture needs help' }).expect(201);

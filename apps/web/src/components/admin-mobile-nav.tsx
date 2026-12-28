@@ -24,7 +24,7 @@ import {
   Boxes,
   Receipt,
   FlaskConical,
-  HeadphonesIcon,
+  CircleHelp,
   Target,
   Building2,
   ArrowLeftRight,
@@ -113,7 +113,7 @@ const mobileNavSections: NavSection[] = [
 
 // Bottom navigation items (Subscription removed - now in Settings)
 const bottomNavItems: NavItem[] = [
-  { name: 'Support', href: '/inbox', icon: HeadphonesIcon },
+  { name: 'Help & support', href: '/inbox', icon: CircleHelp },
   { name: 'Settings', href: '/settings', icon: Settings },
 ];
 
@@ -263,13 +263,16 @@ export function AdminMobileNav() {
 
           {/* Right Actions */}
           <div className="flex items-center gap-1">
-            {/* Inbox Notification Icon */}
+            {/* Help Center: recognizable symbol and explicit label on touch screens. */}
             <Link
               href="/inbox" replace={isOpen} onClick={handleNavigate}
-              className="relative flex h-10 w-10 items-center justify-center rounded-full hover:bg-accent transition-colors"
-              aria-label={`Inbox${inboxUnreadCount > 0 ? ` - ${inboxUnreadCount} unread` : ''}`}
+              className={cn("relative inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",isActive("/inbox")?"border-orange-300 bg-orange-100 text-orange-900 dark:border-orange-800 dark:bg-orange-950 dark:text-orange-200":"border-border text-foreground hover:bg-muted")}
+              aria-label={`Help Center${inboxUnreadCount > 0 ? `, ${inboxUnreadCount} unread` : ''}`}
+              aria-current={isActive("/inbox") ? "page" : undefined}
+              title="Help Center"
             >
-              <HeadphonesIcon className="h-5 w-5 text-muted-foreground" />
+              <CircleHelp aria-hidden="true" className="h-5 w-5 shrink-0" />
+              <span>Help</span>
               {inboxUnreadCount > 0 && (
                 <span className="absolute -top-0.5 -right-0.5 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold px-1 shadow-sm">
                   {inboxUnreadCount > 99 ? '99+' : inboxUnreadCount}
@@ -329,7 +332,7 @@ export function AdminMobileNav() {
                 {bottomNavItems.filter(item=>item.name.toLowerCase().includes(term)).map((item) => {
                   const Icon = item.icon;
                   const active = isActive(item.href);
-                  const isInbox = item.name === 'Support';
+                  const isInbox = item.href === '/inbox';
                   const badgeCount = isInbox ? inboxUnreadCount : 0;
                   return (
                     <Link

@@ -8,6 +8,7 @@ import { LoadingScreen } from './loading-screen';
 interface AuthGuardProps {
   children: React.ReactNode;
   requiredRole?: 'admin' | 'cashier' | 'super_admin';
+  allowedRoles?: readonly string[];
   fallbackRoute?: string;
 }
 
@@ -22,6 +23,7 @@ interface AuthGuardProps {
 export function AuthGuard({ 
   children, 
   requiredRole,
+  allowedRoles,
   fallbackRoute = '/login'
 }: AuthGuardProps) {
   const router = useRouter();
@@ -44,13 +46,13 @@ export function AuthGuard({
     }
 
     // Check if user has required role
-    if (requiredRole && user.role !== requiredRole) {
+    if ((requiredRole && user.role !== requiredRole)||(allowedRoles&&!allowedRoles.includes(user.role))) {
       // Redirect based on user role
       const redirectPath = user.role === 'admin' ? '/admin' : '/pos';
       router.push(redirectPath);
       return;
     }
-  }, [user, loading, requiredRole, router]);
+  }, [user, loading, requiredRole, allowedRoles, router]);
 
   // Show loading screen while checking auth
   if (loading || isChecking) {
@@ -62,7 +64,7 @@ export function AuthGuard({
     return null;
   }
 
-  if (requiredRole && user.role !== requiredRole) {
+  if ((requiredRole && user.role !== requiredRole)||(allowedRoles&&!allowedRoles.includes(user.role))) {
     return null;
   }
 
