@@ -227,6 +227,10 @@ export class EmailService {
       return { success: false, error: 'Email html body is empty or missing' };
     }
 
+    // Report delivery requires durable audit evidence before calling a provider.
+    const strictReport=options.triggeredBy==='report_scheduler';
+    if(strictReport&&(!options.idempotencyKey||!options.shopId))return {success:false,error:'Report delivery identity missing'};
+
     // EMAIL-REPORTS-CORE1 — IDEMPOTENT SEND: a retry carrying the same key
     // never delivers a second copy. If the key already produced a
     // successful send, short-circuit and report that original acceptance.
@@ -246,6 +250,7 @@ export class EmailService {
           };
         }
       } catch (error: any) {
+        if(strictReport)return {success:false,error:'Report delivery idempotency lookup unavailable',ambiguous:true} as any;
         this.logger.warn(`Idempotency check failed (sending anyway): ${error.message}`);
       }
     }
@@ -308,8 +313,9 @@ export class EmailService {
         this.logger.warn(
           `Concurrent send detected for idempotency key ${options.idempotencyKey} — not sending again`,
         );
-        return { success: false, error: 'Duplicate send prevented (idempotency key in flight)' };
+        return { success: false, error: 'Duplicate send prevented (idempotency key in flight)', ...(strictReport?{ambiguous:true}:{}) } as any;
       }
+      if(strictReport)return {success:false,error:'Report delivery audit log unavailable',ambiguous:true} as any;
       this.logger.warn(`Failed to create email log: ${logError.message}`);
     }
 
@@ -443,7 +449,7 @@ export class EmailService {
         // (ECONNREFUSED, greeting timeout) are safely retryable.
         if (error.code === 'ECONNREFUSED') {
           ambiguous = false;
-        } else if (isRetryable) {
+        } else if (isRetryable || options.triggeredBy==='report_scheduler') {
           ambiguous = true;
         }
 
@@ -504,7 +510,11 @@ export class EmailService {
       } as any);
 
       if (result.error) {
-        return { provider: 'resend', success: false, error: result.error.message, from };
+        // For scheduled reports, unknown, conflict or server-side errors do
+        // not prove non-acceptance. No cross-provider fallback on uncertainty.
+        const code=Number((result.error as any).statusCode);
+        const definitelyRejected=[400,401,403,404,422,429].includes(code);
+        return { provider: 'resend', success: false, error: result.error.message, from, ...(options.triggeredBy==='report_scheduler'&&!definitelyRejected?{ambiguous:true}:{}) };
       }
 
       return { provider: 'resend', success: true, messageId: result.data?.id, from };
@@ -513,6 +523,7 @@ export class EmailService {
       // have reached Resend leaves delivery UNKNOWN. The caller must NOT
       // fall back (that would double-send) and must not auto-retry.
       const ambiguous =
+        options.triggeredBy==='report_scheduler' ||
         error?.code === 'ETIMEDOUT' ||
         error?.code === 'ECONNRESET' ||
         error?.name === 'AbortError' ||
