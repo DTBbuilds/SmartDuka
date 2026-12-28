@@ -120,6 +120,7 @@ export class SalesService {
       );
       if (existing) {
         this.assertSameLogicalCheckout(existing, dto);
+        this.assertPochiCompleted(existing);
         this.logger.log(
           `Duplicate checkout detected for key ${dto.idempotencyKey} - returning canonical order ${existing.orderNumber}`,
         );
@@ -507,7 +508,7 @@ export class SalesService {
     // confirmation; it is never born 'void' and never completed because the
     // client asked.
     const hasUnconfirmedExternal = finalPayments.some((p) => p.isExternal);
-    const orderStatus: 'pending' | 'completed' = hasUnconfirmedExternal
+    const orderStatus: 'pending' | 'completed' = (hasUnconfirmedExternal||!!pochiReceipt)
       ? 'pending'
       : 'completed';
 
@@ -526,6 +527,7 @@ export class SalesService {
         idempotencyKey: dto.idempotencyKey,
         airtelReceiptKey: airtelReceipt,
         pochiReceiptKey: pochiReceipt,
+        pochiCompletion: pochiReceipt?'recording':undefined,
         shiftId: shiftObjectId,
         items: authoritativeItems,
         subtotal,
@@ -561,6 +563,7 @@ export class SalesService {
         );
         if (canonical) {
           this.assertSameLogicalCheckout(canonical, dto);
+          this.assertPochiCompleted(canonical);
           this.logger.log(
             `Concurrent duplicate checkout resolved for key ${dto.idempotencyKey} - returning canonical order ${canonical.orderNumber}`,
           );
@@ -578,7 +581,7 @@ export class SalesService {
 
     // STEP 4b: AWARD LOYALTY POINTS (if customer is linked and payment completed)
     let loyaltyPointsEarned = 0;
-    if (dto.customerId && paymentStatus === 'paid') {
+    if (dto.customerId && paymentStatus === 'paid' && !pochiReceipt) {
       try {
         const earnResult = await this.loyaltyService.earnPoints(
           shopId,
@@ -697,6 +700,11 @@ export class SalesService {
       await order.save();
     }
 
+    if(pochiReceipt&&stockReductionErrors.length){
+      await this.markPochiReview(order,'stock_reconciliation_required');
+      throw new ConflictException({code:'POS_POCHI_REVIEW',message:'Receipt saved; stock reconciliation required. Review existing order, do not record another sale.'});
+    }
+
     // STEP 7: RECORD PAYMENT TRANSACTIONS FOR ANALYTICS
     // Status is server-derived: external methods (mpesa/stripe) stay pending
     // until provider confirmation; client-supplied receipts/charge IDs are
@@ -728,9 +736,14 @@ export class SalesService {
           amountTendered: payment.amountTendered,
           change: payment.change,
           referenceNumber: payment.reference,
+          pochiVerification: payment.pochiVerification,
           notes: payment.notes,
         });
       } catch (error: any) {
+        if(pochiReceipt){
+          await this.markPochiReview(order,'payment_projection_required');
+          throw new ConflictException({code:'POS_POCHI_REVIEW',message:'Receipt saved; payment record reconciliation required. Review existing order.'});
+        }
         // Log error but don't fail - payment transaction logging should not break checkout
         console.error(
           `Failed to record payment transaction for order ${orderNumber}:`,
@@ -739,6 +752,12 @@ export class SalesService {
       }
     }
 
+    if(pochiReceipt){
+      const result=await this.orderModel.updateOne({_id:order._id,shopId:new Types.ObjectId(shopId),pochiReceiptKey:pochiReceipt,pochiCompletion:'recording',status:'pending'},
+        {$set:{pochiCompletion:'complete',status:'completed',pochiCompletedAt:new Date()}});
+      if(result.modifiedCount!==1)throw new ConflictException({code:'POS_POCHI_REVIEW',message:'Pochi completion unconfirmed. Review existing order.'});
+      order.pochiCompletion='complete';order.status='completed';
+    }
     // Invalidate orders cache for this shop after creating new order
     this.cacheService.deletePattern(`shop:${shopId}:orders:*`);
 
@@ -749,11 +768,20 @@ export class SalesService {
    * DUPLICATE-SUBMISSION PROTECTION HELPERS
    */
 
+  private assertPochiCompleted(order:OrderDocument){
+    if(order.pochiReceiptKey&&(order.pochiCompletion!=='complete'||order.status!=='completed'||order.paymentStatus!=='paid')){
+      throw new ConflictException({code:'POS_POCHI_REVIEW',message:'Existing Pochi receipt requires reconciliation. Do not create another sale.'});
+    }
+  }
+  private async markPochiReview(order:OrderDocument,reason:string){
+    await this.orderModel.updateOne({_id:order._id,shopId:order.shopId,pochiCompletion:'recording'},{$set:{pochiCompletion:'review',pochiReviewReason:reason}});
+    this.cacheService.deletePattern('shop:'+String(order.shopId)+':orders:*');
+  }
   async manualPochiAvailable():Promise<boolean>{
     if(process.env.POCHI_CHECKOUT_ENABLED!=='true')return false;
     try{
       const indexes=await this.orderModel.collection.listIndexes().toArray();
-      return indexes.some(i=>i.name==='shop_pochi_receipt_unique'&&i.unique===true&&i.key?.shopId===1&&i.key?.pochiReceiptKey===1&&i.partialFilterExpression?.pochiReceiptKey?.$type==='string');
+      return await this.paymentTransactionService.manualPochiProjectionAvailable()&&indexes.some(i=>i.name==='shop_pochi_receipt_unique'&&i.unique===true&&i.key?.shopId===1&&i.key?.pochiReceiptKey===1&&i.partialFilterExpression?.pochiReceiptKey?.$type==='string');
     }catch{return false;}
   }
 
