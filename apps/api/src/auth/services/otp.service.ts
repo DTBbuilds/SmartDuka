@@ -5,6 +5,10 @@ import { Otp, OtpDocument } from '../schemas/otp.schema';
 import { EmailService } from '../../notifications/email.service';
 import * as crypto from 'crypto';
 
+function isOtpPurpose(value: string): value is Otp['type'] {
+  return ['registration', 'password_reset', 'email_verification', 'login', 'password_change', 'super_admin_personal'].includes(value);
+}
+
 @Injectable()
 export class OtpService {
   private readonly logger = new Logger(OtpService.name);
@@ -32,6 +36,7 @@ export class OtpService {
    * Check if user can request a new OTP (cooldown check)
    */
   private async canRequestOtp(email: string, type: string): Promise<{ allowed: boolean; waitSeconds?: number }> {
+    if (!isOtpPurpose(type)) throw new BadRequestException('Invalid verification purpose');
     const recentOtp = await this.otpModel.findOne({
       email: email.toLowerCase().trim(),
       type,
@@ -174,6 +179,7 @@ export class OtpService {
    * Used to allow registration to proceed after OTP verification
    */
   async isEmailRecentlyVerified(email: string, type: string): Promise<boolean> {
+    if (!isOtpPurpose(type)) return false;
     const normalizedEmail = email.toLowerCase().trim();
     const thirtyMinutesAgo = new Date(Date.now() - 30 * 60 * 1000);
 
