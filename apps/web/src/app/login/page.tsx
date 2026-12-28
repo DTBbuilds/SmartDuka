@@ -1,5 +1,7 @@
 'use client';
 
+import { DTBAuthCredit } from '@/components/brand/dtb-auth-credit';
+
 import { SmartDukaLogo } from '@/components/brand/smartduka-logo';
 
 import { useState, useEffect, useRef } from 'react';
@@ -712,6 +714,7 @@ export default function LoginPage() {
           <p className="mt-5 text-center text-xs text-muted-foreground">
             © {new Date().getFullYear()} SmartDuka. All rights reserved.
           </p>
+          <DTBAuthCredit/>
           </div>
         </div>
       </main>
