@@ -233,6 +233,44 @@ describe('QUALITY-CORE1 checkout financial integrity', () => {
     expect(paymentTxnArgs).toHaveLength(0);
   });
 
+  describe('durable cash outbox through canonical checkout',()=>{
+    const dto=()=>({items:incidentItems(),cashOutbox:true,cashOutboxBranchId:'',cashierId:USER_A,idempotencyKey:'cash-outbox-acceptance-001',expectedTotal:INCIDENT_TOTAL,status:'completed' as const,isOffline:true,payments:[{method:'cash',amount:INCIDENT_TOTAL,amountTendered:INCIDENT_TOTAL+100,change:100}]});
+    it('does not record sales outside the named rollout',async()=>{
+      await boot();jest.spyOn(service,'cashOutboxAvailable').mockResolvedValue(false);
+      await expect(service.checkout(SHOP,USER_A,undefined as any,dto())).rejects.toThrow(ConflictException);
+      expect(orderCtorArgs).toHaveLength(0);expect(inventoryService.updateStock).not.toHaveBeenCalled();
+    });
+    it('requires inventory and payment projection before completion',async()=>{
+      await boot();jest.spyOn(service,'cashOutboxAvailable').mockResolvedValue(true);
+      const result=await service.checkout(SHOP,USER_A,undefined as any,dto());
+      expect(result).toMatchObject({status:'completed',cashOutboxCompletion:'complete',paymentStatus:'paid'});
+      expect(orderCtorArgs[0]).toMatchObject({status:'pending',cashOutboxCompletion:'recording'});
+      expect(inventoryService.updateStock).toHaveBeenCalledTimes(1);
+      expect(paymentTxnArgs).toHaveLength(1);expect(paymentTxnArgs[0]).toMatchObject({paymentMethod:'cash',amount:INCIDENT_TOTAL,amountTendered:INCIDENT_TOTAL+100,change:100});
+    });
+    it('holds stock failure without writing a payment projection',async()=>{
+      await boot();jest.spyOn(service,'cashOutboxAvailable').mockResolvedValue(true);
+      inventoryService.updateStock.mockResolvedValue(null);
+      await expect(service.checkout(SHOP,USER_A,undefined as any,dto())).rejects.toThrow(ConflictException);
+      expect(orderCtorArgs[0]).toMatchObject({status:'pending',cashOutboxCompletion:'recording'});
+      expect(paymentTxnArgs).toHaveLength(0);
+    });
+    it('holds payment projection failures without returning completed sales',async()=>{
+      await boot({projectionFailure:true});jest.spyOn(service,'cashOutboxAvailable').mockResolvedValue(true);
+      await expect(service.checkout(SHOP,USER_A,undefined as any,dto())).rejects.toThrow(ConflictException);
+      expect(orderCtorArgs[0].status).toBe('pending');
+      expect(inventoryService.updateStock).toHaveBeenCalledTimes(1);
+    });
+    it.each(['complete','recording','review'])('replays %s only when canonical evidence is complete',async(stage)=>{
+      const request=dto();
+      const existing={...request,userId:USER_A,orderNumber:'STK-CASH-FIXTURE',currency:'KES',total:INCIDENT_TOTAL,status:stage==='complete'?'completed':'pending',paymentStatus:'paid',cashOutboxCompletion:stage,payments:[{...request.payments[0],status:'completed'}]};
+      await boot({findOneResult:existing});
+      if(stage==='complete')expect(await service.checkout(SHOP,USER_A,undefined as any,request)).toBe(existing);
+      else await expect(service.checkout(SHOP,USER_A,undefined as any,request)).rejects.toThrow(ConflictException);
+      expect(inventoryService.updateStock).not.toHaveBeenCalled();expect(paymentTxnArgs).toHaveLength(0);
+    });
+  });
+
   describe('manual Pochi checkout',()=>{
     const settings={tax:{enabled:true,rate:0.16},pochiBusinessPhone:'+254700000001'};
     const dto=()=>({items:incidentItems(),idempotencyKey:'pochi-checkout-test',expectedTotal:INCIDENT_TOTAL,payments:[{method:'pochi_la_biashara',amount:INCIDENT_TOTAL,reference:' test12345 ',manualPochiDestination:'+254700000001',cashierConfirmedReceipt:true}]});
