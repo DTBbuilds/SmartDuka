@@ -19,6 +19,7 @@ interface Shift {
   totalSales?: number;
   transactionCount?: number;
   expectedCash?: number;
+  pochiRecordedGrossKES?:number;
 }
 
 interface ShiftStats {
@@ -80,6 +81,7 @@ function ShiftEndContent() {
             totalSales: salesData.totalSales,
             transactionCount: salesData.transactionCount,
             expectedCash: salesData.expectedCash,
+            pochiRecordedGrossKES:salesData.pochiRecordedGrossKES,
           } : null);
         }
       } catch (salesError) {
@@ -342,6 +344,7 @@ function ShiftEndContent() {
                     <p className="text-xs text-slate-500">Transactions</p>
                     <p className="font-bold text-slate-900 text-lg">{shift?.transactionCount || 0}</p>
                   </div>
+                  {typeof shift?.pochiRecordedGrossKES==='number'&&shift.pochiRecordedGrossKES>0&&<div className="col-span-2 rounded border border-green-100 bg-white p-2"><p className="text-xs text-slate-500">Pochi la Biashara · merchant-confirmed gross receipts (before refunds)</p><p className="font-bold text-green-700">KES {shift.pochiRecordedGrossKES.toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2})}</p><p className="text-xs text-slate-500">Not included in physical cash reconciliation.</p></div>}
                   {shiftStats && (
                     <>
                       <div className="text-center p-2 bg-white rounded border border-green-100">

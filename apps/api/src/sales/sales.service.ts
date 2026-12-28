@@ -16,6 +16,10 @@ import { CheckoutDto } from './dto/checkout.dto';
 import { InventoryService } from '../inventory/inventory.service';
 import { ActivityService } from '../activity/activity.service';
 import { validateManualAirtel } from './manual-airtel';
+import { POCHI_PAYMENT_METHOD } from '../shop-settings/pochi-configuration';
+import {assertPochiIntent,validateManualPochi} from './manual-pochi';
+import {pochiPilotAllowed} from './pochi-pilot';
+import {completedPochiEvidence,isPochiOrder} from './pochi-report-evidence';
 import { PaymentTransactionService } from '../payments/services/payment-transaction.service';
 import {
   PaginatedResponse,
@@ -98,6 +102,8 @@ export class SalesService {
     dto: CheckoutDto,
     actorName?: string,
   ): Promise<OrderDocument> {
+    // Validate before loyalty redemption or other side effects.
+    const pochiIntent=assertPochiIntent(dto);
     // STEP 1: VALIDATE INPUT
     if (!dto.items || dto.items.length === 0) {
       throw new BadRequestException('Cart must contain at least one item');
@@ -116,6 +122,7 @@ export class SalesService {
       );
       if (existing) {
         this.assertSameLogicalCheckout(existing, dto);
+        this.assertPochiCompleted(existing);
         this.logger.log(
           `Duplicate checkout detected for key ${dto.idempotencyKey} - returning canonical order ${existing.orderNumber}`,
         );
@@ -123,6 +130,7 @@ export class SalesService {
       }
     }
 
+    if(pochiIntent&&!(await this.manualPochiAvailable(shopId)))throw new ConflictException({code:'POS_POCHI_NOT_READY',message:'Pochi recording is unavailable. Check existing payment evidence.'});
     const stockItems = new Map<string, { productId: string; name: string; quantity: number }>();
     for (const item of dto.items) {
       const productId = canonicalProductId(item.productId);
@@ -330,6 +338,7 @@ export class SalesService {
       );
     }
 
+    const pochiReceipt=validateManualPochi(dto,{destination:shopSettings?.pochiBusinessPhone,currency:orderCurrency,payable:finalTotal});
     const airtelReceipt = validateManualAirtel(dto, {
       shopTill: shopSettings?.airtelMoneyTill,
       currency: orderCurrency,
@@ -382,7 +391,9 @@ export class SalesService {
       return {
         method: p.method,
         amount: p.amount,
-        reference: p.method === 'airtel_money' ? airtelReceipt : p.reference,
+        reference: p.method === POCHI_PAYMENT_METHOD ? pochiReceipt : p.method === 'airtel_money' ? airtelReceipt : p.reference,
+        manualPochiDestination: p.method===POCHI_PAYMENT_METHOD?p.manualPochiDestination:undefined,
+        pochiVerification: p.method===POCHI_PAYMENT_METHOD?'merchant_confirmed' as const:undefined,
         manualAirtelTill: p.method === 'airtel_money' ? p.manualAirtelTill : undefined,
         status: isExternal ? 'pending' : 'completed',
         customerPhone: p.customerPhone,
@@ -499,7 +510,7 @@ export class SalesService {
     // confirmation; it is never born 'void' and never completed because the
     // client asked.
     const hasUnconfirmedExternal = finalPayments.some((p) => p.isExternal);
-    const orderStatus: 'pending' | 'completed' = hasUnconfirmedExternal
+    const orderStatus: 'pending' | 'completed' = (hasUnconfirmedExternal||!!pochiReceipt)
       ? 'pending'
       : 'completed';
 
@@ -517,6 +528,8 @@ export class SalesService {
         orderNumber,
         idempotencyKey: dto.idempotencyKey,
         airtelReceiptKey: airtelReceipt,
+        pochiReceiptKey: pochiReceipt,
+        pochiCompletion: pochiReceipt?'recording':undefined,
         shiftId: shiftObjectId,
         items: authoritativeItems,
         subtotal,
@@ -552,12 +565,14 @@ export class SalesService {
         );
         if (canonical) {
           this.assertSameLogicalCheckout(canonical, dto);
+          this.assertPochiCompleted(canonical);
           this.logger.log(
             `Concurrent duplicate checkout resolved for key ${dto.idempotencyKey} - returning canonical order ${canonical.orderNumber}`,
           );
           return canonical;
         }
       }
+      if(error?.code===11000&&pochiReceipt&&error?.keyPattern?.pochiReceiptKey)throw new ConflictException('This Pochi receipt is already recorded in this shop. Review Orders.');
       if (error?.code === 11000 && airtelReceipt && error?.keyPattern?.airtelReceiptKey) {
         throw new ConflictException('This Airtel receipt is already attached to a sale in this shop. Check Orders before taking another payment.');
       }
@@ -568,7 +583,7 @@ export class SalesService {
 
     // STEP 4b: AWARD LOYALTY POINTS (if customer is linked and payment completed)
     let loyaltyPointsEarned = 0;
-    if (dto.customerId && paymentStatus === 'paid') {
+    if (dto.customerId && paymentStatus === 'paid' && !pochiReceipt) {
       try {
         const earnResult = await this.loyaltyService.earnPoints(
           shopId,
@@ -687,6 +702,11 @@ export class SalesService {
       await order.save();
     }
 
+    if(pochiReceipt&&stockReductionErrors.length){
+      await this.markPochiReview(order,'stock_reconciliation_required');
+      throw new ConflictException({code:'POS_POCHI_REVIEW',message:'Receipt saved; stock reconciliation required. Review existing order, do not record another sale.'});
+    }
+
     // STEP 7: RECORD PAYMENT TRANSACTIONS FOR ANALYTICS
     // Status is server-derived: external methods (mpesa/stripe) stay pending
     // until provider confirmation; client-supplied receipts/charge IDs are
@@ -706,6 +726,7 @@ export class SalesService {
             | 'mpesa'
             | 'send_money'
             | 'airtel_money'
+            | 'pochi_la_biashara'
             | 'qr'
             | 'stripe'
             | 'bank'
@@ -717,9 +738,14 @@ export class SalesService {
           amountTendered: payment.amountTendered,
           change: payment.change,
           referenceNumber: payment.reference,
+          pochiVerification: payment.pochiVerification,
           notes: payment.notes,
         });
       } catch (error: any) {
+        if(pochiReceipt){
+          await this.markPochiReview(order,'payment_projection_required');
+          throw new ConflictException({code:'POS_POCHI_REVIEW',message:'Receipt saved; payment record reconciliation required. Review existing order.'});
+        }
         // Log error but don't fail - payment transaction logging should not break checkout
         console.error(
           `Failed to record payment transaction for order ${orderNumber}:`,
@@ -728,6 +754,12 @@ export class SalesService {
       }
     }
 
+    if(pochiReceipt){
+      const result=await this.orderModel.updateOne({_id:order._id,shopId:new Types.ObjectId(shopId),pochiReceiptKey:pochiReceipt,pochiCompletion:'recording',status:'pending'},
+        {$set:{pochiCompletion:'complete',status:'completed',pochiCompletedAt:new Date()}});
+      if(result.modifiedCount!==1)throw new ConflictException({code:'POS_POCHI_REVIEW',message:'Pochi completion unconfirmed. Review existing order.'});
+      order.pochiCompletion='complete';order.status='completed';
+    }
     // Invalidate orders cache for this shop after creating new order
     this.cacheService.deletePattern(`shop:${shopId}:orders:*`);
 
@@ -737,6 +769,27 @@ export class SalesService {
   /**
    * DUPLICATE-SUBMISSION PROTECTION HELPERS
    */
+
+  private assertPochiCompleted(order:OrderDocument){
+    if(isPochiOrder(order)&&!completedPochiEvidence(order)){
+      throw new ConflictException({code:'POS_POCHI_REVIEW',message:'Existing Pochi receipt requires reconciliation. Do not create another sale.'});
+    }
+  }
+  private async markPochiReview(order:OrderDocument,reason:string){
+    await this.orderModel.updateOne({_id:order._id,shopId:order.shopId,pochiCompletion:'recording'},{$set:{pochiCompletion:'review',pochiReviewReason:reason}});
+    this.cacheService.deletePattern('shop:'+String(order.shopId)+':orders:*');
+  }
+  async manualPochiAvailable(shopId:string):Promise<boolean>{
+    if(!pochiPilotAllowed(shopId,process.env.POCHI_CHECKOUT_ENABLED,process.env.POCHI_PILOT_SHOP_IDS))return false;
+    try{
+      const shop=await this.shopModel.findById(new Types.ObjectId(shopId)).select('status currency').lean<{status?:string;currency?:string}|null>().exec();
+      if(!shop||shop.status!=='active'||shop.currency!=='KES')return false;
+      const indexes=await this.orderModel.collection.listIndexes().toArray();
+      const receiptReady=indexes.some(i=>i.name==='shop_pochi_receipt_unique'&&i.unique===true&&Object.keys(i.key??{}).length===2&&i.key?.shopId===1&&i.key?.pochiReceiptKey===1&&i.partialFilterExpression?.pochiReceiptKey?.$type==='string'&&Object.keys(i.partialFilterExpression??{}).length===1);
+      const replayReady=indexes.some(i=>i.unique===true&&Object.keys(i.key??{}).length===2&&i.key?.shopId===1&&i.key?.idempotencyKey===1&&i.partialFilterExpression?.idempotencyKey?.$exists===true&&Object.keys(i.partialFilterExpression??{}).length===1);
+      return receiptReady&&replayReady&&await this.paymentTransactionService.manualPochiProjectionAvailable();
+    }catch{return false;}
+  }
 
   async manualAirtelAvailable(): Promise<boolean> {
     try {
@@ -796,12 +849,14 @@ export class SalesService {
     // must resolve to the canonical original. Non-external amounts are tender
     // evidence and remain part of the fingerprint.
     const paymentIntentFingerprint = (
-      payments: Array<{ method?: string; amount?: number; reference?: string; manualAirtelTill?: string }>,
+      payments: Array<{ method?: string; amount?: number; reference?: string; manualAirtelTill?: string; manualPochiDestination?: string }>,
     ) =>
       [...(payments ?? [])]
         .map((p) =>
           EXTERNAL_SETTLEMENT_METHODS.has(p.method ?? '')
             ? `${p.method ?? ''}|hint`
+            : p.method === POCHI_PAYMENT_METHOD
+              ? JSON.stringify([p.method,p.amount,p.reference?.trim().toUpperCase(),p.manualPochiDestination])
             : p.method === 'airtel_money'
               ? JSON.stringify([p.method, p.amount, p.reference?.trim().toUpperCase(), p.manualAirtelTill])
               : `${p.method ?? ''}|${p.amount ?? 0}`,
@@ -1107,7 +1162,7 @@ export class SalesService {
       ...(branchId ? { branchId: new Types.ObjectId(branchId) } : {}),
       createdAt: { $gte: start, $lt: end, $lte: asOf },
       status: { $in: ['pending', 'completed'] }, transactionType: 'sale', deletedAt: null,
-    }).select('status total currency payments refunds').limit(5001).lean().exec();
+    }).select('status total currency payments refunds paymentStatus pochiReceiptKey pochiCompletion').limit(5001).lean().exec();
     if (orders.length > 5000) throw new ServiceUnavailableException('Daily summary exceeds supported snapshot size');
     return { date: localYmd(asOf, timezone), timezone, asOf: asOf.toISOString(), branchId: branchId ?? null, ...ownerDailyFacts(orders, shop.currency) };
   }

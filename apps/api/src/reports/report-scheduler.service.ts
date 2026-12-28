@@ -459,7 +459,7 @@ export class ReportSchedulerService implements OnModuleInit {
                 refunds: metrics.refunds, tax: metrics.tax, discounts: metrics.discounts,
                 orders: metrics.orders, itemsSold: metrics.itemsSold, averageOrderValue: metrics.averageOrderValue,
                 profitability: metrics.profitability, financialEvidence: metrics.financialEvidence, previousPeriod: metrics.previousPeriod,
-                paymentMethods: metrics.paymentMethods, topProducts: metrics.topProducts,
+                paymentMethods: metrics.paymentMethods, pochiReviewCount:metrics.pochiReviewCount, topProducts: metrics.topProducts,
                 lowStock: metrics.lowStock, inventoryNote: metrics.inventoryNote, inventoryDigest: metrics.inventoryDigest, intelligence: metrics.intelligence, insights: metrics.insights,
               },
             },
@@ -541,6 +541,7 @@ export class ReportSchedulerService implements OnModuleInit {
     // Never collapse mixed currency sales into a single shop currency.
     if (orders.currencies.size > 1 || (orders.orders > 0 && (orders.currencies.size !== 1 || [...orders.currencies.keys()].some(k=>!Object.prototype.hasOwnProperty.call(CURRENCIES,k))))) throw new Error('Mixed or ambiguous sale currencies; digest requires review');
     // Profit figures come only from the dedicated financial evidence service.
+    base.pochiReviewCount=orders.pochiReviewCount;
     base.billedRevenue = orders.billedRevenue;
     base.collectedPayments = orders.collectedPayments;
     base.outstanding = Math.round((orders.billedRevenue - orders.collectedPayments) * 100) / 100;

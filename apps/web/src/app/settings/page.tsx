@@ -13,6 +13,7 @@ import { Store, User, Lock, Settings as SettingsIcon, ShieldAlert, CreditCard, C
 import { TableSkeleton } from "@/components/shared/loading-skeleton";
 import { useSubscription, useSubscriptionPlans, useBillingHistory, type BillingCycle, type SubscriptionPlan } from "@/hooks/use-subscription";
 import { AirtelTillSettings } from "@/components/settings/airtel-till-settings";
+import { PochiSettings } from "@/components/settings/pochi-settings";
 import { MpesaSettings } from "@/components/settings/mpesa-settings";
 import { StripeConnectSettings } from "@/components/settings/stripe-connect-settings";
 import { StripePaymentForm } from "@/components/stripe-payment-form";
@@ -48,6 +49,7 @@ export default function SettingsPage() {
     ...(isKes ? [
       { id: 'mpesa', label: 'M-Pesa', icon: Smartphone, description: 'Payment configuration' },
       { id: 'airtel', label: 'Airtel Money', icon: Smartphone, description: 'Shop Till for manual payments' },
+      { id: 'pochi', label: 'Pochi la Biashara', icon: Smartphone, description: 'Business wallet configuration' },
     ] : []),
     { id: 'stripe', label: 'Card Payments', icon: CreditCard, description: 'Stripe card payments' },
     { id: 'subscription', label: 'Plan', icon: Crown, description: 'Free plan details' },
@@ -59,7 +61,7 @@ export default function SettingsPage() {
 
   const groups = [
     {name:'Shop & sales', ids:['shop','receipts','shortcuts']},
-    {name:'Payments', ids:['mpesa','airtel','stripe']},
+    {name:'Payments', ids:['mpesa','airtel','pochi','stripe']},
     {name:'Business', ids:['reports','subscription']},
     {name:'Account', ids:['profile','security']},
   ];
@@ -619,6 +621,12 @@ export default function SettingsPage() {
               <Button variant="outline" onClick={() => setActiveTab('shop')}>View shop settings</Button>
             </CardContent></Card>
           )}
+        </SettingsPanel>
+
+        <SettingsPanel active={activeTab} value="pochi">
+          {isKes && airtelShopId && token && user?.role === 'admin' ? (
+            <PochiSettings key={airtelShopId} shopId={airtelShopId} token={token}/>
+          ) : <Card><CardContent className="pt-6"><p role="alert">Pochi configuration requires an authorised administrator of an active KES shop.</p></CardContent></Card>}
         </SettingsPanel>
 
         <SettingsPanel active={activeTab} value="stripe">

@@ -16,6 +16,7 @@ export interface ReceiptData {
   branchName?: string;
   taxInclusive?: boolean;
   paymentReference?: string;
+  pochiVerification?: 'merchant_confirmed';
   receiptNumber?: string;
   date: Date;
   items: ReceiptItem[];
@@ -69,6 +70,7 @@ function getPaymentMethodLabel(method?: string): string {
     cash: 'Cash',
     mpesa: 'M-Pesa',
     airtel_money: 'Airtel Money',
+    pochi_la_biashara: 'Pochi la Biashara',
     card: 'Card',
     qr: 'QR Pay',
     mixed: 'Mixed',
@@ -154,6 +156,7 @@ export function generateReceiptText(receipt: ReceiptData, width: ReceiptWidth = 
   const paymentLabel = getPaymentMethodLabel(receipt.paymentMethod);
   lines.push(formatLine('Payment:', paymentLabel, width));
   
+  if(receipt.paymentMethod==='pochi_la_biashara')lines.push(receipt.pochiVerification==='merchant_confirmed'?'Merchant-confirmed receipt':'Confirmation evidence unavailable');
   if (receipt.paymentReference || receipt.mpesaReceiptNumber) {
     lines.push(`Payment ref: ${receipt.paymentReference || receipt.mpesaReceiptNumber}`);
   }
@@ -247,6 +250,7 @@ export function generateWhatsAppMessage(receipt: ReceiptData): string {
   if (receipt.paymentMethod) {
     const paymentLabel = getPaymentMethodLabel(receipt.paymentMethod);
     message += `\n💳 Payment: ${paymentLabel}`;
+    if(receipt.paymentMethod==='pochi_la_biashara')message+='\n'+(receipt.pochiVerification==='merchant_confirmed'?'Merchant-confirmed receipt':'Confirmation evidence unavailable');
     if (receipt.paymentReference || receipt.mpesaReceiptNumber) {
       message += `\nPayment ref: ${receipt.paymentReference || receipt.mpesaReceiptNumber}`;
     }
@@ -382,6 +386,7 @@ export function generateEmailReceipt(receipt: ReceiptData): { subject: string; b
   
   <div class="payment">
     <strong>Payment:</strong> ${getPaymentMethodLabel(receipt.paymentMethod)}
+    ${receipt.paymentMethod==='pochi_la_biashara'?`<br>${receipt.pochiVerification==='merchant_confirmed'?'Merchant-confirmed receipt':'Confirmation evidence unavailable'}${receipt.paymentReference&&/^[A-Z0-9]{5,40}$/.test(receipt.paymentReference)?`<br>Payment ref: ${receipt.paymentReference}`:''}`:''}
     ${receipt.mpesaReceiptNumber ? `<br>M-Pesa Ref: ${receipt.mpesaReceiptNumber}` : ''}
     ${receipt.amountTendered && receipt.paymentMethod === 'cash' ? `
       <br>Tendered: ${fmt(receipt.amountTendered)}

@@ -169,6 +169,12 @@ export class SalesController {
    * deployment and would break checkout in a web-first deploy order.
    */
   @UseGuards(JwtAuthGuard)
+  @Get('manual-pochi-availability')
+  async manualPochiAvailability(@CurrentUser() user:any){
+    return {available:await this.salesService.manualPochiAvailable(user?.shopId)};
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Get('manual-airtel-availability')
   async manualAirtelAvailability() {
     return { available: await this.salesService.manualAirtelAvailable() };

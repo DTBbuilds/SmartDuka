@@ -31,6 +31,7 @@ export class PaymentTransaction {
       'mpesa',
       'send_money',
       'airtel_money',
+      'pochi_la_biashara',
       'qr',
       'stripe',
       'bank',
@@ -44,6 +45,7 @@ export class PaymentTransaction {
     | 'mpesa'
     | 'send_money'
     | 'airtel_money'
+    | 'pochi_la_biashara'
     | 'qr'
     | 'stripe'
     | 'bank'
@@ -106,6 +108,12 @@ export class PaymentTransaction {
   @Prop({ required: false })
   referenceNumber?: string;
 
+  @Prop({enum:['merchant_confirmed']})
+  pochiVerification?: 'merchant_confirmed';
+
+  @Prop()
+  pochiReceiptKey?: string;
+
   // Error tracking
   @Prop({ required: false })
   errorCode?: string;
@@ -145,6 +153,7 @@ PaymentTransactionSchema.index(
   { stripePaymentIntentId: 1 },
   { unique: true, sparse: true },
 );
+PaymentTransactionSchema.index({shopId:1,pochiReceiptKey:1},{unique:true,name:'shop_pochi_payment_receipt_unique',partialFilterExpression:{pochiReceiptKey:{$type:'string'}}});
 PaymentTransactionSchema.index({ shopId: 1, cashierId: 1 });
 PaymentTransactionSchema.index({ shopId: 1, paymentMethod: 1 });
 PaymentTransactionSchema.index({ shopId: 1, status: 1 });

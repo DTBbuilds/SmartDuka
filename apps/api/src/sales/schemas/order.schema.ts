@@ -90,6 +90,13 @@ export class PaymentRecord {
   @Prop()
   manualAirtelTill?: string;
 
+  /** Reserved manual Pochi evidence fields. Never imply provider verification. */
+  @Prop()
+  manualPochiDestination?: string;
+
+  @Prop({ enum: ['merchant_confirmed'] })
+  pochiVerification?: 'merchant_confirmed';
+
   /**
    * P0-10C: timestamp of the last durable provider-initiation claim on this
    * record. Set atomically before any provider call so a crash leaves visible,
@@ -245,6 +252,19 @@ export class Order {
   /** Normalized, shop-scoped receipt retained even when the order is voided. */
   @Prop()
   airtelReceiptKey?: string;
+
+  /** Retained across voids, with a separate unique identity for Pochi receipts. */
+  @Prop()
+  pochiReceiptKey?: string;
+
+  @Prop({enum:['recording','review','complete']})
+  pochiCompletion?: 'recording'|'review'|'complete';
+
+  @Prop()
+  pochiReviewReason?: string;
+
+  @Prop()
+  pochiCompletedAt?: Date;
 
   @Prop({ required: true, unique: true, index: true })
   orderNumber: string;
@@ -445,6 +465,10 @@ OrderSchema.index({ shopId: 1, createdAt: -1 });
 OrderSchema.index(
   { shopId: 1, airtelReceiptKey: 1 },
   { unique: true, name: 'shop_airtel_receipt_unique', partialFilterExpression: { airtelReceiptKey: { $type: 'string' } } },
+);
+OrderSchema.index(
+  { shopId: 1, pochiReceiptKey: 1 },
+  { unique: true, name: 'shop_pochi_receipt_unique', partialFilterExpression: { pochiReceiptKey: { $type: 'string' } } },
 );
 // Tenant-scoped checkout idempotency: one logical checkout per shop per key.
 // Partial so historical orders without the key remain outside the index —

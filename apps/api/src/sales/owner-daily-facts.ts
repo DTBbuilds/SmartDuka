@@ -1,5 +1,6 @@
+import {isPochiOrder,completedPochiEvidence} from './pochi-report-evidence';
 import { CURRENCIES } from '../common/currency';
-type Sale = { status?: string; currency?: string; total?: number; payments?: {status?:string;amount?:number}[]; refunds?: {status?:string;amount?:number}[] };
+type Sale = { status?: string; currency?: string; total?: number; pochiReceiptKey?:string;pochiCompletion?:string;paymentStatus?:string;payments?: {status?:string;amount?:number;method?:string;reference?:string;pochiVerification?:string}[]; refunds?: {status?:string;amount?:number}[] };
 const validAmount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 export function ownerDailyFacts(orders: Sale[], configuredCurrency?: string) {
   const counts = { completedOrders: orders.filter(o=>o.status==='completed').length, pendingOrders: orders.filter(o=>o.status==='pending').length };
@@ -11,6 +12,7 @@ export function ownerDailyFacts(orders: Sale[], configuredCurrency?: string) {
   const minor = (v:number)=>Math.round(v*100);
   let billed=0,collected=0,outstanding=0,refunds=0;
   for(const order of orders){
+    if(isPochiOrder(order)&&!completedPochiEvidence(order))return unavailable;
     if(!validAmount(order.total)||!Array.isArray(order.payments))return unavailable;
     const settled=order.payments.filter(p=>p.status==='completed');
     const returned=(order.refunds??[]).filter(r=>r.status==='completed');

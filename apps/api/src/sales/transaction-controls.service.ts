@@ -243,6 +243,7 @@ export class TransactionControlsService {
       throw new NotFoundException('Order not found');
     }
 
+    if(order.pochiReceiptKey&&order.pochiCompletion!=='complete')throw new ConflictException('Pochi receipt requires reconciliation before transaction changes');
     // Idempotent replay: same key + same intent returns the canonical event;
     // same key + different intent is a 409 conflict.
     const prior = (order.refunds ?? []).find(
@@ -548,6 +549,7 @@ export class TransactionControlsService {
       throw new NotFoundException('Order not found');
     }
 
+    if(order.pochiReceiptKey&&order.pochiCompletion!=='complete')throw new ConflictException('Pochi receipt requires reconciliation before transaction changes');
     // Replay / conflict on the durable operation identity.
     if (order.voidOperation) {
       if (order.voidOperation.voidOperationId !== opId) {
@@ -825,6 +827,7 @@ export class TransactionControlsService {
       throw new NotFoundException('Order not found');
     }
 
+    if(order.pochiReceiptKey&&order.pochiCompletion!=='complete')throw new ConflictException('Pochi receipt requires reconciliation before transaction changes');
     const prior = (order.discounts ?? []).find(
       (d) => d.discountOperationId === opId,
     );

@@ -30,6 +30,11 @@ describe('POS checkout recovery', () => {
     expect(checkoutIssue(new PosCheckoutError(409, { message: 'Airtel reference already used' })).title).toBe('Sale not confirmed');
   });
 
+  test('Pochi review errors retain the recorded payment warning',()=>{
+    expect(checkoutIssue(new PosCheckoutError(409,{code:'POS_POCHI_REVIEW'}))).toMatchObject({title:'Pochi reconciliation required'});
+    expect(checkoutIssue(new PosCheckoutError(409,{code:'POS_POCHI_NOT_READY'})).message).toMatch(/existing payment/i);
+  });
+
   test('stock rejections include valid cart limits without leaking an internal message', () => {
     const issue = new PosCheckoutError(400, { code: 'POS_STOCK_CHANGED', message: 'private detail', stockIssues: [
       { productId: 'p1', available: 2, requested: 3 },
@@ -47,7 +52,7 @@ describe('POS checkout recovery', () => {
     expect(canQueueCashCheckout('cash', new PosCheckoutError(503, { code: 'POS_TAX_REVIEW' }))).toBe(false);
     expect(canQueueCashCheckout('cash', new PosCheckoutError(409))).toBe(false);
     expect(canQueueCashCheckout('cash', new TypeError('UI error'))).toBe(false);
-    for (const method of ['mpesa', 'send_money', 'airtel_money', 'stripe', null]) {
+    for (const method of ['mpesa', 'send_money', 'airtel_money', 'pochi_la_biashara', 'stripe', null]) {
       expect(canQueueCashCheckout(method, new PosCheckoutError(0))).toBe(false);
     }
   });

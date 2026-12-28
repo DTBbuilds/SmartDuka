@@ -51,6 +51,11 @@ export class CheckoutPaymentDto {
   manualAirtelTill?: string;
 
   @IsOptional()
+  @IsString()
+  @Matches(/^\+254[17]\d{8}$/)
+  manualPochiDestination?: string;
+
+  @IsOptional()
   @IsBoolean()
   cashierConfirmedReceipt?: boolean;
 

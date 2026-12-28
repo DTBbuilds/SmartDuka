@@ -4,6 +4,7 @@ import { Model, Types } from 'mongoose';
 import { nanoid } from 'nanoid';
 import { Receipt, ReceiptDocument } from '../schemas/receipt.schema';
 import { Order, OrderDocument } from '../schemas/order.schema';
+import { isPochiOrder,completedPochiEvidence } from '../pochi-report-evidence';
 import { CreateReceiptDto } from '../dto/receipt.dto';
 import { formatMoney, getCurrencyConfig } from '../../common/currency';
 
@@ -65,6 +66,7 @@ export class ReceiptService {
       throw new BadRequestException('Order does not belong to this shop');
     }
 
+    if(isPochiOrder(order)&&!completedPochiEvidence(order))throw new BadRequestException('Pochi sale requires reconciliation before receipt issuance');
     // Check if receipt already exists for this order
     const existingReceipt = await this.receiptModel.findOne({
       shopId: new Types.ObjectId(shopId),
@@ -131,7 +133,7 @@ export class ReceiptService {
       shopEmail: dto.shopEmail,
       shopLogo: shopLogo,
       shopTaxPin: dto.shopTaxPin,
-      currency,
+      currency: order.currency || currency,
       branchName: branchName,
       headerMessage: headerMessage,
       items: order.items.map(item => ({
@@ -148,6 +150,7 @@ export class ReceiptService {
         amount: p.amount,
         reference: p.reference,
         mpesaReceiptNumber: p.mpesaReceiptNumber,
+        pochiVerification:p.pochiVerification,
       })) || [],
       primaryPaymentMethod,
       customerName: order.customerName,
@@ -399,6 +402,10 @@ export class ReceiptService {
     for (const payment of receipt.payments) {
       const methodLabel = this.getPaymentMethodLabel(payment.method);
       lines.push(this.formatLine(methodLabel + ':', this.formatCurrency(payment.amount, receipt.currency), width));
+      if(payment.method==='pochi_la_biashara'){
+        if(payment.reference)lines.push('  Ref: '+payment.reference);
+        lines.push(payment.pochiVerification==='merchant_confirmed'?'Merchant-confirmed receipt':'Confirmation evidence unavailable');
+      }
       if (payment.mpesaReceiptNumber) {
         lines.push(`  Ref: ${payment.mpesaReceiptNumber}`);
       }
@@ -435,6 +442,7 @@ export class ReceiptService {
     const labels: Record<string, string> = {
       cash: 'Cash',
       mpesa: 'M-Pesa',
+      pochi_la_biashara: 'Pochi la Biashara',
       card: 'Card',
       qr: 'QR Pay',
       other: 'Other',

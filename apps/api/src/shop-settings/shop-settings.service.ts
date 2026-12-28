@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, ForbiddenException } from '@nestjs/common';
+import { isPochiDestination } from './pochi-configuration';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { ShopSettings } from './shop-settings.schema';
@@ -169,6 +170,13 @@ export class ShopSettingsService {
   }
 
   async update(shopId: string, dto: UpdateShopSettingsDto): Promise<ShopSettings> {
+    if(dto.pochiBusinessPhone!==undefined){
+      const phone=dto.pochiBusinessPhone;
+      if(phone!==''&&!isPochiDestination(phone))throw new BadRequestException('Invalid Pochi business mobile number');
+      const shop=await this.findShop(shopId);
+      if(!shop||shop.status!=='active')throw new ForbiddenException('Active shop required');
+      if(phone!==''&&shop.currency!=='KES')throw new BadRequestException('Pochi configuration requires a KES shop');
+    }
     return this.model.findOneAndUpdate(
       { shopId },
       { ...dto, updatedAt: new Date() },

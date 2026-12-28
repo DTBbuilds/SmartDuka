@@ -74,7 +74,7 @@ export function retailReceiptMarkup(receipt: ReceiptData): string {
     dateStyle: 'medium', timeStyle: 'short',
   }).format(date);
   const method = ({
-    cash: 'Cash', mpesa: 'M-Pesa', airtel_money: 'Airtel Money', card: 'Card',
+    cash: 'Cash', mpesa: 'M-Pesa', airtel_money: 'Airtel Money', pochi_la_biashara:'Pochi la Biashara', card: 'Card',
     qr: 'QR payment', mixed: 'Mixed payment', send_money: 'Send Money',
   } as Record<string, string>)[receipt.paymentMethod ?? ''] || receipt.paymentMethod || 'Not recorded';
   const footer = style?.showFooter === false ? '' :
@@ -113,6 +113,7 @@ export function retailReceiptMarkup(receipt: ReceiptData): string {
     </section>
     <section class="rd-payment">
       ${row('Payment method', method)}
+      ${receipt.paymentMethod==='pochi_la_biashara'?row('Evidence',receipt.pochiVerification==='merchant_confirmed'?'Merchant-confirmed':'Confirmation unavailable'):''}
       ${receipt.paymentReference || receipt.mpesaReceiptNumber ? row('Payment ref.', (receipt.paymentReference || receipt.mpesaReceiptNumber)!) : ''}
       ${receipt.amountTendered !== undefined && receipt.paymentMethod === 'cash' ? row('Cash received', fmt(receipt.amountTendered)) : ''}
       ${receipt.change !== undefined && receipt.paymentMethod === 'cash' ? row('Change', fmt(receipt.change)) : ''}
