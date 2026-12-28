@@ -1851,6 +1851,30 @@ If you did not request a password reset, you can safely ignore this email — yo
     };
   }
 
+  async lockCashierRegister(user:any){
+    if(user?.role!=='cashier'||!user.sessionId||!this.tokenService)throw new UnauthorizedException('Cashier session required');
+    const account=await this.usersService.findById(user.sub);
+    const shop=await this.shopsService.findById(user.shopId);
+    if(!account||account.status!=='active'||account.role!=='cashier'||String((account as any).shopId)!==user.shopId||shop?.status!=='active')throw new UnauthorizedException('Register unavailable');
+    return this.tokenService.lockRegister(user.sessionId,user.sub,user.shopId);
+  }
+
+  async unlockCashierRegister(ticket:string,shopId:string,pin:string,ipAddress:string){
+    if(!this.tokenService||!this.pinAttemptService||typeof pin!=='string'||!/^\d{4,6}$/.test(pin)||typeof shopId!=='string'||!Types.ObjectId.isValid(shopId))throw new UnauthorizedException('Register unlock unavailable');
+    this.pinAttemptService.assertAllowed(shopId,ipAddress);
+    const {session,hash}=await this.tokenService.reserveRegisterUnlock(ticket,shopId);
+    const account=await this.usersService.findById(String(session.userId));
+    const shop=await this.shopsService.findById(shopId);
+    if(!account||account.status!=='active'||account.role!=='cashier'||String((account as any).shopId)!==shopId||shop?.status!=='active'||!(await this.usersService.validatePin(account,pin))){
+      this.pinAttemptService.recordFailure(shopId,ipAddress);
+      throw new UnauthorizedException('Register unlock unavailable');
+    }
+    const user={id:String(session.userId),email:account.email,name:(account as any).name,role:'cashier',shopId,branchId:(account as any).branchId?.toString(),cashierId:(account as any).cashierId};
+    const tokens=await this.tokenService.finishRegisterUnlock(session,hash,{sub:user.id,email:user.email,name:user.name,role:user.role,shopId,branchId:user.branchId,cashierId:user.cashierId});
+    this.pinAttemptService.recordSuccess(shopId,ipAddress);
+    return {user,shop:{id:shopId,name:shop.name,status:shop.status,currency:(shop as any).currency},tokens};
+  }
+
   /**
    * Refresh token with rotation - uses refresh token to issue new token pair
    * This is the secure way to refresh - old refresh token is invalidated
