@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import PDFDocument from 'pdfkit';
 import { formatMoney } from '../common/currency';
 import type { FinancialEvidence } from './digest-financial-evidence';
+import type { InventoryDigest } from './digest-inventory.service';
 
 /**
  * EMAIL-REPORTS-CORE1 (Phase E) — PROFESSIONAL REPORT PRESENTATION.
@@ -39,6 +40,7 @@ export interface ReportMetrics {
   profitability?: { costOfGoodsSold: number | null; grossProfit: number | null; grossMargin: number | null; costedLines: number; totalLines: number; reason: string | null };
   financialEvidence?: FinancialEvidence;
   inventoryNote?: string;
+  inventoryDigest?: InventoryDigest;
   previousPeriod?: { billedRevenue: number; orders: number } | null;
   insights: Array<{ kind: 'fact' | 'suggestion'; text: string }>;
   dashboardUrl: string;
@@ -192,6 +194,7 @@ export class ReportRendererService {
     ${metrics.profitability?.reason ? '<p style="font-size:12px;color:#6b7280;">Profit unavailable: ' + escapeHtml(metrics.profitability.reason) + '.</p>' : ''}
     ${metrics.profitability?.grossProfit != null ? '<p style="font-size:12px;color:#6b7280;">Gross profit uses recorded sale costs, excludes tax and operating expenses; it is not net profit.</p>' : ''}
     ${this.lowStockTable(metrics)}
+    ${metrics.inventoryDigest ? '<h3 style="font-size:14px;color:#111827;">Inventory intelligence — current review</h3><p style="font-size:11px;color:#6b7280;">As of '+escapeHtml(metrics.inventoryDigest.asOf)+'</p><table role="presentation" width="100%" cellspacing="0" cellpadding="0">'+metrics.inventoryDigest.rows.map(r=>'<tr><td style="padding:8px;border-bottom:1px solid #e5e7eb;font-size:12px;">'+escapeHtml(r.label)+'</td><td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:right;font-size:12px;font-weight:600;">'+escapeHtml(r.value)+'</td></tr>').join('')+'</table>'+metrics.inventoryDigest.reminders.map(t=>'<p style="font-size:12px;color:#6b7280;">'+escapeHtml(t)+'</p>').join('') : ''}
     ${metrics.inventoryNote ? '<p style="font-size:12px;color:#6b7280;">' + escapeHtml(metrics.inventoryNote) + '</p>' : ''}
     ${this.insightsSection(metrics)}
     <table role="presentation" cellpadding="0" cellspacing="0" style="margin:16px auto;">
@@ -256,6 +259,7 @@ export class ReportRendererService {
       for (const i of metrics.insights) lines.push(`  [${i.kind === 'fact' ? 'Fact' : 'Suggestion'}] ${i.text}`);
     }
     lines.push('');
+    if(metrics.inventoryDigest){lines.push('Inventory intelligence — current review ('+metrics.inventoryDigest.asOf+')');for(const r of metrics.inventoryDigest.rows)lines.push(r.label+': '+r.value);for(const t of metrics.inventoryDigest.reminders)lines.push('Review: '+t);}
     if (metrics.inventoryNote) lines.push(metrics.inventoryNote);
     lines.push(`Full business report: ${metrics.dashboardUrl}`);
     lines.push(`Manage reports: ${metrics.preferencesUrl}`);
@@ -412,6 +416,17 @@ export class ReportRendererService {
       });
     }
 
+    if(metrics.inventoryDigest){
+      ensureSpace(32);
+      doc.fillColor('#111827').fontSize(12).font('Helvetica-Bold').text('Inventory intelligence — current review',48,y);y+=20;
+      const lines=['As of '+metrics.inventoryDigest.asOf,...metrics.inventoryDigest.rows.map(r=>r.label+': '+r.value),...metrics.inventoryDigest.reminders.map(t=>'Review: '+t)];
+      for(const line of lines){
+        doc.font('Helvetica').fontSize(9);
+        const h=doc.heightOfString(escapePdf(line),{width:W})+10;
+        ensureSpace(h);
+        doc.fillColor('#374151').font('Helvetica').fontSize(9).text(escapePdf(line),48,y,{width:W});y+=h;
+      }
+    }
     if (metrics.inventoryNote) {
       ensureSpace(42);
       doc.fillColor('#6b7280').fontSize(9).font('Helvetica').text(metrics.inventoryNote, 48, y + 4, {width: W});
