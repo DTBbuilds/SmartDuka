@@ -228,6 +228,25 @@ describe('QUALITY-CORE1 checkout financial integrity', () => {
     expect(paymentTxnArgs).toHaveLength(0);
   });
 
+  describe('manual Pochi checkout',()=>{
+    const settings={tax:{enabled:true,rate:0.16},pochiBusinessPhone:'+254700000001'};
+    const dto=()=>({items:incidentItems(),idempotencyKey:'pochi-checkout-test',expectedTotal:INCIDENT_TOTAL,payments:[{method:'pochi_la_biashara',amount:INCIDENT_TOTAL,reference:' test12345 ',manualPochiDestination:'+254700000001',cashierConfirmedReceipt:true}]});
+    it('records separate merchant-confirmed evidence',async()=>{
+      await boot({settings});jest.spyOn(service,'manualPochiAvailable').mockResolvedValue(true);
+      await service.checkout(SHOP,USER_A,undefined as any,dto());
+      expect(orderCtorArgs[0]).toMatchObject({pochiReceiptKey:'TEST12345',paymentStatus:'paid',payments:[{method:'pochi_la_biashara',reference:'TEST12345',manualPochiDestination:'+254700000001',pochiVerification:'merchant_confirmed'}]});
+      expect(paymentTxnArgs[0]).toMatchObject({paymentMethod:'pochi_la_biashara',referenceNumber:'TEST12345',status:'completed'});
+    });
+    it('fails closed when unavailable or destination changed',async()=>{
+      await boot({settings});jest.spyOn(service,'manualPochiAvailable').mockResolvedValue(false);
+      await expect(service.checkout(SHOP,USER_A,undefined as any,dto())).rejects.toThrow(ConflictException);
+      jest.spyOn(service,'manualPochiAvailable').mockResolvedValue(true);
+      const d=dto();d.payments[0].manualPochiDestination='+254700000002';
+      await expect(service.checkout(SHOP,USER_A,undefined as any,d)).rejects.toThrow(ConflictException);
+      expect(orderCtorArgs).toHaveLength(0);
+    });
+  });
+
   describe('manual Airtel Till via canonical checkout', () => {
     const settings = { tax: { enabled: true, rate: 0.16 }, airtelMoneyTill: '123456' };
     const dto = () => ({
