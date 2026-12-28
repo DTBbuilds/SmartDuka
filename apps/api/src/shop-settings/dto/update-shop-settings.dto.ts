@@ -124,6 +124,11 @@ export class UpdateShopSettingsDto {
   @Matches(/^(?:[0-9]{5,12})?$/)
   airtelMoneyTill?: string;
 
+  @IsOptional()
+  @IsString()
+  @Matches(/^(?:\+254[17]\d{8})?$/)
+  pochiBusinessPhone?: string;
+
   // QUALITY-CORE1: nested tax settings. The previous DTO had no `tax`
   // property at all, so the global forbidNonWhitelisted ValidationPipe
   // rejected every tax-settings save from the admin UI.
