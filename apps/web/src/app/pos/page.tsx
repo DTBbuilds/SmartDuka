@@ -1886,6 +1886,7 @@ function POSContent() {
         cashierName,
         paymentMethod: selectedPaymentMethod || 'cash',
         paymentReference: recordingAirtel ? order.payments?.[0]?.reference : undefined,
+         pochiVerification: recordingPochi&&order.payments?.[0]?.pochiVerification==='merchant_confirmed'?'merchant_confirmed' as const:undefined,
         amountTendered: selectedPaymentMethod === 'cash' ? amountTendered : undefined,
         change: selectedPaymentMethod === 'cash' ? Math.max(0, amountTendered - (order.total ?? payable)) : undefined,
         // Shop details from settings or defaults
