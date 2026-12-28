@@ -74,6 +74,22 @@ async function run() {
    };
    const a=await open('admin');
    await a.page.goto(origin+'/inbox',{waitUntil:'domcontentloaded'});
+   const help=a.page.getByRole('link',{name:/^Help Center(?:,|$)/}).and(a.page.locator('a:visible'));
+   await help.waitFor({timeout:60000});
+   assert.equal(await help.getAttribute('href'),'/inbox');
+   assert.equal(await help.getAttribute('aria-current'),'page');
+   if(viewport.width<1024){
+     const bounds=await help.boundingBox();
+     assert.ok(bounds&&bounds.width>=44&&bounds.height>=44,'mobile Help control has a generous target');
+     assert.ok(bounds.x>=0&&bounds.x+bounds.width<=viewport.width,'Help fits inside header');
+     assert.equal((await help.innerText()).trim(),'Help');
+   }
+   await a.page.getByRole('tab',{name:'Contact',exact:true}).click();
+   assert.equal(await a.page.getByRole('tab',{name:'Contact',exact:true}).getAttribute('aria-selected'),'true');
+   await a.page.getByRole('tab',{name:'Guides',exact:true}).click();
+   await a.page.getByText('Frequently Asked Questions',{exact:true}).waitFor();
+   await a.page.getByRole('tab',{name:'Requests',exact:true}).click();
+   assert.equal(await a.page.getByRole('tab',{name:'Requests',exact:true}).getAttribute('aria-selected'),'true');
    await a.page.getByRole('button',{name:'New support request',exact:true}).first().click({timeout:60000});
    await a.page.getByPlaceholder('What do you need help with?').fill('Fixture inventory assistance');
    await a.page.getByPlaceholder('Describe your issue or question...').fill('My fixture import needs help.');
