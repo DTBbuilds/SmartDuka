@@ -10,6 +10,7 @@ import { hotDataManager } from './hot-data-manager';
 import { recordShopLogin, getPreferredShop, getRecentShops, getDeviceId, type RecentShop } from './device-memory';
 import { storeToken, storeShop, storeUser, clearSession, validateSessionIntegrity, shouldRefreshToken, refreshToken as refreshAuthToken, storeCsrfToken, getCsrfToken, resetRefreshAttempts, syncWorkspaceRoutingCookie } from './secure-session';
 
+import { canResumeRetailSession } from './retail-session-policy';
 import { decodeWorkspaceClaims, RegistrationResultError, type RegistrationDestination, registrationDestination } from './registration-handoff';
 
 export type AuthUser = {
@@ -77,7 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (typeof window === 'undefined') return;
     
     const initializeSession = async () => {
-      const storedToken = window.localStorage.getItem('smartduka:token');
+      let storedToken = window.localStorage.getItem('smartduka:token');
       const storedShop = window.localStorage.getItem('smartduka:shop');
       const storedDemoMode = window.localStorage.getItem(DEMO_MODE_KEY);
       
@@ -92,15 +93,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return;
           }
           
-          const decoded = decodeWorkspaceClaims(storedToken);
+          let decoded = decodeWorkspaceClaims(storedToken);
           
           // Check if token is expired
           const isExpired = decoded.exp && Date.now() >= decoded.exp * 1000;
           if (isExpired) {
-            console.warn('Token expired, clearing session');
-            clearSession();
-            setLoading(false);
-            return;
+            const lastActivity=window.localStorage.getItem('smartduka:lastActivity');
+            if(decoded.role==='super_admin'||!canResumeRetailSession(lastActivity,Date.now())){
+              clearSession();setLoading(false);return;
+            }
+            const renewed=await refreshAuthToken();
+            // Never present an expired access token as an authenticated workspace.
+            if(!renewed||window.localStorage.getItem('smartduka:token')!==renewed.accessToken){
+              setLoading(false);return;
+            }
+            storedToken=renewed.accessToken;
+            decoded=decodeWorkspaceClaims(storedToken);
           }
           
           setUser(decoded);
@@ -129,7 +137,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             const refreshResult = await refreshAuthToken();
             if (refreshResult) {
               setToken(refreshResult.accessToken);
-              const newDecoded = JSON.parse(atob(refreshResult.accessToken.split('.')[1]));
+              const newDecoded = decodeWorkspaceClaims(refreshResult.accessToken);
               setUser(newDecoded);
               // Update status manager with new token
               statusManager.updateToken(refreshResult.accessToken);
@@ -156,7 +164,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const refreshResult = await refreshAuthToken();
         if (refreshResult) {
           setToken(refreshResult.accessToken);
-          const newDecoded = JSON.parse(atob(refreshResult.accessToken.split('.')[1]));
+          const newDecoded = decodeWorkspaceClaims(refreshResult.accessToken);
           setUser(newDecoded);
           // Update status manager with new token
           statusManager.updateToken(refreshResult.accessToken);
@@ -170,7 +178,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Check every 2 minutes
     const interval = setInterval(checkAndRefresh, 2 * 60 * 1000);
     
-    return () => clearInterval(interval);
+    window.addEventListener('online',checkAndRefresh);
+    return () => {clearInterval(interval);window.removeEventListener('online',checkAndRefresh);};
   }, [token]);
 
   // Listen for token-refreshed events from session expiry warning component
@@ -181,7 +190,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         console.log('[Auth] Token refreshed via session extension');
         setToken(accessToken);
         try {
-          const newDecoded = JSON.parse(atob(accessToken.split('.')[1]));
+          const newDecoded = decodeWorkspaceClaims(accessToken);
           setUser(newDecoded);
           // Update status manager with new token
           statusManager.updateToken(accessToken);
