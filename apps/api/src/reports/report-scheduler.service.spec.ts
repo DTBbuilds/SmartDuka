@@ -62,6 +62,7 @@ describe('EMAIL-REPORTS-CORE1 durable report scheduler', () => {
         return makeRun(data);
       }),
       {
+        exists: jest.fn(async()=>null),
         create: jest.fn((data: any) => {
           if (data.runId && runs.some((r) => r.runId === data.runId)) {
             const err: any = new Error('E11000');
@@ -137,7 +138,7 @@ describe('EMAIL-REPORTS-CORE1 durable report scheduler', () => {
           lean: jest.fn(() => ({
             exec: jest.fn().mockResolvedValue(
               opts.shop === undefined
-                ? { name: 'Load & Go', currency: 'KES', ownerId: 'owner-1' }
+                ? { name: 'Load & Go', currency: 'KES', ownerId: 'owner-1', status:'active' }
                 : opts.shop,
             ),
           })),
@@ -289,6 +290,13 @@ describe('EMAIL-REPORTS-CORE1 durable report scheduler', () => {
     expect(emailService.sendEmail).not.toHaveBeenCalled();
     expect(runs[0].status).toBe('suppressed');
     expect(runs[0].lastError).toBe('unsubscribed');
+  });
+
+  it('disabled frequency after queueing suppresses delivery',async()=>{
+    const {scheduler,runs,emailService,preferencesService}=boot({flag:'true'});
+    await scheduler.onModuleInit();await scheduler.createDueRuns();
+    const p=await preferencesService.getOrCreate(SHOP);p.daily.enabled=false;
+    await scheduler.deliverPendingRuns();expect(emailService.sendEmail).not.toHaveBeenCalled();expect(runs[0].status).toBe('suppressed');
   });
 
   it('no verified recipients → suppressed (never sent, never silently "delivered")', async () => {
