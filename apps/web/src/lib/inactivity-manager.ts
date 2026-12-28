@@ -1,6 +1,7 @@
 'use client';
 
-import { signOutCurrentSession } from './secure-session';
+import { signOutCurrentSession, parseToken } from './secure-session';
+import { isPersonalSessionClaim } from './retail-session-policy';
 
 export interface InactivityState {
   isActive: boolean;
@@ -142,6 +143,12 @@ class InactivityManager {
     const token = localStorage.getItem('smartduka:token');
     if (!token) {
       // Not logged in, no need to track
+      return;
+    }
+
+    // A server-issued personal session is governed by its server expiry, not this UI timer.
+    if (isPersonalSessionClaim(parseToken(token))) {
+      if(this.state.showWarning || this.state.timeUntilLogout!==null) this.updateState({showWarning:false,timeUntilLogout:null});
       return;
     }
 
