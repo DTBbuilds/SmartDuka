@@ -5,6 +5,7 @@ import { Model, Types } from 'mongoose';
 import {
   SubscriptionInvoice,
   SubscriptionInvoiceDocument,
+  InvoiceStatus,
 } from './schemas/subscription-invoice.schema';
 import {
   PaymentAttempt,
@@ -1053,7 +1054,7 @@ export class SubscriptionMpesaService implements OnModuleInit {
         invoiceId: invoice._id.toString(),
         invoiceNumber: invoice.invoiceNumber,
         mpesaReceiptNumber: normalizedReceipt,
-        phoneNumber: normalizedSenderPhone,
+        phoneNumber: normalizedSenderPhone ?? undefined,
         initiatedAt: new Date(),
         metadata: {
           source: 'send_money',
@@ -1146,7 +1147,7 @@ export class SubscriptionMpesaService implements OnModuleInit {
           CheckoutRequestID,
         );
         await this.invoiceModel.updateOne(
-          { _id: invoice._id, status: { $ne: 'paid' } },
+          { _id: invoice._id, status: { $ne: InvoiceStatus.PAID } },
           {
             $set: {
               'paymentAttempt.callbackReceived': new Date(),
@@ -1173,7 +1174,7 @@ export class SubscriptionMpesaService implements OnModuleInit {
               `(receipt=${mpesaReceiptNumber}) — NOT settling`,
           );
           await this.invoiceModel.updateOne(
-            { _id: invoice._id, status: { $ne: 'paid' } },
+            { _id: invoice._id, status: { $ne: InvoiceStatus.PAID } },
             {
               $set: {
                 'paymentAttempt.amountMismatch': true,
@@ -1337,10 +1338,10 @@ export class SubscriptionMpesaService implements OnModuleInit {
     },
   ): Promise<boolean> {
     const settleResult = await this.invoiceModel.updateOne(
-      { _id: invoice._id, status: { $ne: 'paid' } },
+      { _id: invoice._id, status: { $ne: InvoiceStatus.PAID } },
       {
         $set: {
-          status: 'paid',
+          status: InvoiceStatus.PAID,
           paidAt: new Date(),
           paymentMethod: 'mpesa_stk',
           mpesaReceiptNumber: fields.receiptNumber,
