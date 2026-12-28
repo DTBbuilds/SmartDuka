@@ -372,9 +372,16 @@ export function clearSession(): void {
  */
 export async function signOutCurrentSession():Promise<boolean>{
  const source=getToken(), csrf=getCsrfToken();
+ const claims=source?parseToken(source):null;
+ const personal=isPersonalSessionClaim(claims);
+ const deviceId=personal?getDeviceId():null;
  clearSession();
  if(!source||typeof window==='undefined')return false;
  try{
+  if(personal){
+   const response=await fetch(`${config.apiUrl}/auth/personal-logout`,{method:'POST',credentials:'include',keepalive:true,signal:AbortSignal.timeout(5000),headers:{'Content-Type':'application/json'},body:JSON.stringify({deviceId,personalSessionId:claims.sessionId})});
+   return response.ok;
+  }
   const response=await fetch(`${config.apiUrl}/auth/logout`,{
    method:'POST',credentials:'include',keepalive:true,signal:AbortSignal.timeout(5000),
    headers:{Authorization:`Bearer ${source}`,...(csrf?{'X-CSRF-Token':csrf}:{})},
