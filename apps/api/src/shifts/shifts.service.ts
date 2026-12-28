@@ -111,6 +111,7 @@ export class ShiftsService {
     totalSales: number;
     transactionCount: number;
     expectedCash: number;
+    pochiRecordedGrossKES?: number;
   }> {
     const shift = await this.getShiftById(shiftId, shopId, actorId, actorRole);
     if (!shift) {
@@ -128,6 +129,11 @@ export class ShiftsService {
       {
         $project: {
           total: 1,
+          pochiGross: {$cond:[
+            {$and:[{$eq:['$pochiCompletion','complete']},{$eq:['$currency','KES']},{$eq:['$paymentStatus','paid']},{$eq:[{$size:{$ifNull:['$payments',[]]}},1]}]},
+            {$sum:{$map:{input:{$filter:{input:{$ifNull:['$payments',[]]},as:'p',cond:{$and:[{$eq:['$p.method','pochi_la_biashara']},{$eq:['$p.status','completed']},{$eq:['$p.pochiVerification','merchant_confirmed']},{$eq:['$p.reference','$pochiReceiptKey']},{$eq:['$p.amount','$total']}]}}},as:'p',in:'$p.amount'}}},
+            0
+          ]},
           // P0-10: expected cash = confirmed cash receipts − completed cash
           // refunds. Non-cash payments never enter the till; refunds marked
           // 'manual_required' reduce nothing until the money actually moves.
@@ -188,6 +194,7 @@ export class ShiftsService {
           totalSales: { $sum: '$total' },
           transactionCount: { $sum: 1 },
           cashIn: { $sum: '$cashIn' },
+          pochiRecordedGrossKES:{$sum:'$pochiGross'},
           cashRefunds: { $sum: '$cashRefunds' },
         },
       },
@@ -204,6 +211,7 @@ export class ShiftsService {
       totalSales: shiftSales.totalSales,
       transactionCount: shiftSales.transactionCount,
       expectedCash,
+      ...(Number.isFinite(shiftSales.pochiRecordedGrossKES)&&shiftSales.pochiRecordedGrossKES>0?{pochiRecordedGrossKES:shiftSales.pochiRecordedGrossKES}:{}),
     };
   }
 
