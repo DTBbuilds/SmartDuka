@@ -61,6 +61,18 @@ export class Session {
 
   @Prop()
   terminatedReason?: string;
+
+  @Prop()
+  registerLockedAt?: Date;
+
+  @Prop()
+  registerLockExpiresAt?: Date;
+
+  @Prop({select:false})
+  registerLockHash?: string;
+
+  @Prop({default:0})
+  registerUnlockAttempts?: number;
 }
 
 export const SessionSchema = SchemaFactory.createForClass(Session);
