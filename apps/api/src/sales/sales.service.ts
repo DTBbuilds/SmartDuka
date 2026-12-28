@@ -16,6 +16,7 @@ import { CheckoutDto } from './dto/checkout.dto';
 import { InventoryService } from '../inventory/inventory.service';
 import { ActivityService } from '../activity/activity.service';
 import { validateManualAirtel } from './manual-airtel';
+import { POCHI_PAYMENT_METHOD } from '../shop-settings/pochi-configuration';
 import { PaymentTransactionService } from '../payments/services/payment-transaction.service';
 import {
   PaginatedResponse,
@@ -98,6 +99,11 @@ export class SalesService {
     dto: CheckoutDto,
     actorName?: string,
   ): Promise<OrderDocument> {
+    // SD-POCHI-001A: reserve this identity but do not permit recording
+    // until the dedicated evidence, reconciliation and index gates ship.
+    if(dto.payments?.some(p=>typeof p.method==='string'&&p.method.trim().toLowerCase()===POCHI_PAYMENT_METHOD)){
+      throw new BadRequestException({code:'POS_POCHI_NOT_READY',message:'Pochi checkout recording is not available yet. No payment was recorded.'});
+    }
     // STEP 1: VALIDATE INPUT
     if (!dto.items || dto.items.length === 0) {
       throw new BadRequestException('Cart must contain at least one item');
