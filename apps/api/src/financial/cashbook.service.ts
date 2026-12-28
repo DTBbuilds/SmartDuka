@@ -9,6 +9,7 @@ import { PaymentTransaction, PaymentTransactionDocument } from '../payments/sche
 import { requireShopObjectId } from '../common/shop-record-scope';
 import { addCalendarDays, localYmd, shopDayRangeUtc, shopTimezone } from '../common/shop-business-day';
 import { CashbookEntry, CashbookSource, cashbookEntry, inRange, sourceTotals } from './cashbook-facts';
+import {matchesPochiProjection} from '../sales/pochi-report-evidence';
 const LIMIT=200;
 @Injectable()
 export class CashbookService{
@@ -49,20 +50,24 @@ export class CashbookService{
   };
   const sources=await Promise.all([
    source('pos',async()=>{
-    const docs=await this.payments.find({shopId:tenant,status:'completed',completedAt:range}).select('orderId orderNumber paymentMethod amount completedAt mpesaTransactionId stripePaymentIntentId').sort({completedAt:-1,_id:-1}).limit(LIMIT+1).lean().exec();
+    const docs=await this.payments.find({shopId:tenant,status:'completed',completedAt:range}).select('orderId orderNumber paymentMethod amount completedAt mpesaTransactionId stripePaymentIntentId referenceNumber pochiReceiptKey pochiVerification').sort({completedAt:-1,_id:-1}).limit(LIMIT+1).lean().exec();
     const visible=docs.slice(0,LIMIT);
     const ids=visible.map(d=>d.orderId).filter(id=>id instanceof Types.ObjectId);
-    const orders=await this.orders.find({shopId:tenant,_id:{$in:ids}}).select('currency transactionType deletedAt status').lean().exec();
+    const orders=await this.orders.find({shopId:tenant,_id:{$in:ids}}).select('currency transactionType deletedAt status paymentStatus total payments pochiReceiptKey pochiCompletion').lean().exec();
     const lookup=new Map(orders.map(o=>[String(o._id),o]));
     const providerIds=new Set<string>(),duplicates=new Set<string>();
-    const provider=(p:typeof visible[number])=>p.mpesaTransactionId?'mpesa:'+p.mpesaTransactionId:p.stripePaymentIntentId?'stripe:'+p.stripePaymentIntentId:null;
+    const provider=(p:typeof visible[number])=>p.mpesaTransactionId?'mpesa:'+p.mpesaTransactionId:p.stripePaymentIntentId?'stripe:'+p.stripePaymentIntentId:p.pochiReceiptKey?'pochi:'+p.pochiReceiptKey:null;
     for(const p of visible){const key=provider(p);if(key){if(providerIds.has(key))duplicates.add(key);providerIds.add(key);}}
     const rows=visible.flatMap(p=>{
      if(!inRange(p.completedAt,start,end))return [];
      const order=lookup.get(String(p.orderId)),key=provider(p);
-     return [cashbookEntry({id:String(p._id),source:'pos',date:p.completedAt,description:p.orderNumber,method:p.paymentMethod,currency:order?.currency,amount:p.amount,review:!order||order.transactionType!=='sale'||!!order.deletedAt||order.status==='void'||!!(key&&duplicates.has(key))})];
+     return [cashbookEntry({id:String(p._id),source:'pos',date:p.completedAt,description:p.orderNumber,method:p.paymentMethod,currency:order?.currency,amount:p.amount,review:!order||order.transactionType!=='sale'||!!order.deletedAt||order.status==='void'||!!(key&&duplicates.has(key))||(p.paymentMethod==='pochi_la_biashara'&&!matchesPochiProjection(order,p))})];
     });
-    return {rows,limited:docs.length>LIMIT||rows.length!==visible.length};
+    const pending=await this.orders.find({shopId:tenant,createdAt:range,pochiReceiptKey:{$type:'string'},pochiCompletion:{$ne:'complete'},deletedAt:null,status:{$ne:'void'}}).select('orderNumber createdAt currency').limit(LIMIT+1).lean().exec();
+    const projected=new Set(visible.map(p=>String(p.orderId)));
+    const unresolved=pending.slice(0,LIMIT).filter(o=>!projected.has(String(o._id))&&inRange(o.createdAt,start,end));
+    const reviewRows=unresolved.map(o=>cashbookEntry({id:'pochi-review:'+String(o._id),source:'pos',date:o.createdAt!,description:o.orderNumber+' — Pochi reconciliation required',method:'pochi_la_biashara',currency:o.currency,review:true}));
+    return {rows:[...rows,...reviewRows],limited:docs.length>LIMIT||pending.length>LIMIT||rows.length!==visible.length};
    }),
    source('repayment',async()=>{
     const docs=await this.invoices.find({shopId:tenant,type:'sale',orderId:null,currencySource:'shop_at_creation',payments:{$elemMatch:{date:range,method:'cash',approvalStatus:'auto_approved',recordedBy:{$exists:true}}}}).select('invoiceNumber currency status payments').sort({_id:1}).limit(LIMIT+1).lean().exec();
