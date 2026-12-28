@@ -20,7 +20,7 @@ export function classifySessionRecovery(source:string,current:string|null,previo
 export function isPersonalSessionClaim(claims:unknown):boolean {
  if(!claims || typeof claims!=='object') return false;
  const c=claims as {role?:unknown;persistentPersonal?:unknown;sessionId?:unknown};
- return c.role==='admin'&&c.persistentPersonal===true&&typeof c.sessionId==='string'&&c.sessionId.length>0;
+ return (c.role==='admin'||c.role==='super_admin')&&c.persistentPersonal===true&&typeof c.sessionId==='string'&&c.sessionId.length>0;
 }
 export function canAttemptSessionRecovery(claims:unknown,lastActivity:unknown,now:number):boolean {
  if(isPersonalSessionClaim(claims)) return true;
