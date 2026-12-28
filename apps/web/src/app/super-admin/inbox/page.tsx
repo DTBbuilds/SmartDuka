@@ -291,13 +291,14 @@ function SuperAdminInboxContent() {
         <section aria-label="Support email health" className="mb-4 rounded-xl border bg-card p-4">
           <h2 className="font-semibold">Email notification health</h2>
           {healthError ? <p role="alert" className="text-sm text-destructive">Unable to confirm notification health. Check again before relying on email alerts.</p> : !emailHealth ? <p className="text-sm text-muted-foreground">Checking notification health…</p> : <>
-            <p className="mt-1 text-sm">{!emailHealth.enabled ? 'Email notifications are disabled.' : !emailHealth.recipientConfigured || !emailHealth.providerReady ? 'Email notifications are configured incompletely. Review settings.' : 'Email worker enabled; recipient and provider configured. Actual delivery requires provider evidence.'}</p>
+            <p className="mt-1 text-sm">{!emailHealth.enabled ? 'Email notifications are disabled.' : !emailHealth.recipientConfigured || !emailHealth.providerReady || !emailHealth.dispatchStartConfigured ? 'Email notifications are configured incompletely. Review settings.' : 'Email worker enabled; recipient and provider configured. Actual delivery requires provider evidence.'}</p>
             <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 text-sm">
               {[
                 ['Queued / sending', (emailHealth.counts.queued || 0) + (emailHealth.counts.sending || 0)],
                 ['Provider accepted', emailHealth.counts.accepted || 0],
                 ['Reported delivered', emailHealth.counts.delivered || 0],
                 ['Needs review', (emailHealth.counts.unconfirmed || 0) + (emailHealth.counts.failed || 0)],
+                ['Historical alerts held', emailHealth.counts.held || 0],
               ].map(([label, value]) => <div key={label} className="min-w-0 rounded-lg bg-muted p-2"><p className="text-xs text-muted-foreground">{label}</p><p className="text-lg font-semibold">{value}</p></div>)}
             </div>
             <p className="mt-2 text-xs text-muted-foreground">Checked {new Date(emailHealth.asOf).toLocaleString()} · <a href="/super-admin/emails" className="underline">Email audit log</a></p>
