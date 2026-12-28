@@ -372,7 +372,7 @@ export class SystemConfigService {
           updatedByEmail,
         } 
       },
-      { new: true },
-    );
+      { returnDocument: 'after' },
+    ).exec();
   }
 }
