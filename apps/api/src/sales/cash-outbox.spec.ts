@@ -12,8 +12,9 @@ describe('Cash outbox authority',()=>{
   expect(()=>assertCashOutboxIntent({...dto(),payments:[{...dto().payments[0],method:'mpesa'}]},user,branch)).toThrow();
  });
  it('replays only a fully completed matching cash sale',()=>{
-  const order={cashOutboxCompletion:'complete',userId:user,branchId:branch,status:'completed',paymentStatus:'paid',total:100};
+  const order={cashOutboxCompletion:'complete',userId:user,branchId:branch,status:'completed',paymentStatus:'paid',total:100,payments:[{method:'cash',status:'completed',amount:100,amountTendered:120,change:20}]};
   expect(()=>assertCashOutboxReplay(order,dto(),user,branch)).not.toThrow();
+  expect(()=>assertCashOutboxReplay(order,{...dto(),payments:[{...dto().payments[0],amountTendered:130,change:30}]},user,branch)).toThrow();
   for(const patch of [{cashOutboxCompletion:'recording'},{cashOutboxCompletion:'review'},{userId:'other'},{total:99},{status:'pending'}])expect(()=>assertCashOutboxReplay({...order,...patch},dto(),user,branch)).toThrow();
  });
 });
