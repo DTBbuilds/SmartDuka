@@ -69,8 +69,16 @@ jobs:
           pnpm audit --prod --audit-level=high --json > candidate/production-audit.json
           code=$?
           set -e
-          node -e 'const a=require("./candidate/production-audit.json"); if(!a.metadata?.vulnerabilities) process.exit(1); console.log(JSON.stringify(a.metadata.vulnerabilities)); for(const v of Object.values(a.advisories||{})) if(v.severity==="critical") console.log(v.module_name, v.patched_versions)'
+          node -e 'const a=require("./candidate/production-audit.json"); if(!a.metadata?.vulnerabilities) process.exit(1); console.log(JSON.stringify(a.metadata.vulnerabilities)); for(const v of Object.values(a.advisories||{})) if(["critical","high"].includes(v.severity)) console.log(JSON.stringify({package:v.module_name,severity:v.severity,patched:v.patched_versions,findings:v.findings}))'
           exit "$code"
+      - name: Publish dependency evidence before long-running tests
+        if: ${{ !cancelled() && (steps.audit.outcome == 'success' || steps.audit.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-dependency-audit-mongoose-${{ matrix.mongoose }}
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 7
       - name: Frozen install and build candidate without production credentials
         id: build
         if: ${{ !cancelled() && (steps.audit.outcome == 'success' || steps.audit.outcome == 'failure') }}
@@ -82,11 +90,18 @@ jobs:
           pnpm --filter @smartduka/business-types build
           pnpm --filter @smartduka/api build
           pnpm --filter @smartduka/web build
-      - name: Full candidate API and web regression suites
+      - name: Full candidate API regression suite
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 20
         run: |
-          pnpm --filter @smartduka/api exec jest --runInBand
-          pnpm --filter @smartduka/web exec jest --runInBand
+          set -o pipefail
+          CI=true pnpm --filter @smartduka/api exec jest --ci --runInBand 2>&1 | tee candidate/api-regression.log
+      - name: Full candidate web regression suite
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          CI=true pnpm --filter @smartduka/web exec jest --ci --runInBand 2>&1 | tee candidate/web-regression.log
       - name: Retain evidence for review
         if: always()
         uses: actions/upload-artifact@v4
