@@ -54,8 +54,14 @@ jobs:
           pnpm --workspace-root update mongodb@7.8.0 --lockfile-only --ignore-scripts --save-exact
           # First resolve parent packages. Only then evaluate targeted transitive patches.
           pnpm --filter @smartduka/api update nodemailer@10.0.6 express@5 socket.io@4 @nestjs/platform-express@11 @nestjs/swagger@11 resend@6 --lockfile-only --ignore-scripts --save-exact
-          pnpm --filter @smartduka/web update recharts@3 --lockfile-only --ignore-scripts --save-exact
-          node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync("package.json","utf8")); p.pnpm??={}; p.pnpm.overrides??={}; Object.assign(p.pnpm.overrides,{"express>proxy-addr":"2.0.8","express>body-parser":"2.4.0","@nestjs/platform-express>multer":"2.5.0","@nestjs/swagger>js-yaml":"4.3.2","socket.io>engine.io":"6.6.13","socket.io>socket.io-parser":"4.2.7","engine.io>ws":"8.23.0","recharts>es-toolkit":"1.53.1"}); fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
+          pnpm --filter @smartduka/web update recharts@3 socket.io-client@4 --lockfile-only --ignore-scripts --save-exact
+          # Upgrade the email-rendering parent instead of forcing a major domutils version.
+          pnpm view @react-email/render@latest version engines dependencies --json > candidate/react-email-render-metadata.json
+          pnpm view html-to-text@latest version engines dependencies --json > candidate/html-to-text-metadata.json
+          pnpm view htmlparser2@latest version engines dependencies --json > candidate/htmlparser2-metadata.json
+          pnpm --filter @smartduka/api add @react-email/render@latest --lockfile-only --ignore-scripts --save-exact
+          # The existing Nest adapter can retain a second socket.io dependency graph.
+          node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync("package.json","utf8")); p.pnpm??={}; p.pnpm.overrides??={}; Object.assign(p.pnpm.overrides,{"express>proxy-addr":"2.0.8","express>body-parser":"2.4.0","@nestjs/platform-express>multer":"2.5.0","@nestjs/swagger>js-yaml":"4.3.2","socket.io>engine.io":"6.6.13","socket.io>socket.io-parser":"4.2.7","socket.io-client>socket.io-parser":"4.2.7","socket.io>socket.io-adapter":"2.5.9","socket.io-adapter>ws":"8.23.4","engine.io>ws":"8.23.4","recharts>es-toolkit":"1.53.1"}); fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
           pnpm install --lockfile-only --ignore-scripts
           git diff -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml > candidate/dependency-upgrade.patch
           git diff --stat -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml
