@@ -12,8 +12,8 @@ on:
     branches: [main, develop]
 
 env:
-  NODE_VERSION: '20'
-  PNPM_VERSION: '9'
+  NODE_VERSION: '24'
+  PNPM_VERSION: '10.28.0'
 
 jobs:
   # ===========================================
@@ -27,7 +27,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v2
+        uses: pnpm/action-setup@v4
         with:
           version: ${{ env.PNPM_VERSION }}
 
@@ -74,7 +74,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v2
+        uses: pnpm/action-setup@v4
         with:
           version: ${{ env.PNPM_VERSION }}
 
@@ -91,7 +91,7 @@ jobs:
         run: pnpm --filter @smartduka/business-types build
 
       - name: Run API tests
-        run: pnpm --filter @smartduka/api exec jest --runInBand
+        run: NODE_OPTIONS=--experimental-vm-modules pnpm --filter @smartduka/api exec jest --runInBand
 
       # Web UI regressions are mandatory for the POS-first dashboard release.
       - name: Run Web tests
@@ -112,7 +112,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v2
+      - uses: pnpm/action-setup@v4
         with:
           version: ${{ env.PNPM_VERSION }}
       - uses: actions/setup-node@v4
@@ -121,7 +121,7 @@ jobs:
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @smartduka/business-types build
-      - run: pnpm --filter @smartduka/api exec jest --runInBand google-otp-hotfix.spec.ts oauth-binding-cookie.spec.ts shops-authority.spec.ts
+      - run: NODE_OPTIONS=--experimental-vm-modules pnpm --filter @smartduka/api exec jest --runInBand google-otp-hotfix.spec.ts oauth-binding-cookie.spec.ts shops-authority.spec.ts
 
   # ===========================================
   # Build
@@ -135,7 +135,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v2
+        uses: pnpm/action-setup@v4
         with:
           version: ${{ env.PNPM_VERSION }}
 
@@ -182,7 +182,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v2
+        uses: pnpm/action-setup@v4
         with:
           version: ${{ env.PNPM_VERSION }}
 
