@@ -4,6 +4,10 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/security-dependency-candidate.yml'
+      - 'pnpm-lock.yaml'
+      - '**/package.json'
+      - 'apps/api/src/auth/**'
+      - 'apps/web/src/lib/secure-session.ts'
   workflow_dispatch:
 permissions:
   contents: read
@@ -47,45 +51,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - name: Resolve dependency candidate in disposable checkout
+      - name: Authenticate and install committed dependency graph
         shell: bash
-        env:
-          MONGOOSE_TARGET: ${{ matrix.mongoose }}
         run: |
           set -euo pipefail
           mkdir -p candidate
-          # Query the registry before modifying the candidate, and retain the metadata.
-          pnpm view "mongoose@$MONGOOSE_TARGET" version dependencies.mongodb engines --json > candidate/mongoose-metadata.json
-          pnpm view proxy-addr@2.0.8 version engines --json > candidate/proxy-addr-metadata.json
-          pnpm view canvas@3 version engines dependencies --json > candidate/canvas-metadata.json
-          # Do not override Mongoose's driver across major versions.
-          pnpm --filter @smartduka/web update next@16.4.5 eslint-config-next@16.4.5 papaparse@5.7.1 --lockfile-only --ignore-scripts --save-exact
-          pnpm --filter @smartduka/api update "mongoose@$MONGOOSE_TARGET" axios@1.22.0 nanoid@5.1.16 compression@1.8.2 canvas@3 --lockfile-only --ignore-scripts --save-exact
-          # Align the root driver with the Mongoose-supported 7.9 line; do not override its nested driver.
-          pnpm view 'mongodb@~7.9.0' version engines --json > candidate/mongodb-metadata.json
-          pnpm --workspace-root update 'mongodb@~7.9.0' --lockfile-only --ignore-scripts --save-exact
-          # First resolve parent packages. Only then evaluate targeted transitive patches.
-          pnpm --filter @smartduka/api update nodemailer@10.1.4 express@5 socket.io@4 @nestjs/platform-express@11 @nestjs/swagger@11 resend@6 --lockfile-only --ignore-scripts --save-exact
-          pnpm --filter @smartduka/web update recharts@3 socket.io-client@4 i18next@26.3.4 react-i18next@latest --lockfile-only --ignore-scripts --save-exact
-          # BullMQ owns cron-parser's API contract; upgrade the parent, not its major-version parser by override.
-          pnpm view bullmq@5 version dependencies.cron-parser --json > candidate/bullmq-metadata.json
-          pnpm view bullmq@latest version dependencies.cron-parser engines --json > candidate/bullmq-latest-metadata.json
-          pnpm view bullmq dist-tags --json > candidate/bullmq-dist-tags.json
-          # Review actual scheduling call sites before deciding whether a parent migration is safe.
-          git grep -n -E "cron-parser|upsertJobScheduler|repeat[[:space:]]*:|BullModule|@InjectQueue|from [^[:space:]]*bullmq" -- apps/api/src > candidate/queue-scheduling-call-sites.txt || test "$?" -eq 1
-          pnpm view @nestjs/bullmq@latest version peerDependencies --json > candidate/nest-bullmq-metadata.json
-          pnpm --filter @smartduka/api update bullmq@6.9.3 @nestjs/bullmq@latest --lockfile-only --ignore-scripts --save-exact
-          # Upgrade the email-rendering parent instead of forcing a major domutils version.
-          pnpm view @react-email/render@latest version engines dependencies --json > candidate/react-email-render-metadata.json
-          pnpm view html-to-text@latest version engines dependencies --json > candidate/html-to-text-metadata.json
-          pnpm view htmlparser2@latest version engines dependencies --json > candidate/htmlparser2-metadata.json
-          pnpm --filter @smartduka/api add @react-email/render@latest --lockfile-only --ignore-scripts --save-exact
-          # The existing Nest adapter can retain a second socket.io dependency graph.
-          node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync("package.json","utf8")); p.pnpm??={}; p.pnpm.overrides??={}; Object.assign(p.pnpm.overrides,{"express>proxy-addr":"2.0.8","express>body-parser":"2.4.0","@nestjs/platform-express>multer":"2.5.0","@nestjs/swagger>js-yaml":"4.3.2","socket.io>engine.io":"6.6.13","socket.io>socket.io-parser":"4.2.7","socket.io-client>socket.io-parser":"4.2.7","socket.io>socket.io-adapter":"2.5.9","socket.io-adapter>ws":"8.23.4","engine.io>ws":"8.23.4","recharts>es-toolkit":"1.53.1","html-to-text@10.0.1>htmlparser2":"12.0.0","htmlparser2@12.0.0>domutils":"4.1.0","jsonwebtoken>semver":"7.8.6","bullmq>semver":"7.8.6"}); fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
-          pnpm install --lockfile-only --ignore-scripts
-          git diff -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml > candidate/dependency-upgrade.patch
-          git diff --stat -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml
-          test -s candidate/dependency-upgrade.patch
+          git rev-parse HEAD > candidate/tested-commit.txt
+          sha256sum package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml > candidate/committed-dependencies.sha256
+          pnpm install --frozen-lockfile --ignore-scripts
+          sha256sum -c candidate/committed-dependencies.sha256
+          git diff --exit-code -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml
       - name: Audit resolved production graph
         id: audit
         shell: bash
@@ -112,8 +87,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -s candidate/dependency-upgrade.patch
-          pnpm install --frozen-lockfile --ignore-scripts
+          sha256sum -c candidate/committed-dependencies.sha256
           pnpm --filter @smartduka/business-types build
           pnpm --filter @smartduka/api build
           pnpm --filter @smartduka/web build
@@ -235,6 +209,13 @@ jobs:
         run: |
           set -o pipefail
           CI=true pnpm --filter @smartduka/web exec jest --ci --runInBand 2>&1 | tee candidate/web-regression.log
+      - name: Verify committed graph remained unchanged
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum -c candidate/committed-dependencies.sha256
+          git diff --exit-code -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml
       - name: Retain evidence for review
         if: always()
         uses: actions/upload-artifact@v4
