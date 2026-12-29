@@ -276,6 +276,7 @@ export class OtpService {
     ipAddress?: string,
     userAgent?: string,
     purpose: 'login' | 'super_admin_personal' = 'login',
+    requireDeliveryAcceptance = false,
   ): Promise<{ success: boolean; message: string; expiresIn?: number }> {
     const normalizedEmail = email.toLowerCase().trim();
 
@@ -324,7 +325,10 @@ export class OtpService {
 
     if (!emailResult.success) {
       this.logger.error(`Failed to send login OTP email to ${normalizedEmail}: ${emailResult.error}`);
-      if(purpose==='super_admin_personal') return {success:false,message:'Could not send verification code'};
+      if (requireDeliveryAcceptance || purpose === 'super_admin_personal') {
+        await this.otpModel.updateOne({ _id: otp._id, used: false }, { $set: { used: true } });
+        return { success: false, message: 'Could not send verification code' };
+      }
     }
 
     this.logger.log(`Login OTP sent to ${normalizedEmail}`);
