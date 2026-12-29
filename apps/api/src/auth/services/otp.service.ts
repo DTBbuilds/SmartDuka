@@ -40,7 +40,8 @@ export class OtpService {
     const recentOtp = await this.otpModel.findOne({
       email: email.toLowerCase().trim(),
       type,
-      used: false,
+      // Count recent attempts even when their codes were consumed or
+      // invalidated after delivery failure. Failure must not bypass cooldown.
       createdAt: { $gte: new Date(Date.now() - this.OTP_COOLDOWN_MINUTES * 60 * 1000) },
     }).sort({ createdAt: -1 });
 
