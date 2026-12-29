@@ -186,7 +186,8 @@ jobs:
           }
           run().catch(error => { console.error(error.message); process.exitCode = 1; });
           NODE
-      - name: Minimal MongoDB handshake under Jest (diagnostic, no metadata override)
+      - name: Minimal MongoDB handshake under Jest (native collection globals, no metadata override)
+        id: jest_handshake
         if: ${{ !cancelled() && steps.runtime_probe.outcome == 'success' }}
         timeout-minutes: 2
         shell: bash
@@ -208,10 +209,8 @@ jobs:
               const client = new driver.MongoClient(uri, { serverSelectionTimeoutMS: 5000 });
               try {
                 console.log('runtime', process.version, 'driver', driverPath, 'metadata exports', Object.keys(metadata));
-                if (typeof metadata.makeClientMetadata === 'function') {
-                  const value = await metadata.makeClientMetadata(client.options);
-                  console.log('metadata shape', Object.keys(value || {}), 'driver present', !!value?.driver);
-                }
+                // Exercise the actual driver handshake; do not call private metadata APIs with guessed arguments.
+                expect(typeof metadata.makeClientMetadata).toBe('function');
                 await client.connect();
                 expect((await client.db().command({ ping: 1 })).ok).toBe(1);
               } finally { await client.close(); }
@@ -223,13 +222,13 @@ jobs:
             }, 15000);
           });
           TEST
-          CI=true pnpm --filter @smartduka/api exec jest --ci --runInBand --runTestsByPath src/candidate-db-handshake.spec.ts 2>&1 | tee candidate/jest-handshake.log
+          CI=true pnpm --filter @smartduka/api exec jest --ci --runInBand --sandboxInjectedGlobals Map Set Uint8Array ArrayBuffer --runTestsByPath src/candidate-db-handshake.spec.ts 2>&1 | tee candidate/jest-handshake.log
       - name: Full candidate API regression suite
-        if: ${{ !cancelled() && steps.runtime_probe.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.jest_handshake.outcome == 'success' }}
         timeout-minutes: 20
         run: |
           set -o pipefail
-          CI=true pnpm --filter @smartduka/api exec jest --ci --runInBand 2>&1 | tee candidate/api-regression.log
+          CI=true pnpm --filter @smartduka/api exec jest --ci --runInBand --sandboxInjectedGlobals Map Set Uint8Array ArrayBuffer 2>&1 | tee candidate/api-regression.log
       - name: Full candidate web regression suite
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 10
