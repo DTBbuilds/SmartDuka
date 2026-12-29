@@ -622,6 +622,8 @@ export class MpesaMultiTenantService {
       // (created/pending/expired) may transition. A concurrent callback that
       // just wrote a terminal state wins; we re-read and report its truth.
       // Pipeline update captures previousStatus in the same atomic write.
+      // Mongoose 9 requires per-query opt-in; provider text must remain literal data,
+      // never an aggregation expression. Do not enable pipelines globally.
       const resolvableStatuses = [
         MpesaTransactionStatus.CREATED,
         MpesaTransactionStatus.PENDING,
@@ -642,15 +644,16 @@ export class MpesaMultiTenantService {
                   previousStatus: '$status',
                   status: MpesaTransactionStatus.COMPLETED,
                   mpesaResultCode: resultCode,
-                  mpesaResultDesc: data?.ResultDesc,
+                  mpesaResultDesc: { $literal: typeof data?.ResultDesc === 'string' ? data.ResultDesc : '' },
                   ...(receiptNumber
-                    ? { mpesaReceiptNumber: receiptNumber }
+                    ? { mpesaReceiptNumber: { $literal: receiptNumber } }
                     : {}),
                   completedAt: new Date(),
                   recoveredViaQuery: true,
                 },
               },
             ],
+            { updatePipeline: true },
           )
           .exec();
 
@@ -725,11 +728,12 @@ export class MpesaMultiTenantService {
                 previousStatus: '$status',
                 status: MpesaTransactionStatus.FAILED,
                 mpesaResultCode: resultCode,
-                mpesaResultDesc: data?.ResultDesc,
-                lastError: getMpesaErrorMessage(resultCode ?? -1),
+                mpesaResultDesc: { $literal: typeof data?.ResultDesc === 'string' ? data.ResultDesc : '' },
+                lastError: { $literal: getMpesaErrorMessage(resultCode ?? -1) },
               },
             },
           ],
+          { updatePipeline: true, returnDocument: 'before' },
         )
         .exec();
 
@@ -883,14 +887,15 @@ export class MpesaMultiTenantService {
               previousStatus: '$status',
               status: nextStatus,
               mpesaResultCode: resultCode,
-              mpesaResultDesc: resultDesc,
+              mpesaResultDesc: { $literal: typeof resultDesc === 'string' ? resultDesc : '' },
               ...(resultCode === 0 && mpesaReceiptNumber
-                ? { mpesaReceiptNumber }
+                ? { mpesaReceiptNumber: { $literal: mpesaReceiptNumber } }
                 : {}),
               ...(resultCode === 0 ? { completedAt: new Date() } : {}),
             },
           },
         ],
+        { updatePipeline: true },
       );
 
       if (terminal && resultCode !== 0) {
