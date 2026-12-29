@@ -82,6 +82,9 @@ jobs:
           pnpm --filter @smartduka/api add @react-email/render@latest --lockfile-only --ignore-scripts --save-exact
           # The existing Nest adapter can retain a second socket.io dependency graph.
           node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync("package.json","utf8")); p.pnpm??={}; p.pnpm.overrides??={}; Object.assign(p.pnpm.overrides,{"express>proxy-addr":"2.0.8","express>body-parser":"2.4.0","@nestjs/platform-express>multer":"2.5.0","@nestjs/swagger>js-yaml":"4.3.2","socket.io>engine.io":"6.6.13","socket.io>socket.io-parser":"4.2.7","socket.io-client>socket.io-parser":"4.2.7","socket.io>socket.io-adapter":"2.5.9","socket.io-adapter>ws":"8.23.4","engine.io>ws":"8.23.4","recharts>es-toolkit":"1.53.1","html-to-text@10.0.1>htmlparser2":"12.0.0","htmlparser2@12.0.0>domutils":"4.1.0","jsonwebtoken>semver":"7.8.6","bullmq>semver":"7.8.6"}); fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
+          # Jest 29 supports this setting in configuration, not as a CLI flag.
+          # Preserve it in the same reviewed dependency patch; no production metadata is modified.
+          node -e 'const fs=require("node:fs");const path="apps/api/package.json";const p=JSON.parse(fs.readFileSync(path,"utf8"));p.jest.sandboxInjectedGlobals=["Map","Set","Uint8Array","ArrayBuffer"];fs.writeFileSync(path,JSON.stringify(p,null,2)+"\n")'
           pnpm install --lockfile-only --ignore-scripts
           git diff -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml > candidate/dependency-upgrade.patch
           git diff --stat -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml
@@ -222,13 +225,13 @@ jobs:
             }, 15000);
           });
           TEST
-          CI=true pnpm --filter @smartduka/api exec jest --ci --runInBand --sandboxInjectedGlobals Map Set Uint8Array ArrayBuffer --runTestsByPath src/candidate-db-handshake.spec.ts 2>&1 | tee candidate/jest-handshake.log
+          CI=true pnpm --filter @smartduka/api exec jest --ci --runInBand --runTestsByPath src/candidate-db-handshake.spec.ts 2>&1 | tee candidate/jest-handshake.log
       - name: Full candidate API regression suite
         if: ${{ !cancelled() && steps.jest_handshake.outcome == 'success' }}
         timeout-minutes: 20
         run: |
           set -o pipefail
-          CI=true pnpm --filter @smartduka/api exec jest --ci --runInBand --sandboxInjectedGlobals Map Set Uint8Array ArrayBuffer 2>&1 | tee candidate/api-regression.log
+          CI=true pnpm --filter @smartduka/api exec jest --ci --runInBand 2>&1 | tee candidate/api-regression.log
       - name: Full candidate web regression suite
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 10
