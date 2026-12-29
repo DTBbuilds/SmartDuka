@@ -15,6 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         mongoose: ['9.13.7']
+        node: ['22', '24']
     services:
       mongo:
         image: mongo:7.0
@@ -36,7 +37,7 @@ jobs:
           version: '10.28.0'
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: ${{ matrix.node }}
       - name: Resolve dependency candidate in disposable checkout
         shell: bash
         env:
@@ -51,7 +52,9 @@ jobs:
           # Do not override Mongoose's driver across major versions.
           pnpm --filter @smartduka/web update next@16.4.1 eslint-config-next@16.4.1 papaparse@5.7.1 --lockfile-only --ignore-scripts --save-exact
           pnpm --filter @smartduka/api update "mongoose@$MONGOOSE_TARGET" axios@1.21.0 nanoid@5.1.16 compression@1.8.2 canvas@3 --lockfile-only --ignore-scripts --save-exact
-          pnpm --workspace-root update mongodb@7.8.0 --lockfile-only --ignore-scripts --save-exact
+          # Align the root driver with the Mongoose-supported 7.9 line; do not override its nested driver.
+          pnpm view 'mongodb@~7.9.0' version engines --json > candidate/mongodb-metadata.json
+          pnpm --workspace-root update 'mongodb@~7.9.0' --lockfile-only --ignore-scripts --save-exact
           # First resolve parent packages. Only then evaluate targeted transitive patches.
           pnpm --filter @smartduka/api update nodemailer@10.0.6 express@5 socket.io@4 @nestjs/platform-express@11 @nestjs/swagger@11 resend@6 --lockfile-only --ignore-scripts --save-exact
           pnpm --filter @smartduka/web update recharts@3 socket.io-client@4 --lockfile-only --ignore-scripts --save-exact
@@ -61,7 +64,7 @@ jobs:
           pnpm view htmlparser2@latest version engines dependencies --json > candidate/htmlparser2-metadata.json
           pnpm --filter @smartduka/api add @react-email/render@latest --lockfile-only --ignore-scripts --save-exact
           # The existing Nest adapter can retain a second socket.io dependency graph.
-          node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync("package.json","utf8")); p.pnpm??={}; p.pnpm.overrides??={}; Object.assign(p.pnpm.overrides,{"express>proxy-addr":"2.0.8","express>body-parser":"2.4.0","@nestjs/platform-express>multer":"2.5.0","@nestjs/swagger>js-yaml":"4.3.2","socket.io>engine.io":"6.6.13","socket.io>socket.io-parser":"4.2.7","socket.io-client>socket.io-parser":"4.2.7","socket.io>socket.io-adapter":"2.5.9","socket.io-adapter>ws":"8.23.4","engine.io>ws":"8.23.4","recharts>es-toolkit":"1.53.1"}); fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
+          node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync("package.json","utf8")); p.pnpm??={}; p.pnpm.overrides??={}; Object.assign(p.pnpm.overrides,{"express>proxy-addr":"2.0.8","express>body-parser":"2.4.0","@nestjs/platform-express>multer":"2.5.0","@nestjs/swagger>js-yaml":"4.3.2","socket.io>engine.io":"6.6.13","socket.io>socket.io-parser":"4.2.7","socket.io-client>socket.io-parser":"4.2.7","socket.io>socket.io-adapter":"2.5.9","socket.io-adapter>ws":"8.23.4","engine.io>ws":"8.23.4","recharts>es-toolkit":"1.53.1","html-to-text@10.0.1>htmlparser2":"12.0.0","htmlparser2@12.0.0>domutils":"4.1.0"}); fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
           pnpm install --lockfile-only --ignore-scripts
           git diff -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml > candidate/dependency-upgrade.patch
           git diff --stat -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml
@@ -81,7 +84,7 @@ jobs:
         if: ${{ !cancelled() && (steps.audit.outcome == 'success' || steps.audit.outcome == 'failure') }}
         uses: actions/upload-artifact@v4
         with:
-          name: security-dependency-audit-mongoose-${{ matrix.mongoose }}
+          name: security-dependency-audit-mongoose-${{ matrix.mongoose }}-node-${{ matrix.node }}
           path: candidate/
           if-no-files-found: error
           retention-days: 7
@@ -96,8 +99,50 @@ jobs:
           pnpm --filter @smartduka/business-types build
           pnpm --filter @smartduka/api build
           pnpm --filter @smartduka/web build
-      - name: Full candidate API regression suite
+      - name: Real MongoDB driver handshake and email parser compatibility probe
+        id: runtime_probe
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          pnpm --filter @smartduka/api exec node - <<'NODE' | tee candidate/runtime-probe.log
+          const mongoose = require('mongoose');
+          const { createRequire } = require('node:module');
+          const fromMongoose = createRequire(require.resolve('mongoose'));
+          const { MongoClient } = fromMongoose('mongodb');
+          const fromRender = createRequire(require.resolve('@react-email/render'));
+          const { convert } = fromRender('html-to-text');
+          async function main() {
+            const uri = 'mongodb://127.0.0.1:27017/smartduka_candidate_probe';
+            const client = new MongoClient(uri, { serverSelectionTimeoutMS: 5000 });
+            let conn;
+            let failed = false;
+            console.log('Node', process.version, 'Mongoose', mongoose.version);
+            try {
+              await client.connect();
+              await client.db().command({ ping: 1 });
+              console.log('Native nested MongoDB driver handshake: PASS');
+            } catch (error) { failed = true; console.error('Native nested driver handshake: FAIL', error.message); }
+            finally { await client.close(); }
+            try {
+              conn = mongoose.createConnection(uri, { serverSelectionTimeoutMS: 5000 });
+              await conn.asPromise();
+              await conn.db.command({ ping: 1 });
+              console.log('Mongoose handshake: PASS');
+            } catch (error) { failed = true; console.error('Mongoose handshake: FAIL', error.message); }
+            finally { if (conn) await conn.close(); }
+            try {
+              const rendered = convert('<p>SmartDuka &amp; fixture</p><p><a href="https://example.test">Help</a></p>');
+              if (!rendered.includes('SmartDuka & fixture') || !rendered.includes('Help')) throw new Error('Unexpected plain-text conversion');
+              console.log('Email parser fixture: PASS');
+            } catch (error) { failed = true; console.error('Email parser fixture: FAIL', error.message); }
+            if (failed) process.exitCode = 1;
+          }
+          main().catch(error => { console.error(error.message); process.exitCode = 1; });
+          NODE
+      - name: Full candidate API regression suite
+        if: ${{ !cancelled() && steps.runtime_probe.outcome == 'success' }}
         timeout-minutes: 20
         run: |
           set -o pipefail
@@ -112,7 +157,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: security-dependency-candidate-mongoose-${{ matrix.mongoose }}
+          name: security-dependency-candidate-mongoose-${{ matrix.mongoose }}-node-${{ matrix.node }}
           path: candidate/
           if-no-files-found: warn
           retention-days: 7
