@@ -56,7 +56,7 @@ export class TransactionControlsService {
    * truths. Failed is terminal per the Daraja result-code flow; completed is
    * caught by the paid-order guard.
    */
-  private static readonly EXTERNAL_METHODS = new Set(['mpesa', 'stripe']);
+  private static readonly EXTERNAL_METHODS = new Set<PaymentTransaction['paymentMethod']>(['mpesa', 'stripe']);
 
   constructor(
     @InjectModel(Order.name) private orderModel: Model<OrderDocument>,
@@ -489,13 +489,19 @@ export class TransactionControlsService {
   }): Promise<void> {
     const pendingEmbedded = (order.payments ?? []).some(
       (p) =>
-        TransactionControlsService.EXTERNAL_METHODS.has(p.method) &&
+        [...TransactionControlsService.EXTERNAL_METHODS].some(method => method === p.method) &&
         p.status === 'pending',
     );
+    // Reject malformed stored identifiers; never drop tenant or order scope.
+    const shopId = String(order.shopId ?? '');
+    const orderId = String(order._id ?? '');
+    if (!/^[a-f0-9]{24}$/i.test(shopId) || !/^[a-f0-9]{24}$/i.test(orderId)) {
+      throw new ConflictException('External payment verification unavailable');
+    }
     const externalTx = await this.paymentTransactionModel
       .find({
-        shopId: order.shopId,
-        orderId: order._id,
+        shopId: new Types.ObjectId(shopId),
+        orderId: new Types.ObjectId(orderId),
         paymentMethod: {
           $in: [...TransactionControlsService.EXTERNAL_METHODS],
         },

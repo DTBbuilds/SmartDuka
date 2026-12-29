@@ -2495,7 +2495,8 @@ export class SubscriptionsService {
         // Count employees (users with role 'employee' or 'cashier' for this shop)
         this.userModel.countDocuments({ 
           shopId: new Types.ObjectId(shopId),
-          role: { $in: ['employee', 'cashier', 'manager'] },
+          // Match historical stored roles without adding them to authorization roles.
+          role: { $in: [/^employee$/, 'cashier', /^manager$/] },
         }),
         // Count shops/branches (for now, just 1 per subscription - could expand to branches)
         1, // Each subscription is for one shop, branches would be counted separately
@@ -2528,7 +2529,8 @@ export class SubscriptionsService {
       this.productModel.countDocuments({ shopId: new Types.ObjectId(shopId) }),
       this.userModel.countDocuments({ 
         shopId: new Types.ObjectId(shopId),
-        role: { $in: ['employee', 'cashier', 'manager'] },
+        // Match historical stored roles without adding them to authorization roles.
+          role: { $in: [/^employee$/, 'cashier', /^manager$/] },
       }),
     ]);
 

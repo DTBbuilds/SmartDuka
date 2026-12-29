@@ -93,7 +93,7 @@ export class SuperAdminPaymentsController {
       todayStats,
       weekStats,
     ] = await Promise.all([
-      this.invoiceModel.countDocuments({ status: 'pending_verification' }),
+      this.invoiceModel.countDocuments({ status: InvoiceStatus.PENDING_VERIFICATION }),
       this.subscriptionModel.countDocuments({ 'pendingUpgrade': { $exists: true, $ne: null } }),
       this.invoiceModel.aggregate([
         { $match: { status: 'paid', paidAt: { $gte: todayStart } } },
@@ -163,7 +163,7 @@ export class SuperAdminPaymentsController {
         },
         { $project: { shop: 0, subscription: 0 } },
       ]),
-      this.invoiceModel.countDocuments({ status: 'pending_verification' }),
+      this.invoiceModel.countDocuments({ status: InvoiceStatus.PENDING_VERIFICATION }),
     ]);
 
     return { invoices, total };

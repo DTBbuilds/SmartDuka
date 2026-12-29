@@ -11,7 +11,7 @@ import {
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { nanoid } from 'nanoid';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, FilterQuery, Types, ClientSession } from 'mongoose';
+import { Model, Types, ClientSession } from 'mongoose';
 import { createHash } from 'crypto';
 import { ownedRecordFilter, requireShopObjectId } from '../common/shop-record-scope';
 import { validateStocktakeIntent, stocktakeScopeAllowed } from './stocktake-facts';
@@ -373,7 +373,7 @@ export class InventoryService implements OnModuleInit {
     shopId: string,
     q: QueryProductsDto,
   ): Promise<ProductDocument[]> {
-    const filter: FilterQuery<ProductDocument> = {
+    const filter: { shopId: Types.ObjectId; deletedAt: { $exists: boolean }; $or?: Array<Record<string, { $regex: string; $options: string } | string>>; categoryId?: Types.ObjectId; status?: QueryProductsDto['status'] } = {
       shopId: new Types.ObjectId(shopId),
       deletedAt: { $exists: false }, // Exclude soft-deleted products by default
     };
@@ -460,7 +460,7 @@ export class InventoryService implements OnModuleInit {
     shopId: string,
     q: QueryProductsDto,
   ): Promise<PaginatedResponse<ProductDocument>> {
-    const filter: FilterQuery<ProductDocument> = {
+    const filter: { shopId: Types.ObjectId; deletedAt: { $exists: boolean }; $or?: Array<Record<string, { $regex: string; $options: string } | string>>; categoryId?: Types.ObjectId; status?: QueryProductsDto['status'] } = {
       shopId: new Types.ObjectId(shopId),
       deletedAt: { $exists: false }, // Exclude soft-deleted products by default
     };

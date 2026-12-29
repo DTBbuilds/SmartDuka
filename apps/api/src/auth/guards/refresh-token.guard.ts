@@ -6,6 +6,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { CookieService } from '../services/cookie.service';
+import { PERSONAL_REFRESH_COOKIE } from '../persistent-session-policy';
 
 /**
  * Refresh Token Guard
@@ -30,6 +31,13 @@ export class RefreshTokenGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest();
     
+    if (request.body?.personalSessionId !== undefined) {
+      const token = request.cookies?.[PERSONAL_REFRESH_COOKIE];
+      if (typeof token !== 'string' || !token || request.body?.refreshToken || request.headers.authorization) throw new UnauthorizedException('Personal session cookie required');
+      request.refreshToken=token;
+      request.refreshTokenSource='personal_cookie';
+      return true;
+    }
     let refreshToken: string | null = null;
     let tokenSource = 'none';
     

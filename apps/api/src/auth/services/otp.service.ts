@@ -5,6 +5,10 @@ import { Otp, OtpDocument } from '../schemas/otp.schema';
 import { EmailService } from '../../notifications/email.service';
 import * as crypto from 'crypto';
 
+function isOtpPurpose(value: string): value is Otp['type'] {
+  return ['registration', 'password_reset', 'email_verification', 'login', 'password_change', 'super_admin_personal'].includes(value);
+}
+
 @Injectable()
 export class OtpService {
   private readonly logger = new Logger(OtpService.name);
@@ -32,6 +36,7 @@ export class OtpService {
    * Check if user can request a new OTP (cooldown check)
    */
   private async canRequestOtp(email: string, type: string): Promise<{ allowed: boolean; waitSeconds?: number }> {
+    if (!isOtpPurpose(type)) throw new BadRequestException('Invalid verification purpose');
     const recentOtp = await this.otpModel.findOne({
       email: email.toLowerCase().trim(),
       type,
@@ -122,7 +127,7 @@ export class OtpService {
   async verifyOtp(
     email: string,
     code: string,
-    type: 'registration' | 'password_reset' | 'email_verification' | 'login' | 'password_change',
+    type: 'registration' | 'password_reset' | 'email_verification' | 'login' | 'password_change' | 'super_admin_personal',
   ): Promise<{ valid: boolean; message: string }> {
     const normalizedEmail = email.toLowerCase().trim();
     const normalizedCode = code.trim();
@@ -149,22 +154,17 @@ export class OtpService {
       throw new UnauthorizedException('Too many incorrect attempts. Please request a new code.');
     }
 
-    // Increment attempt counter
-    await this.otpModel.findByIdAndUpdate(otp._id, { $inc: { attempts: 1 } });
-
-    // Verify the code
+    // Consume an OTP exactly once. Compare-and-set also bounds concurrent guesses.
+    const match = { _id: otp._id, used: false, attempts: { $lt: otp.maxAttempts }, expiresAt: { $gt: new Date() } };
     if (otp.code !== normalizedCode) {
-      const remainingAttempts = otp.maxAttempts - otp.attempts - 1;
-      throw new UnauthorizedException(
-        `Invalid verification code. ${remainingAttempts} attempt${remainingAttempts !== 1 ? 's' : ''} remaining.`,
-      );
+      await this.otpModel.updateOne(match, { $inc: { attempts: 1 } });
+      throw new UnauthorizedException('Invalid verification code');
     }
-
-    // Mark OTP as used
-    await this.otpModel.findByIdAndUpdate(otp._id, {
-      used: true,
-      verifiedAt: new Date(),
+    const consumed = await this.otpModel.updateOne(match, {
+      $set: { used: true, verifiedAt: new Date() },
+      $inc: { attempts: 1 },
     });
+    if (consumed.modifiedCount !== 1) throw new UnauthorizedException('Verification code no longer available. Try again.');
 
     this.logger.log(`OTP verified successfully for ${normalizedEmail}`);
 
@@ -179,6 +179,7 @@ export class OtpService {
    * Used to allow registration to proceed after OTP verification
    */
   async isEmailRecentlyVerified(email: string, type: string): Promise<boolean> {
+    if (!isOtpPurpose(type)) return false;
     const normalizedEmail = email.toLowerCase().trim();
     const thirtyMinutesAgo = new Date(Date.now() - 30 * 60 * 1000);
 
@@ -274,11 +275,12 @@ export class OtpService {
     userName: string,
     ipAddress?: string,
     userAgent?: string,
+    purpose: 'login' | 'super_admin_personal' = 'login',
   ): Promise<{ success: boolean; message: string; expiresIn?: number }> {
     const normalizedEmail = email.toLowerCase().trim();
 
     // Check cooldown
-    const cooldownCheck = await this.canRequestOtp(normalizedEmail, 'login');
+    const cooldownCheck = await this.canRequestOtp(normalizedEmail, purpose);
     if (!cooldownCheck.allowed) {
       throw new BadRequestException(
         `Please wait ${cooldownCheck.waitSeconds} seconds before requesting a new code.`,
@@ -287,7 +289,7 @@ export class OtpService {
 
     // Invalidate any existing unused OTPs for this email
     await this.otpModel.updateMany(
-      { email: normalizedEmail, type: 'login', used: false },
+      { email: normalizedEmail, type: purpose, used: false },
       { used: true },
     );
 
@@ -299,7 +301,7 @@ export class OtpService {
     const otp = new this.otpModel({
       email: normalizedEmail,
       code,
-      type: 'login',
+      type: purpose,
       expiresAt,
       ipAddress,
       userAgent,
@@ -310,7 +312,7 @@ export class OtpService {
     // Send OTP via email (single provider to avoid duplicates)
     const emailResult = await this.emailService.sendEmail({
       to: normalizedEmail,
-      subject: `Your SmartDuka Login Verification Code: ${code}`,
+      subject: purpose==='super_admin_personal' ? 'SmartDuka service provider device verification' : `Your SmartDuka Login Verification Code: ${code}`,
       html: this.getLoginOtpEmailTemplate(code, userName, this.OTP_EXPIRY_MINUTES),
       text: `Your SmartDuka login verification code is: ${code}. This code expires in ${this.OTP_EXPIRY_MINUTES} minutes.`,
       category: 'authentication',
@@ -322,6 +324,7 @@ export class OtpService {
 
     if (!emailResult.success) {
       this.logger.error(`Failed to send login OTP email to ${normalizedEmail}: ${emailResult.error}`);
+      if(purpose==='super_admin_personal') return {success:false,message:'Could not send verification code'};
     }
 
     this.logger.log(`Login OTP sent to ${normalizedEmail}`);

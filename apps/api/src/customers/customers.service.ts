@@ -279,7 +279,8 @@ export class CustomersService {
       .find({
         shopId: requireShopObjectId(shopId),
         customerId: new Types.ObjectId(customerId),
-        status: { $in: ['completed', 'paid'] },
+        // Preserve historical paid records without expanding the current order status enum.
+        status: { $in: ['completed', /^paid$/] },
       })
       .sort({ createdAt: -1 })
       .limit(10)

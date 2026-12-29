@@ -1,4 +1,4 @@
-import { IsEmail, IsString, MinLength, IsOptional, IsEnum, IsMongoId } from 'class-validator';
+import { IsEmail, IsString, MinLength, IsOptional, IsEnum, IsMongoId, IsBoolean } from 'class-validator';
 
 export class LoginDto {
   @IsEmail()
@@ -19,4 +19,8 @@ export class LoginDto {
   @IsOptional()
   @IsString()
   deviceId?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  personalDevice?: boolean;
 }

@@ -1,0 +1,226 @@
+name: Security dependency upgrade candidate
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/security-dependency-candidate.yml'
+      - 'pnpm-lock.yaml'
+      - '**/package.json'
+      - 'apps/api/src/auth/**'
+      - 'apps/web/src/lib/secure-session.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        mongoose: ['9.13.7']
+        node: ['22', '24']
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+      mongo:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      P011C3_MONGO_URI: mongodb://127.0.0.1:27017
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10.28.0'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Authenticate and install committed dependency graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p candidate
+          git rev-parse HEAD > candidate/tested-commit.txt
+          sha256sum package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml > candidate/committed-dependencies.sha256
+          pnpm install --frozen-lockfile --ignore-scripts
+          sha256sum -c candidate/committed-dependencies.sha256
+          git diff --exit-code -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml
+      - name: Audit resolved production graph
+        id: audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          pnpm audit --prod --audit-level=high --json > candidate/production-audit.json 2> candidate/production-audit.stderr.log
+          code=$?
+          set -e
+          printf '%s\n' "$code" | tee candidate/production-audit.exit-code.txt
+          node -e 'const a=require("./candidate/production-audit.json"); if(!a.metadata?.vulnerabilities) process.exit(1); console.log(JSON.stringify(a.metadata.vulnerabilities)); for(const v of Object.values(a.advisories||{})) if(["critical","high"].includes(v.severity)) console.log(JSON.stringify({package:v.module_name,severity:v.severity,patched:v.patched_versions,findings:v.findings}))'
+          exit "$code"
+      - name: Publish dependency evidence before long-running tests
+        if: ${{ !cancelled() && (steps.audit.outcome == 'success' || steps.audit.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-dependency-audit-mongoose-${{ matrix.mongoose }}-node-${{ matrix.node }}
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Frozen install and build candidate without production credentials
+        id: build
+        if: ${{ !cancelled() && (steps.audit.outcome == 'success' || steps.audit.outcome == 'failure') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum -c candidate/committed-dependencies.sha256
+          pnpm --filter @smartduka/business-types build
+          pnpm --filter @smartduka/api build
+          pnpm --filter @smartduka/web build
+      - name: Real MongoDB driver handshake and email parser compatibility probe
+        id: runtime_probe
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          pnpm --filter @smartduka/api exec node - <<'NODE' | tee candidate/runtime-probe.log
+          const mongoose = require('mongoose');
+          const { createRequire } = require('node:module');
+          const fromMongoose = createRequire(require.resolve('mongoose'));
+          const { MongoClient } = fromMongoose('mongodb');
+          const fromRender = createRequire(require.resolve('@react-email/render'));
+          const { convert } = fromRender('html-to-text');
+          async function main() {
+            const uri = 'mongodb://127.0.0.1:27017/smartduka_candidate_probe';
+            const client = new MongoClient(uri, { serverSelectionTimeoutMS: 5000 });
+            let conn;
+            let failed = false;
+            console.log('Node', process.version, 'Mongoose', mongoose.version);
+            try {
+              await client.connect();
+              await client.db().command({ ping: 1 });
+              console.log('Native nested MongoDB driver handshake: PASS');
+            } catch (error) { failed = true; console.error('Native nested driver handshake: FAIL', error.message); }
+            finally { await client.close(); }
+            try {
+              conn = mongoose.createConnection(uri, { serverSelectionTimeoutMS: 5000 });
+              await conn.asPromise();
+              await conn.db.command({ ping: 1 });
+              console.log('Mongoose handshake: PASS');
+            } catch (error) { failed = true; console.error('Mongoose handshake: FAIL', error.message); }
+            finally { if (conn) await conn.close(); }
+            try {
+              const rendered = convert('<p>SmartDuka &amp; fixture</p><p><a href="https://example.test">Help</a></p>');
+              if (!rendered.includes('SmartDuka & fixture') || !rendered.includes('Help')) throw new Error('Unexpected plain-text conversion');
+              console.log('Email parser fixture: PASS');
+            } catch (error) { failed = true; console.error('Email parser fixture: FAIL', error.message); }
+            if (failed) process.exitCode = 1;
+          }
+          main().catch(error => { console.error(error.message); process.exitCode = 1; });
+          NODE
+      - name: Disposable Redis queue compatibility
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm --filter @smartduka/api exec node - <<'NODE' | tee candidate/redis-queue-probe.log
+          const { Queue, Worker, QueueEvents } = require('bullmq');
+          const connection = { host: '127.0.0.1', port: 6379, maxRetriesPerRequest: null };
+          async function run() {
+            const name = 'smartduka-candidate-' + process.pid;
+            const queue = new Queue(name, { connection });
+            const events = new QueueEvents(name, { connection });
+            const worker = new Worker(name, async job => ({ value: job.data.value + 1 }), { connection });
+            try {
+              await Promise.all([queue.waitUntilReady(), events.waitUntilReady(), worker.waitUntilReady()]);
+              const job = await queue.add('fixture', { value: 41 }, { attempts: 3, backoff: { type: 'exponential', delay: 1000 } });
+              const result = await job.waitUntilFinished(events, 10000);
+              if (result.value !== 42) throw new Error('Incorrect queue result');
+              console.log('Queue add, worker processing and completion: PASS');
+              const counts = await queue.getJobCounts();
+              if (counts.completed !== 1) throw new Error('Incorrect queue count');
+              console.log('Queue counts: PASS');
+            } finally { await worker.close(); await events.close(); await queue.obliterate({ force: true }); await queue.close(); }
+          }
+          run().catch(error => { console.error(error.message); process.exitCode = 1; });
+          NODE
+      - name: Minimal MongoDB handshake under Jest (VM dynamic import support, no metadata override)
+        id: jest_handshake
+        if: ${{ !cancelled() && steps.runtime_probe.outcome == 'success' }}
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          probe=apps/api/src/candidate-db-handshake.spec.ts
+          trap 'rm -f "$probe"' EXIT
+          cat > "$probe" <<'TEST'
+          import mongoose from 'mongoose';
+          import { createRequire } from 'node:module';
+          import { dirname, join } from 'node:path';
+          describe('candidate driver runtime in Jest', () => {
+            const uri = 'mongodb://127.0.0.1:27017/smartduka_jest_probe';
+            const fromMongoose = createRequire(require.resolve('mongoose'));
+            const driverPath = fromMongoose.resolve('mongodb');
+            const driver = require(driverPath);
+            it('reports driver client metadata before connection', async () => {
+              const metadata = require(join(dirname(driverPath), 'cmap/handshake/client_metadata.js'));
+              const client = new driver.MongoClient(uri, { serverSelectionTimeoutMS: 5000 });
+              try {
+                console.log('runtime', process.version, 'driver', driverPath, 'metadata exports', Object.keys(metadata));
+                // Exercise the actual driver handshake; do not call private metadata APIs with guessed arguments.
+                expect(typeof metadata.makeClientMetadata).toBe('function');
+                await client.connect();
+                expect((await client.db().command({ ping: 1 })).ok).toBe(1);
+              } finally { await client.close(); }
+            }, 15000);
+            it('connects with Mongoose in the same Jest environment', async () => {
+              const conn = mongoose.createConnection(uri, { serverSelectionTimeoutMS: 5000 });
+              try { await conn.asPromise(); expect((await conn.db!.command({ ping: 1 })).ok).toBe(1); }
+              finally { await conn.close(); }
+            }, 15000);
+          });
+          TEST
+          NODE_OPTIONS=--experimental-vm-modules CI=true pnpm --filter @smartduka/api exec jest --ci --runInBand --runTestsByPath src/candidate-db-handshake.spec.ts 2>&1 | tee candidate/jest-handshake.log
+      - name: Full candidate API regression suite
+        if: ${{ !cancelled() && steps.jest_handshake.outcome == 'success' }}
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          NODE_OPTIONS=--experimental-vm-modules CI=true pnpm --filter @smartduka/api exec jest --ci --runInBand 2>&1 | tee candidate/api-regression.log
+      - name: Full candidate web regression suite
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          CI=true pnpm --filter @smartduka/web exec jest --ci --runInBand 2>&1 | tee candidate/web-regression.log
+      - name: Verify committed graph remained unchanged
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum -c candidate/committed-dependencies.sha256
+          git diff --exit-code -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml
+      - name: Retain evidence for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-dependency-candidate-mongoose-${{ matrix.mongoose }}-node-${{ matrix.node }}
+          path: candidate/
+          if-no-files-found: warn
+          retention-days: 7

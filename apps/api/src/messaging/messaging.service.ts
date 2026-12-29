@@ -215,7 +215,7 @@ export class MessagingService {
 
     this.assertThreadAccess(conversation,userId,userType,shopId);
     // Mark all unread messages from the other party as read
-    const otherSenderType = userType === 'super_admin' ? {$in:['admin','cashier']} : 'super_admin';
+    const otherSenderType = userType === 'super_admin' ? {$in:['admin','cashier'] as ('admin'|'cashier')[]} : 'super_admin';
     await this.messageModel.updateMany(
       {
         conversationId: new Types.ObjectId(conversationId),

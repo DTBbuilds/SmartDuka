@@ -17,7 +17,7 @@ import { CashierLoginForm } from '@/components/login-forms/cashier-login';
 import { LoginWorkspaceIntro } from '@/components/login-forms/login-workspace-intro';
 import { safeLoginRedirect } from '@/lib/safe-login-redirect';
 import { ThemeToggleOutline } from '@/components/theme-toggle';
-import { getPreferredShop, getRecentShops, getPreferredRole } from '@/lib/device-memory';
+import { getPreferredShop, getRecentShops, getPreferredRole, getDeviceId } from '@/lib/device-memory';
 
 export default function LoginPage() {
   // The initial render is stable across SSR/hydration; device role is restored after mount.
@@ -38,6 +38,13 @@ export default function LoginPage() {
   const [superAdminLoading, setSuperAdminLoading] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [loginSuccess, setLoginSuccess] = useState(false);
+  const [personalDevice,setPersonalDevice]=useState(false);
+  const [personalOtp,setPersonalOtp]=useState(false);
+  const [superPersonalDevice,setSuperPersonalDevice]=useState(false);
+  const [superPersonalOtp,setSuperPersonalOtp]=useState(false);
+  const [personalPassword,setPersonalPassword]=useState('');
+  const personalAvailable=process.env.NEXT_PUBLIC_PERSISTENT_PERSONAL_SESSIONS_ENABLED === 'true' && config.apiUrl === 'https://api.smartduka.org/api/v1';
+  const superPersonalAvailable=personalAvailable && process.env.NEXT_PUBLIC_PERSISTENT_SUPER_ADMIN_SESSIONS_ENABLED==='true';
   const [googleConfigured, setGoogleConfigured] = useState(false);
 
   // OTP verification state
@@ -262,14 +269,15 @@ export default function LoginPage() {
       setOtpError('Please enter the full 6-digit code');
       return;
     }
+    if(personalOtp && personalPassword.length<6){setOtpError('Confirm your password to enrol this personal device.');return;}
     setOtpLoading(true);
     setOtpError('');
     try {
-      const res = await fetch(`${config.apiUrl}/auth/verify-login-otp`, {
+      const res = await fetch(`${config.apiUrl}/auth/${superPersonalOtp?'verify-super-admin-personal-otp':'verify-login-otp'}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ email: otpEmail, code }),
+        body: JSON.stringify({ email: otpEmail, code, ...(personalOtp?{personalDevice:true,deviceId:getDeviceId(),password:personalPassword}:{}) }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -289,15 +297,17 @@ export default function LoginPage() {
       }
       // Import and use secure session utilities
       const { storeToken, storeShop, storeUser, storeCsrfToken, resetRefreshAttempts } = await import('@/lib/secure-session');
-      const decoded = JSON.parse(atob(authToken.split('.')[1]));
+      const { decodeWorkspaceClaims } = await import('@/lib/registration-handoff');
+      const decoded = decodeWorkspaceClaims(authToken);
+      setPersonalPassword('');
       storeToken(authToken, tokens?.sessionId, tokens?.expiresIn, tokens?.refreshToken);
       storeShop(shopData);
       storeUser(userData);
       resetRefreshAttempts();
       if (tokens?.csrfToken) storeCsrfToken(tokens.csrfToken);
       setLoginSuccess(true);
-      const redirectTo = safeLoginRedirect(searchParams.get('redirect'), decoded.role === 'cashier' ? '/pos' : '/admin');
-      window.location.href = redirectTo;
+      const redirectTo = safeLoginRedirect(searchParams.get('redirect'), decoded.role === 'super_admin' ? '/super-admin' : decoded.role === 'cashier' ? '/pos' : '/admin');
+      window.location.href = decoded.role==='super_admin' && redirectTo!=='/super-admin' && !redirectTo.startsWith('/super-admin/')?'/super-admin':redirectTo;
     } catch (err: any) {
       setOtpError(err.message || 'Verification failed');
       setOtpLoading(false);
@@ -305,7 +315,7 @@ export default function LoginPage() {
   };
 
   const handleResendLoginOtp = async () => {
-    if (otpResendCooldown > 0) return;
+    if (otpResendCooldown > 0 || superPersonalOtp) return;
     setOtpResending(true);
     try {
       const res = await fetch(`${config.apiUrl}/auth/resend-login-otp`, {
@@ -340,7 +350,7 @@ export default function LoginPage() {
     setError('');
     setIsLoading(true);
     try {
-      await login(email, password, 'admin', shopId);
+      await login(email, password, 'admin', shopId, personalAvailable && personalDevice);
       const selectedShop = shops.find(s => s.id === shopId);
       if (selectedShop?.status === 'pending' || selectedShop?.demoMode) {
         enterDemoMode(selectedShop as any);
@@ -351,6 +361,9 @@ export default function LoginPage() {
     } catch (err: any) {
       // Handle email verification requirement
       if (err.requiresEmailVerification) {
+        setSuperPersonalOtp(false);
+        setPersonalOtp(personalAvailable && personalDevice);
+        setPersonalPassword('');
         setOtpEmail(err.email);
         setOtpUserName(err.userName || '');
         setOtpShopName(err.shopName || '');
@@ -403,13 +416,16 @@ export default function LoginPage() {
     }
     setSuperAdminLoading(true);
     try {
-      await login(superAdminEmail, superAdminPassword, 'super_admin' as any);
+      await login(superAdminEmail, superAdminPassword, 'super_admin', undefined, superPersonalAvailable && superPersonalDevice);
       // Mark login as successful and redirect immediately
       setLoginSuccess(true);
       // Use window.location for more reliable redirect after state changes
       const destination = safeLoginRedirect(searchParams.get('redirect'), '/super-admin');
       window.location.href = destination === '/super-admin' || destination.startsWith('/super-admin/') ? destination : '/super-admin';
     } catch (err: any) {
+      if(err.requiresEmailVerification && superPersonalAvailable && superPersonalDevice){
+        setSuperPersonalOtp(true);setPersonalOtp(true);setPersonalPassword('');setSuperAdminPassword('');setOtpEmail(err.email);setOtpUserName('Service provider');setOtpShopName('');setOtpCode(['','','','','','']);setOtpError('');setShowOtpVerification(true);setSuperAdminLoading(false);window.scrollTo({top:0,behavior:'smooth'});return;
+      }
       const errorInfo = getLoginErrorMessage(err.message || 'Login failed', 'super_admin');
       setSuperAdminError(`${errorInfo.title}: ${errorInfo.message}`);
       setSuperAdminLoading(false);
@@ -537,6 +553,14 @@ export default function LoginPage() {
                   </div>
                 )}
 
+                {personalOtp && (
+                  <div className="space-y-2 rounded-xl border border-border p-4">
+                    <p className="text-sm font-semibold">Keep me signed in on this personal device</p>
+                    <label htmlFor="personal-confirm-password" className="text-sm text-muted-foreground">Confirm your password once to enable secure session recovery.</label>
+                    <input id="personal-confirm-password" type="password" autoComplete="current-password" value={personalPassword} onChange={e=>setPersonalPassword(e.target.value)} className="min-h-11 w-full rounded-lg border border-border bg-background px-3 text-sm" />
+                    {!superPersonalOtp && <button type="button" onClick={()=>{setPersonalOtp(false);setPersonalDevice(false);setPersonalPassword('');}} className="text-sm underline">Continue without remembering this device</button>}
+                  </div>
+                )}
                 {/* Verify Button */}
                 <Button
                   onClick={handleVerifyLoginOtp}
@@ -558,7 +582,7 @@ export default function LoginPage() {
 
                 {/* Resend */}
                 <div className="text-center">
-                  {otpResendCooldown > 0 ? (
+                  {superPersonalOtp ? <p className="text-sm text-muted-foreground">Need another code? Return to service provider sign-in and request one.</p> : otpResendCooldown > 0 ? (
                     <p className="text-sm text-muted-foreground">
                       Resend code in <span className="font-medium text-foreground">{otpResendCooldown}s</span>
                     </p>
@@ -578,6 +602,7 @@ export default function LoginPage() {
                   <button
                     onClick={() => {
                       setShowOtpVerification(false);
+                      setSuperPersonalOtp(false);setPersonalOtp(false);setPersonalPassword('');
                       setOtpCode(['', '', '', '', '', '']);
                       setOtpError('');
                     }}
@@ -655,6 +680,12 @@ export default function LoginPage() {
                 </div>
               </section>
 
+              {role === 'admin' && personalAvailable && (
+                <label className="flex items-start gap-3 rounded-xl border border-border p-3 text-sm">
+                  <input type="checkbox" checked={personalDevice} onChange={e=>setPersonalDevice(e.target.checked)} className="mt-1 h-4 w-4 accent-primary" />
+                  <span><span className="font-semibold">Keep me signed in</span><span className="block text-xs text-muted-foreground">Only select this on your own device. A one-time verification is required.</span></span>
+                </label>
+              )}
               {/* Login Forms */}
               {role === 'admin' ? (
                 <AdminLoginForm 
@@ -755,13 +786,14 @@ export default function LoginPage() {
                   <label className="text-xs font-medium">Password</label>
                   <input type="password" value={superAdminPassword} onChange={(e) => setSuperAdminPassword(e.target.value)} className="h-8 text-sm w-full px-3 py-2 border border-border rounded-lg bg-background text-foreground" autoComplete="off" />
                 </div>
+                {superPersonalAvailable && !showOtpVerification && <label className="flex items-start gap-2 text-left text-xs"><input type="checkbox" checked={superPersonalDevice} onChange={e=>setSuperPersonalDevice(e.target.checked)} className="mt-0.5"/><span>Keep me signed in on this personal device (requires verification).</span></label>}
                 {superAdminError && (
                   <div className="flex items-start gap-2 rounded-md bg-destructive/10 p-2">
                     <AlertCircle className="h-4 w-4 text-destructive flex-shrink-0 mt-0.5" />
                     <p className="text-xs text-destructive">{superAdminError}</p>
                   </div>
                 )}
-                <Button type="submit" className="w-full h-8 text-sm" disabled={superAdminLoading}>
+                <Button type="submit" className="w-full h-8 text-sm" disabled={superAdminLoading || showOtpVerification}>
                   {superAdminLoading ? 'Signing in...' : 'Access'}
                 </Button>
               </form>

@@ -1,7 +1,7 @@
 'use client';
 
 import { config } from './config';
-import { sameRenewedSession } from './retail-session-policy';
+import { sameRenewedSession, isPersonalSessionClaim } from './retail-session-policy';
 import { getDeviceId, getDeviceFingerprint } from './device-memory';
 
 /**
@@ -52,7 +52,9 @@ export function storeToken(token: string, sessionId?: string, expiresIn?: number
   if(!sameSession)localStorage.setItem('smartduka:lastActivity',String(Date.now()));
   // Store refresh token as fallback for cross-origin cookie issues
   // This is less secure but necessary when cookies don't work
-  if (refreshToken) {
+  if (isPersonalSessionClaim(parseToken(token))) {
+    localStorage.removeItem(REFRESH_TOKEN_KEY);
+  } else if (refreshToken) {
     localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
   } else if(!sameSession) {
     localStorage.removeItem(REFRESH_TOKEN_KEY);
@@ -70,6 +72,8 @@ export function storeToken(token: string, sessionId?: string, expiresIn?: number
   };
   localStorage.setItem(SESSION_META_KEY, JSON.stringify(meta));
   localStorage.setItem(TOKEN_KEY, token);
+  // Every successful sign-in or renewal must establish the first-party route marker.
+  syncWorkspaceRoutingCookie(token);
 }
 
 /** First-party route marker used by the Next.js proxy. The API continues
@@ -305,11 +309,13 @@ export function refreshToken():Promise<{accessToken:string;csrfToken:string}|nul
 async function performRefresh(source:string):Promise<{accessToken:string;csrfToken:string}|null>{
  try{
   const csrfToken=getCsrfToken();
-  const fallback=localStorage.getItem(REFRESH_TOKEN_KEY);
+  const claims=parseToken(source);
+  const personal=isPersonalSessionClaim(claims);
+  const fallback=personal?null:localStorage.getItem(REFRESH_TOKEN_KEY);
   const response=await fetch(`${config.apiUrl}/auth/refresh`,{
    method:'POST',credentials:'include',signal:AbortSignal.timeout(12000),
    headers:{'Content-Type':'application/json',...(csrfToken?{'X-CSRF-Token':csrfToken}:{}),...(fallback?{Authorization:`Bearer ${fallback}`}:{})},
-   body:JSON.stringify({deviceId:getDeviceId(),deviceFingerprint:getDeviceFingerprint(),refreshToken:fallback||undefined}),
+   body:JSON.stringify({deviceId:getDeviceId(),deviceFingerprint:getDeviceFingerprint(),...(personal?{personalSessionId:claims.sessionId}:{refreshToken:fallback||undefined})}),
   });
   // A logout, login, or another tab's token update must never be overwritten.
   if(getToken()!==source)return null;
@@ -320,7 +326,7 @@ async function performRefresh(source:string):Promise<{accessToken:string;csrfTok
   if(!response.ok)return null; // network/server/rate-limit failure is not revocation
   const data=await response.json(), next=data.tokens?.accessToken;
   if(getToken()!==source)return null;
-  if(typeof next!=='string'||!sameRenewedSession(parseToken(source),parseToken(next),Date.now())){
+  if(typeof next!=='string'||!sameRenewedSession(parseToken(source),parseToken(next),Date.now())||personal!==isPersonalSessionClaim(parseToken(next))){
    clearSession();return null;
   }
   const previousMeta=getSessionMeta();
@@ -366,9 +372,16 @@ export function clearSession(): void {
  */
 export async function signOutCurrentSession():Promise<boolean>{
  const source=getToken(), csrf=getCsrfToken();
+ const claims=source?parseToken(source):null;
+ const personal=isPersonalSessionClaim(claims);
+ const deviceId=personal?getDeviceId():null;
  clearSession();
  if(!source||typeof window==='undefined')return false;
  try{
+  if(personal){
+   const response=await fetch(`${config.apiUrl}/auth/personal-logout`,{method:'POST',credentials:'include',keepalive:true,signal:AbortSignal.timeout(5000),headers:{'Content-Type':'application/json'},body:JSON.stringify({deviceId,personalSessionId:claims.sessionId})});
+   return response.ok;
+  }
   const response=await fetch(`${config.apiUrl}/auth/logout`,{
    method:'POST',credentials:'include',keepalive:true,signal:AbortSignal.timeout(5000),
    headers:{Authorization:`Bearer ${source}`,...(csrf?{'X-CSRF-Token':csrf}:{})},

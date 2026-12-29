@@ -234,8 +234,8 @@ export class SystemConfigService {
     return this.configModel.findOneAndUpdate(
       { type: SystemConfigType.MPESA },
       { $set: { isActive } },
-      { new: true },
-    );
+      { returnDocument: 'after' },
+    ).exec();
   }
 
   /**
@@ -372,7 +372,7 @@ export class SystemConfigService {
           updatedByEmail,
         } 
       },
-      { new: true },
-    );
+      { returnDocument: 'after' },
+    ).exec();
   }
 }

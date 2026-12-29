@@ -1,0 +1,38 @@
+name: Personal session infrastructure probe
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/personal-session-infrastructure.yml'
+      - 'apps/api/src/auth/**'
+      - 'apps/web/src/lib/secure-session.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-transport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify public DNS, HTTPS and credentialed CORS
+        shell: bash
+        run: |
+          set -euo pipefail
+          api=https://api.smartduka.org
+          origin=https://www.smartduka.org
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          echo "Checking API DNS and certificate-validated HTTPS"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --connect-timeout 15 --max-time 90 --retry 1 --output /dev/null "$api/ping"
+          echo "Checking approved origin preflight"
+          status="$(curl --proto '=https' --silent --show-error --connect-timeout 15 --max-time 30 -D "$tmp/approved" -o /dev/null -w '%{http_code}' -X OPTIONS "$api/api/v1/auth/refresh" -H "Origin: $origin" -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: content-type,x-csrf-token')"
+          [[ "$status" =~ ^20[04]$ ]]
+          tr -d '\r' < "$tmp/approved" > "$tmp/approved.clean"
+          grep -Eiq '^access-control-allow-origin: https://www\.smartduka\.org$' "$tmp/approved.clean"
+          grep -Eiq '^access-control-allow-credentials: true$' "$tmp/approved.clean"
+          echo "Checking rejection of unrelated origins"
+          curl --proto '=https' --silent --show-error --connect-timeout 15 --max-time 30 -D "$tmp/unapproved" -o /dev/null -X OPTIONS "$api/api/v1/auth/refresh" -H 'Origin: https://unapproved.example' -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: content-type'
+          if grep -Eiq '^access-control-allow-origin:' "$tmp/unapproved"; then
+            echo 'Unapproved origin received CORS permission'; exit 1
+          fi
+          echo 'Public transport acceptance passed. No accounts or tokens were used.'

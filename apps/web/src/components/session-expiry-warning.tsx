@@ -51,23 +51,26 @@ export function SessionExpiryWarning() {
     let cancelled=false;
     const recover=async()=>{
       const {refreshToken,getToken}=await import('@/lib/secure-session');
-      const {canResumeRetailSession}=await import('@/lib/retail-session-policy');
+      const {canAttemptSessionRecovery}=await import('@/lib/retail-session-policy');
       const {decodeWorkspaceClaims}=await import('@/lib/registration-handoff');
       const claims=decodeWorkspaceClaims(token);
-      if(claims.role!=='super_admin'&&canResumeRetailSession(localStorage.getItem('smartduka:lastActivity'),Date.now())){
+      if(canAttemptSessionRecovery(claims,localStorage.getItem('smartduka:lastActivity'),Date.now())){
         const result=await refreshToken();
         if(cancelled)return;
         if(result&&getToken()===result.accessToken){
           window.dispatchEvent(new CustomEvent('token-refreshed',{detail:result}));
           return;
         }
+        // The startup recovery screen retries transient failures without
+        // treating the still-present credential as a confirmed sign-out.
+        if(getToken()===token){window.location.reload();return;}
       }
       if(cancelled|| (getToken()&&getToken()!==token))return;
       // Keep the durable offline queue; logout clears the active workspace.
       logout();
       router.push('/login?expired=true');
     };
-    void recover().catch(()=>{if(!cancelled)logout();});
+    void recover().catch(()=>{if(!cancelled)window.location.reload();});
     return()=>{cancelled=true;};
   }, [sessionState.isExpired, isAuthenticated, token, logout, router]);
 

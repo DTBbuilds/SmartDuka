@@ -33,6 +33,7 @@ import { SkipSubscriptionCheck } from './guards/subscription-status.guard';
 import { CurrentUser } from './decorators/current-user.decorator';
 import { ConfigService } from '@nestjs/config';
 import { CookieService } from './services/cookie.service';
+import { personalTransportAllowed, PERSONAL_REFRESH_COOKIE } from './persistent-session-policy';
 import { Throttle } from '@nestjs/throttler';
 import { Logger } from '@nestjs/common';
 
@@ -92,6 +93,7 @@ export class AuthController {
   ) {
     const ipAddress = req.ip || req.connection.remoteAddress;
     const userAgent = req.get('user-agent');
+    if (dto.personalDevice === true && !personalTransportAllowed({enabled:process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED,environment:process.env.NODE_ENV,hostname:req.hostname,origin:req.get('origin')})) throw new UnauthorizedException('Personal device enrolment unavailable');
     const result: any = await this.authService.loginWithTokens(
       dto,
       ipAddress,
@@ -233,6 +235,7 @@ export class AuthController {
       deviceId?: string;
       deviceFingerprint?: string;
       refreshToken?: string;
+      personalSessionId?: string;
     },
   ) {
     const refreshToken = req.refreshToken || body.refreshToken;
@@ -244,6 +247,9 @@ export class AuthController {
         deviceId: body.deviceId,
         deviceFingerprint: body.deviceFingerprint,
         ipAddress,
+        expectedSessionId:body.personalSessionId,
+        tokenSource:req.refreshTokenSource,
+        transportAllowed:personalTransportAllowed({enabled:process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED,environment:process.env.NODE_ENV,hostname:req.hostname,origin:req.get('origin')}),
       },
     );
 
@@ -253,6 +259,7 @@ export class AuthController {
         result.tokens.accessToken,
         result.tokens.refreshToken,
         result.tokens.csrfToken,
+        result.tokens.persistentPersonal === true ? result.tokens.refreshExpiresIn : undefined,
       );
     }
 
@@ -262,7 +269,8 @@ export class AuthController {
       // Include refreshToken for cross-origin localStorage fallback
       tokens: {
         accessToken: result.tokens?.accessToken,
-        refreshToken: result.tokens?.refreshToken, // For localStorage fallback
+        refreshToken: result.tokens?.persistentPersonal === true ? undefined : result.tokens?.refreshToken,
+        sessionId:result.tokens?.sessionId,
         expiresIn: result.tokens?.expiresIn,
         csrfToken: result.tokens?.csrfToken,
       },
@@ -660,7 +668,8 @@ export class AuthController {
         clientType: s.clientType,
         lastActivityAt: s.lastActivityAt,
         createdAt: (s as any).createdAt,
-        isCurrent: s.accessTokenJti === user.jti,
+        isCurrent: s.sessionId === user.sessionId,
+        persistentPersonal:s.persistentPersonal === true,
       })),
     };
   }
@@ -674,10 +683,7 @@ export class AuthController {
     @Param('sessionId') sessionId: string,
     @CurrentUser() user: any,
   ) {
-    await this.tokenService.terminateSession(
-      sessionId,
-      'User requested termination',
-    );
+    await this.tokenService.terminateSession(sessionId,'User requested termination',user.sub);
     return { message: 'Session terminated successfully' };
   }
 
@@ -695,6 +701,17 @@ export class AuthController {
       message: 'Logged out from all devices',
       sessionsTerminated: count,
     };
+  }
+
+  /** Cookie-bound logout does not depend on an unexpired access JWT. */
+  @Post('personal-logout')
+  @Throttle({default:{limit:10,ttl:60000}})
+  @SkipCsrf()
+  async personalLogout(@Body() body:{deviceId?:string;personalSessionId?:string}, @Req() req:any,@Res({passthrough:true}) res:Response){
+    const transportAllowed=personalTransportAllowed({enabled:process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED,environment:process.env.NODE_ENV,hostname:req.hostname,origin:req.get('origin')});
+    await this.tokenService.revokePersonalSession(req.cookies?.[PERSONAL_REFRESH_COOKIE],body.deviceId,body.personalSessionId,transportAllowed);
+    this.cookieService.clearAuthCookies(res);
+    return {message:'Session terminated'};
   }
 
   /**
@@ -812,11 +829,21 @@ export class AuthController {
    * Called when existing user needs to verify email on login
    * Rate limited: 5 attempts per minute per IP
    */
+  @Post('verify-super-admin-personal-otp')
+  @Throttle({default:{limit:5,ttl:60000}})
+  @SkipCsrf()
+  async verifySuperAdminPersonalOtp(@Body() body:{email:string;code:string;password?:string;deviceId?:string},@Req() req:any,@Res({passthrough:true}) res:Response){
+    const transportAllowed=personalTransportAllowed({enabled:process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED,environment:process.env.NODE_ENV,hostname:req.hostname,origin:req.get('origin')});
+    const result=await this.authService.verifySuperAdminPersonalOtp({email:body.email,code:body.code,password:body.password,deviceId:body.deviceId,transportAllowed},req.ip||req.connection.remoteAddress,req.get('user-agent'));
+    this.cookieService.setAuthCookies(res,result.tokens.accessToken,result.tokens.refreshToken,result.tokens.csrfToken,result.tokens.refreshExpiresIn);
+    return {user:result.user,shop:null,tokens:{accessToken:result.tokens.accessToken,sessionId:result.tokens.sessionId,expiresIn:result.tokens.expiresIn,csrfToken:result.tokens.csrfToken}};
+  }
+
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('verify-login-otp')
   @SkipCsrf()
   async verifyLoginOtp(
-    @Body() body: { email: string; code: string },
+    @Body() body: { email: string; code: string; personalDevice?: boolean; deviceId?: string; password?: string },
     @Req() req: any,
     @Res({ passthrough: true }) res: Response,
   ) {
@@ -827,6 +854,7 @@ export class AuthController {
       body.code,
       ipAddress,
       userAgent,
+      {transportAllowed:personalTransportAllowed({enabled:process.env.PERSISTENT_PERSONAL_SESSIONS_ENABLED,environment:process.env.NODE_ENV,hostname:req.hostname,origin:req.get('origin')}),optedIn:body.personalDevice,deviceId:body.deviceId,password:body.password},
     );
 
     // Set secure httpOnly cookies
@@ -836,6 +864,7 @@ export class AuthController {
         result.tokens.accessToken,
         result.tokens.refreshToken,
         result.tokens.csrfToken,
+        result.tokens.persistentPersonal === true ? result.tokens.refreshExpiresIn : undefined,
       );
     }
 
@@ -844,7 +873,8 @@ export class AuthController {
       shop: result.shop,
       tokens: {
         accessToken: result.tokens?.accessToken,
-        refreshToken: result.tokens?.refreshToken,
+        refreshToken: result.tokens?.persistentPersonal === true ? undefined : result.tokens?.refreshToken,
+        sessionId:result.tokens?.sessionId,
         expiresIn: result.tokens?.expiresIn,
         csrfToken: result.tokens?.csrfToken,
       },

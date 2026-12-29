@@ -84,8 +84,8 @@ export class NotificationsService {
         shopId: new Types.ObjectId(shopId),
       },
       { read: true, readAt: new Date() },
-      { new: true },
-    );
+      { returnDocument: 'after' },
+    ).exec();
   }
 
   async markAllAsRead(shopId: string): Promise<number> {
