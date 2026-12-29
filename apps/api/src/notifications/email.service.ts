@@ -80,7 +80,8 @@ export class EmailService {
    */
   private initializeProviders() {
     // Initialize SMTP (Gmail)
-    this.initializeSmtpTransporter();
+    if (process.env.SMTP_ENABLED !== 'false') this.initializeSmtpTransporter();
+    else this.logger.log('SMTP disabled by configuration; using configured HTTP email provider');
 
     // Initialize Resend (HTTP API - works even when SMTP ports are blocked)
     const resendApiKey = process.env.RESEND_API_KEY;
@@ -100,8 +101,8 @@ export class EmailService {
     const smtpReady = !!this.transporter;
     const resendReady = !!this.resend;
     if (smtpReady && resendReady) {
-      this.activeProvider = 'smtp';
-      this.logger.log('✅ Email: SMTP + Resend (parallel mode)');
+      this.activeProvider = 'resend';
+      this.logger.log('Email: Resend primary, SMTP controlled fallback');
     } else if (smtpReady) {
       this.activeProvider = 'smtp';
       this.logger.log('✅ Email: SMTP only');
@@ -175,7 +176,7 @@ export class EmailService {
           // Keep transporter - emails may still work when actually sending
           this.logger.log('   → Email sending will be attempted on-demand');
         } else {
-          this.activeProvider = 'smtp';
+          if (!this.resend) this.activeProvider = 'smtp';
           this.logger.log(`✅ SMTP connected: ${host}:${port}`);
         }
       });
@@ -264,6 +265,9 @@ export class EmailService {
 
     // Create email log entry first (with secret redaction — the log is
     // an audit record, not a credential store)
+    // OTP content can contain individually rendered digits as well as plain text.
+    // Never persist the subject, body or template variables for OTP messages.
+    const sensitiveOtp = options.category === 'authentication' && /^otp_/.test(options.templateName || '');
     let emailLog: EmailLogDocument | null = null;
     try {
       const redact = (v?: string) =>
@@ -280,9 +284,9 @@ export class EmailService {
           : v;
       emailLog = new this.emailLogModel({
         to: toAddress,
-        subject: options.subject,
-        htmlContent: redact(options.html),
-        textContent: redactShort(options.text),
+        subject: sensitiveOtp ? 'SmartDuka verification code' : options.subject,
+        htmlContent: sensitiveOtp ? '[REDACTED]' : redact(options.html),
+        textContent: sensitiveOtp ? '[REDACTED]' : redactShort(options.text),
         from: smtpFrom,
         replyTo: replyTo,
         shopId: options.shopId ? new Types.ObjectId(options.shopId) : undefined,
@@ -291,7 +295,7 @@ export class EmailService {
         userName: options.userName,
         category: options.category || 'other',
         templateName: options.templateName,
-        templateVariables: options.templateVariables
+        templateVariables: sensitiveOtp ? undefined : options.templateVariables
           ? options.redactPatterns?.length
             ? JSON.parse(JSON.stringify(options.templateVariables).replace(
                 new RegExp(options.redactPatterns.map((p) => p.source).join('|'), 'g'),
@@ -344,8 +348,8 @@ export class EmailService {
       preferred === 'resend' ? !!this.resend : !!this.transporter;
     if (primaryReady) {
       attempts.push(preferred);
-      if (fallback) attempts.push(fallback); // controlled fallback AFTER a failed primary
-    } else if (fallback) {
+      if (fallback && !options.useSingleProvider) attempts.push(fallback); // controlled fallback AFTER a failed primary
+    } else if (fallback && !options.useSingleProvider) {
       attempts.push(fallback); // preferred provider unavailable — start on the fallback
     }
 
@@ -514,7 +518,7 @@ export class EmailService {
         // not prove non-acceptance. No cross-provider fallback on uncertainty.
         const code=Number((result.error as any).statusCode);
         const definitelyRejected=[400,401,403,404,422,429].includes(code);
-        return { provider: 'resend', success: false, error: result.error.message, from, ...(options.triggeredBy==='report_scheduler'&&!definitelyRejected?{ambiguous:true}:{}) };
+        return { provider: 'resend', success: false, error: result.error.message, from, ...((options.triggeredBy==='report_scheduler'||options.useSingleProvider)&&!definitelyRejected?{ambiguous:true}:{}) };
       }
 
       return { provider: 'resend', success: true, messageId: result.data?.id, from };
