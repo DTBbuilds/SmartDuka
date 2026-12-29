@@ -50,21 +50,24 @@ jobs:
           pnpm view proxy-addr@2.0.8 version engines --json > candidate/proxy-addr-metadata.json
           pnpm view canvas@3 version engines dependencies --json > candidate/canvas-metadata.json
           # Do not override Mongoose's driver across major versions.
-          pnpm --filter @smartduka/web update next@16.4.1 eslint-config-next@16.4.1 papaparse@5.7.1 --lockfile-only --ignore-scripts --save-exact
-          pnpm --filter @smartduka/api update "mongoose@$MONGOOSE_TARGET" axios@1.21.0 nanoid@5.1.16 compression@1.8.2 canvas@3 --lockfile-only --ignore-scripts --save-exact
+          pnpm --filter @smartduka/web update next@16.4.5 eslint-config-next@16.4.5 papaparse@5.7.1 --lockfile-only --ignore-scripts --save-exact
+          pnpm --filter @smartduka/api update "mongoose@$MONGOOSE_TARGET" axios@1.22.0 nanoid@5.1.16 compression@1.8.2 canvas@3 --lockfile-only --ignore-scripts --save-exact
           # Align the root driver with the Mongoose-supported 7.9 line; do not override its nested driver.
           pnpm view 'mongodb@~7.9.0' version engines --json > candidate/mongodb-metadata.json
           pnpm --workspace-root update 'mongodb@~7.9.0' --lockfile-only --ignore-scripts --save-exact
           # First resolve parent packages. Only then evaluate targeted transitive patches.
-          pnpm --filter @smartduka/api update nodemailer@10.0.6 express@5 socket.io@4 @nestjs/platform-express@11 @nestjs/swagger@11 resend@6 --lockfile-only --ignore-scripts --save-exact
-          pnpm --filter @smartduka/web update recharts@3 socket.io-client@4 --lockfile-only --ignore-scripts --save-exact
+          pnpm --filter @smartduka/api update nodemailer@10.1.4 express@5 socket.io@4 @nestjs/platform-express@11 @nestjs/swagger@11 resend@6 --lockfile-only --ignore-scripts --save-exact
+          pnpm --filter @smartduka/web update recharts@3 socket.io-client@4 i18next@26.3.4 react-i18next@latest --lockfile-only --ignore-scripts --save-exact
+          # BullMQ owns cron-parser's API contract; upgrade the parent, not its major-version parser by override.
+          pnpm view bullmq@5 version dependencies.cron-parser --json > candidate/bullmq-metadata.json
+          pnpm --filter @smartduka/api update bullmq@5 --lockfile-only --ignore-scripts --save-exact
           # Upgrade the email-rendering parent instead of forcing a major domutils version.
           pnpm view @react-email/render@latest version engines dependencies --json > candidate/react-email-render-metadata.json
           pnpm view html-to-text@latest version engines dependencies --json > candidate/html-to-text-metadata.json
           pnpm view htmlparser2@latest version engines dependencies --json > candidate/htmlparser2-metadata.json
           pnpm --filter @smartduka/api add @react-email/render@latest --lockfile-only --ignore-scripts --save-exact
           # The existing Nest adapter can retain a second socket.io dependency graph.
-          node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync("package.json","utf8")); p.pnpm??={}; p.pnpm.overrides??={}; Object.assign(p.pnpm.overrides,{"express>proxy-addr":"2.0.8","express>body-parser":"2.4.0","@nestjs/platform-express>multer":"2.5.0","@nestjs/swagger>js-yaml":"4.3.2","socket.io>engine.io":"6.6.13","socket.io>socket.io-parser":"4.2.7","socket.io-client>socket.io-parser":"4.2.7","socket.io>socket.io-adapter":"2.5.9","socket.io-adapter>ws":"8.23.4","engine.io>ws":"8.23.4","recharts>es-toolkit":"1.53.1","html-to-text@10.0.1>htmlparser2":"12.0.0","htmlparser2@12.0.0>domutils":"4.1.0"}); fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
+          node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync("package.json","utf8")); p.pnpm??={}; p.pnpm.overrides??={}; Object.assign(p.pnpm.overrides,{"express>proxy-addr":"2.0.8","express>body-parser":"2.4.0","@nestjs/platform-express>multer":"2.5.0","@nestjs/swagger>js-yaml":"4.3.2","socket.io>engine.io":"6.6.13","socket.io>socket.io-parser":"4.2.7","socket.io-client>socket.io-parser":"4.2.7","socket.io>socket.io-adapter":"2.5.9","socket.io-adapter>ws":"8.23.4","engine.io>ws":"8.23.4","recharts>es-toolkit":"1.53.1","html-to-text@10.0.1>htmlparser2":"12.0.0","htmlparser2@12.0.0>domutils":"4.1.0","jsonwebtoken>semver":"7.8.6"}); fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
           pnpm install --lockfile-only --ignore-scripts
           git diff -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml > candidate/dependency-upgrade.patch
           git diff --stat -- package.json apps/api/package.json apps/web/package.json pnpm-lock.yaml
@@ -75,9 +78,10 @@ jobs:
         run: |
           set -euo pipefail
           set +e
-          pnpm audit --prod --audit-level=high --json > candidate/production-audit.json
+          pnpm audit --prod --audit-level=high --json > candidate/production-audit.json 2> candidate/production-audit.stderr.log
           code=$?
           set -e
+          printf '%s\n' "$code" | tee candidate/production-audit.exit-code.txt
           node -e 'const a=require("./candidate/production-audit.json"); if(!a.metadata?.vulnerabilities) process.exit(1); console.log(JSON.stringify(a.metadata.vulnerabilities)); for(const v of Object.values(a.advisories||{})) if(["critical","high"].includes(v.severity)) console.log(JSON.stringify({package:v.module_name,severity:v.severity,patched:v.patched_versions,findings:v.findings}))'
           exit "$code"
       - name: Publish dependency evidence before long-running tests
