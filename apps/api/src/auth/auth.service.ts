@@ -1390,15 +1390,14 @@ If you did not request a password reset, you can safely ignore this email — yo
     }
     if (requiresOtp && this.otpService) {
       try {
-        await this.otpService.sendLoginOtp(
-          user.email,
-          (user as any).name || user.email,
-          ipAddress,
-          userAgent,
-        );
-        this.logger.log(`Login OTP sent to ${user.email} (reason: ${otpReason})`);
+        const delivery = dto.personalDevice === true
+          ? await this.otpService.sendLoginOtp(user.email, (user as any).name || user.email, ipAddress, userAgent, 'login', true)
+          : await this.otpService.sendLoginOtp(user.email, (user as any).name || user.email, ipAddress, userAgent);
+        if (dto.personalDevice === true && !delivery?.success) throw new UnauthorizedException('Verification code could not be sent');
+        this.logger.log(`Login OTP requested (reason: ${otpReason})`);
       } catch (err: any) {
-        this.logger.warn(`Login OTP send issue for ${user.email}: ${err.message}`);
+        this.logger.warn('Login OTP send issue');
+        if (dto.personalDevice === true) throw new UnauthorizedException('Verification code could not be sent. Please try again later.');
       }
 
       // Record device and login attempt
