@@ -2,7 +2,7 @@ import { verifyOfflineGrant, OFFLINE_GRANT_MAX_AGE_MS, type OfflineGrant } from 
 
 describe('offline grant signature and scope foundation',()=>{
   const now=1700000000000;
-  const scope={shopId:'shop',userId:'owner',branchId:'branch',sessionId:'session',deviceId:'a'.repeat(32),credentialId:'credential_1',catalogueDigest:'b'.repeat(64)};
+  const scope={shopId:'shop',userId:'owner',branchId:'branch',sessionId:'session',deviceId:'a'.repeat(32),credentialId:'credential_1',credentialKeyDigest:'d'.repeat(64),catalogueDigest:'b'.repeat(64)};
   const grant:OfflineGrant={...scope,version:1,audience:'smartduka-offline-pos',role:'admin',purpose:'cash-only',issuedAt:now,expiresAt:now+OFFLINE_GRANT_MAX_AGE_MS};
   let keys:CryptoKeyPair;
   beforeAll(async()=>{keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']) as CryptoKeyPair;});
@@ -23,7 +23,7 @@ describe('offline grant signature and scope foundation',()=>{
   });
   it('rejects wrong shop, branch, session, device, credential or catalogue digest',async()=>{
     const valid=await sign(grant);
-    for(const altered of [{shopId:'other'},{branchId:'other'},{sessionId:'other'},{deviceId:'c'.repeat(32)},{credentialId:'other'},{catalogueDigest:'c'.repeat(64)}]){
+    for(const altered of [{shopId:'other'},{branchId:'other'},{sessionId:'other'},{deviceId:'c'.repeat(32)},{credentialId:'other'},{credentialKeyDigest:'e'.repeat(64)},{catalogueDigest:'c'.repeat(64)}]){
       expect(await verifyOfflineGrant(valid,keys.publicKey,{...scope,...altered},now)).toBeNull();
     }
   });
