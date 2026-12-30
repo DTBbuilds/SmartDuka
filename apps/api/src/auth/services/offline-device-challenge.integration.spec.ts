@@ -4,6 +4,8 @@ import { createConnection, Connection, Model } from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { OfflineDeviceChallenge, OfflineDeviceChallengeDocument, OfflineDeviceChallengeSchema } from '../schemas/offline-device-challenge.schema';
 import { OfflineDeviceChallengeService, OfflineChallengeScope } from './offline-device-challenge.service';
+import { OfflineDeviceCredential, OfflineDeviceCredentialDocument, OfflineDeviceCredentialSchema } from '../schemas/offline-device-credential.schema';
+import { OfflineDeviceRegistryService } from './offline-device-registry.service';
 
 describe('offline challenge single-use ledger (disposable MongoDB)',()=>{
   jest.setTimeout(120000);
@@ -11,6 +13,8 @@ describe('offline challenge single-use ledger (disposable MongoDB)',()=>{
   let connection:Connection;
   let model:Model<OfflineDeviceChallengeDocument>;
   let service:OfflineDeviceChallengeService;
+  let credentials:Model<OfflineDeviceCredentialDocument>;
+  let registry:OfflineDeviceRegistryService;
   const device=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
   const spki=device.publicKey.export({format:'der',type:'spki'});
   const hash=(data:Buffer|string)=>createHash('sha256').update(data).digest();
@@ -21,6 +25,9 @@ describe('offline challenge single-use ledger (disposable MongoDB)',()=>{
     model=connection.model<OfflineDeviceChallengeDocument>(OfflineDeviceChallenge.name,OfflineDeviceChallengeSchema);
     await model.init();
     service=new OfflineDeviceChallengeService(model);
+    credentials=connection.model<OfflineDeviceCredentialDocument>(OfflineDeviceCredential.name,OfflineDeviceCredentialSchema);
+    await credentials.init();
+    registry=new OfflineDeviceRegistryService(credentials,service);
   });
   afterAll(async()=>{await connection?.close();await mongo?.stop();});
   function assertion(challenge:string,overrides:Record<string,unknown>={},flags=5,rp='www.smartduka.org',key=device.privateKey){
@@ -84,6 +91,31 @@ describe('offline challenge single-use ledger (disposable MongoDB)',()=>{
     expect(verify('sha256',Buffer.from(payload,'ascii'),{key:issuer.publicKey,dsaEncoding:'ieee-p1363'},Buffer.from(signature,'base64url'))).toBe(true);
     expect(JSON.parse(Buffer.from(payload,'base64url').toString())).toMatchObject({...scope,role:'admin',purpose:'cash-only',expiresAt:now+120000});
     expect(await service.consumeAndVerify(scope,issued.challenge,assertion(issued.challenge),spki)).toBeNull();
+  });
+  it('requires a stored active credential and refuses a foreign owner or substituted digest',async()=>{
+    const {credentialKeyDigest,...deviceScope}=scope;
+    await credentials.deleteMany({});
+    expect(await registry.prepareAssertion(deviceScope)).toBeNull();
+    await credentials.create({credentialId:scope.credentialId,shopId:scope.shopId,userId:scope.userId,branchId:scope.branchId,
+      deviceId:scope.deviceId,publicKeySpki:spki,credentialKeyDigest,algorithm:'ES256',backupEligible:false,enrolledAt:new Date(),active:true});
+    expect(await registry.prepareAssertion({...deviceScope,userId:'foreign'})).toBeNull();
+    const issued=(await registry.prepareAssertion(deviceScope))!;
+    expect(issued.challenge).toBeTruthy();
+    const proof=await registry.verifyAssertion(deviceScope,issued.challenge,assertion(issued.challenge));
+    expect(proof?.credentialKeyDigest).toBe(credentialKeyDigest);
+    expect(await registry.verifyAssertion(deviceScope,issued.challenge,assertion(issued.challenge))).toBeNull();
+  });
+  it('revocation prevents both new challenges and outstanding assertion acceptance',async()=>{
+    const {credentialKeyDigest,...deviceScope}=scope;
+    await credentials.deleteMany({});
+    await credentials.create({credentialId:scope.credentialId,shopId:scope.shopId,userId:scope.userId,branchId:scope.branchId,
+      deviceId:scope.deviceId,publicKeySpki:spki,credentialKeyDigest,algorithm:'ES256',backupEligible:false,enrolledAt:new Date(),active:true});
+    const issued=(await registry.prepareAssertion(deviceScope))!;
+    expect(await registry.revoke({...deviceScope,shopId:'other'})).toBe(false);
+    expect(await registry.revoke(deviceScope)).toBe(true);
+    expect(await registry.revoke(deviceScope)).toBe(false);
+    expect(await registry.prepareAssertion(deviceScope)).toBeNull();
+    expect(await registry.verifyAssertion(deviceScope,issued.challenge,assertion(issued.challenge))).toBeNull();
   });
   it('rejects an empty or noncanonical scope before issuing a challenge',async()=>{
     expect(await service.issue({...scope,branchId:''})).toBeNull();
