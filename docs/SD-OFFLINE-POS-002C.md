@@ -17,3 +17,6 @@ The offline recovery document is public and contains no shop data. A cached JWT,
 
 ## Receipts
 New cash intents carry receipt currency in local-only outbox metadata. It is not sent as a new field to the checkout API. A provisional receipt is generated only for an existing durable scoped record, and explicitly labels pending/reconciliation status. Old records without a known original currency are not guessed. The original sale and idempotency key are preserved. A final receipt requires server confirmation.
+
+## 002E issuer foundation
+The internal server-only signer now implements the ES256 grant envelope and requires an explicit enable flag, matching pinned issuer public-key digest, current owner/shop/session/credential evidence, fresh reauthentication and credential proof, and exact catalogue bytes. It has no public route, production key, database enrolment implementation or configuration wiring. It cannot issue a live grant. The trusted evidence loader, atomic challenge consumption, authoritative catalogue preparation (including tax/currency and checkout eligibility), pinned key distribution and server/client interoperability test remain release gates. Never map request-body fields directly into the evidence contract.
