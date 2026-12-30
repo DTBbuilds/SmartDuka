@@ -829,6 +829,9 @@ function POSContent() {
             }
           } catch { /* storage unavailable; preserve queued sales */ }
         }
+        // An explicit server rejection or failed online refresh invalidates the
+        // in-memory stock evidence; never fall back to it for offline checkout.
+        liveCatalogueRef.current = null;
         setProducts([]);
         setError('Unable to load products. Reconnect and try again.');
       } finally {
@@ -1362,6 +1365,7 @@ function POSContent() {
     amountMinor: number;
     currency: string;
   }> => {
+    if (navigator.onLine === false) throw new Error("Card payments require an internet connection.");
     if (!settingsReady || !checkoutQuote || checkoutQuote.total !== payable) throw new PosCheckoutError(409, { code: 'POS_QUOTE_CHANGED' });
     const payableTotal = checkoutQuote.total;
     const payload: any = {
@@ -1455,6 +1459,19 @@ function POSContent() {
       setSelectedPaymentMethod(null);
       setCheckoutError('M-Pesa availability could not be confirmed. Refresh payment options before starting a payment.');
       return;
+    }
+    if (navigator.onLine === false && paymentMethod === 'cash') {
+      const prep = getOfflineCashPreparation();
+      const scope = outboxScope;
+      try {
+        if (!prep || !scope || !offlineCashStockAllowed(prep,scope,cartItems,await getPendingOrdersByShop(scope.shopId)) || getToken()!==token || outboxScopeRef.current!==scope) {
+          setCheckoutError('Offline stock is insufficient or could not be verified. Reconnect before accepting cash.');
+          return;
+        }
+      } catch {
+        setCheckoutError('Local sales storage is unavailable. Do not clear app data; reconnect before accepting cash.');
+        return;
+      }
     }
     setSelectedPaymentMethod(paymentMethod);
 
