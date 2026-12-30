@@ -1,6 +1,7 @@
 "use client";
 
 import { airtelShopScope } from "@/lib/airtel-shop-scope";
+import { catalogueScope, catalogueKey, makeCatalogueSnapshot, readCatalogueSnapshot, filterCatalogue } from "@/lib/offline-catalogue";
 import {sameOutboxScope,validOutboxPayload,canonicalCashProof,classifyOutboxResponse,eligibleOutbox,type CashOutboxScope} from "@/lib/cash-outbox";
 import {LockKeyhole} from 'lucide-react';
 import {clearSession,getToken,getCsrfToken} from '@/lib/secure-session';
@@ -165,6 +166,7 @@ const paymentOptions = [
 
 function POSContent() {
   const [products, setProducts] = useState<Product[]>([]);
+  const [offlineCatalogue, setOfflineCatalogue] = useState<{ expiresAt: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [emptyCatalogue, setEmptyCatalogue] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -526,7 +528,7 @@ function POSContent() {
   const currentStockReview = stockReview?.scope === inventoryScope ? stockReview : null;
   const activeSettings = settings && settings.shopId === shopId && settings.token === token && settings.request === settingsRequest ? settings : null;
   const shopSettings = activeSettings?.data ?? null;
-  const settingsReady = !!shopSettings && !!token;
+  const settingsReady = !!shopSettings && !!token && !offlineCatalogue;
   const currentPaymentStatus = paymentStatus && paymentStatus.shopId === shopId && paymentStatus.token === token &&
     paymentStatus.request === settingsRequest ? paymentStatus : null;
   const mpesaConfigStatus = currentPaymentStatus?.mpesa;
@@ -738,6 +740,14 @@ function POSContent() {
   useEffect(() => {
     const controller = new AbortController();
     const run = async () => {
+      if (!token || !shopId) { setLoading(false); return; }
+      let scope: ReturnType<typeof catalogueScope> = null;
+      let expiry = 0;
+      try {
+        const claims = decodeWorkspaceClaims(token);
+        if (!branchLoading && user?.sub) scope = catalogueScope(claims, shopId, user.sub, String(currentBranch?._id ?? ''));
+        expiry = claims.exp * 1000;
+      } catch { /* no local restoration for an invalid session */ }
       try {
         setLoading(true);
         setError(null);
@@ -768,9 +778,14 @@ function POSContent() {
           sku: product.sku,
           image: product.image || undefined,
         }));
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || getToken() !== token) return;
+        setOfflineCatalogue(null);
         setEmptyCatalogue(Array.isArray(data) && data.length === 0 && !q && tab === "all");
         setProducts(normalized);
+        if (scope && Array.isArray(data) && !q && tab === 'all') {
+          const snapshot = makeCatalogueSnapshot(scope, normalized, expiry);
+          if (snapshot) void db.metadata.put({ key: catalogueKey(scope), shopId, value: JSON.stringify(snapshot), updatedAt: snapshot.savedAt }).catch(() => {});
+        }
         // Cache products with shopId for multi-tenant isolation
         if (typeof window !== "undefined" && shopId) {
           db.products
@@ -793,14 +808,30 @@ function POSContent() {
             });
         }
       } catch (e: any) {
-        if (e?.name !== "AbortError") setError(e?.message || "Failed to load products");
+        if (controller.signal.aborted || getToken() !== token) return;
+        // Never treat a server rejection as permission to use local data.
+        if (scope && e instanceof TypeError && navigator.onLine === false) {
+          try {
+            const stored = await db.metadata.get(catalogueKey(scope));
+            const snapshot = readCatalogueSnapshot(stored?.value, scope);
+            if (controller.signal.aborted || getToken() !== token) return;
+            if (snapshot) {
+              setOfflineCatalogue({ expiresAt: snapshot.expiresAt });
+              setProducts(filterCatalogue(snapshot, q, tab));
+              setEmptyCatalogue(false);
+              return;
+            }
+          } catch { /* storage unavailable; preserve queued sales */ }
+        }
+        setProducts([]);
+        setError('Unable to load products. Reconnect and try again.');
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
     };
     run();
     return () => controller.abort();
-  }, [q, tab, currentBranch?._id, token, shopId, catalogueRevision]);
+  }, [q, tab, currentBranch?._id, token, shopId, user?.sub, branchLoading, catalogueRevision]);
 
   // Tax is required. Business profile, Airtel readiness and capability probing
   // are separate and must never invalidate a good tax response.
@@ -1005,6 +1036,26 @@ function POSContent() {
   const stockCheckoutBlocked = stockReviewLines.length > 0 || !!currentStockReview?.checking;
 
   const refreshCatalogue = () => setCatalogueRevision((revision) => revision + 1);
+  useEffect(() => {
+    const reconnect = () => {
+      setCatalogueRevision(n => n + 1);
+      setSettingsRequest(n => n + 1);
+    };
+    window.addEventListener('online', reconnect);
+    return () => window.removeEventListener('online', reconnect);
+  }, []);
+  useEffect(() => {
+    setProducts([]);
+    setOfflineCatalogue(null);
+  }, [shopId, user?.sub, currentBranch?._id, token]);
+  useEffect(() => {
+    if (!offlineCatalogue) return;
+    const timer = window.setTimeout(() => {
+      setProducts([]);
+      setError('Saved catalogue expired. Reconnect to refresh products.');
+    }, Math.max(0, offlineCatalogue.expiresAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [offlineCatalogue]);
 
   const reviewRejectedStock = (error: unknown) => {
     if (!(error instanceof PosCheckoutError) || !error.stockFailure) return false;
@@ -1061,6 +1112,7 @@ function POSContent() {
     
     // Use functional update to get current cart state and avoid stale closures
     if(lockTransition.current)return;
+    if (offlineCatalogue) { toast({type:"info",title:"Saved catalogue",message:"Reconnect to confirm stock and prices before adding products."}); return; }
     setCartItems((prev) => {
       // Check current quantity in cart
       const existingItem = prev.find((item) => item.productId === product._id);
@@ -1105,7 +1157,7 @@ function POSContent() {
         },
       ];
     });
-  }, [toast, productStocks]);
+  }, [toast, productStocks, offlineCatalogue]);
 
   const handleBarcodeScanned = useCallback(async (barcode: string) => {
     const parsedCode = parsePOSScanPayload(barcode);
@@ -2250,8 +2302,8 @@ function POSContent() {
     }} />;
 
   const checkoutStatus = !settingsReady ? <POSCheckoutStatus
-    loading={!settingsFailure}
-    issue={settingsFailure ? settingsIssues[settingsFailure] : undefined}
+    loading={!settingsFailure && !offlineCatalogue}
+    issue={offlineCatalogue ? {title:"Saved catalogue — viewing only",message:"Reconnect to confirm prices and stock before taking payment."} : settingsFailure ? settingsIssues[settingsFailure] : undefined}
     retry={settingsFailure && settingsFailure !== 'session' ? retrySettings : undefined}
     signIn={settingsFailure === 'session' ? logout : undefined}
   /> : null;
@@ -2415,6 +2467,7 @@ function POSContent() {
         </div>
       </header>
       <ToastContainer toasts={toasts} onDismiss={dismiss} inlineOnMobile />
+      {offlineCatalogue && <div role="status" className="border-b border-orange-300 bg-orange-50 px-3 py-2 text-sm text-orange-900 dark:bg-orange-950 dark:text-orange-100">Saved catalogue — stock and prices may be out of date. Viewing only until reconnected.</div>}
       {draftAvailable&&<div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/50 px-3 py-2 text-sm"><span className="flex-1">An unfinished cart is available. Confirm current prices and stock before resuming.</span><Button size="sm" disabled={lockBusy||cartItems.length>0} onClick={()=>void restoreRegisterDraft()}>Review and restore</Button><Button size="sm" variant="outline" disabled={lockBusy} onClick={()=>{sessionStorage.removeItem(REGISTER_DRAFT_KEY);setDraftAvailable(false);}}>Discard draft</Button></div>}
       {lockBusy&&<div className="fixed inset-0 z-[1000] flex items-center justify-center bg-background/95" role="status" aria-live="polite"><div className="rounded-xl border bg-card p-6 text-center shadow-sm"><LockKeyhole className="mx-auto mb-3 h-8 w-8 text-primary"/>Securing register workspace…</div></div>}
 
