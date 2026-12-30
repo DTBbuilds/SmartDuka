@@ -27,7 +27,7 @@ export function provisionalCashReceipt(row: PendingOrder, scope: CashOutboxScope
     'Recorded on device: '+new Date(row.createdAt).toISOString(),
     'Currency: '+currency,
     '',
-    ...row.payload.items.map(item=>safe(item.name || 'Item')+' | '+item.quantity+' × '+money(item.unitPrice)),
+    ...row.payload.items.map(item=>safe(typeof item.name==='string' && item.name ? item.name : 'Item')+' | '+item.quantity+' × '+money(item.unitPrice)),
     '',
     'Recorded sale total: '+money(row.payload.expectedTotal!),
     'Cash tendered: '+money(payment.amountTendered!),
