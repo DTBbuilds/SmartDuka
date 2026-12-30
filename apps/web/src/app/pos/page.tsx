@@ -1,7 +1,8 @@
 "use client";
 
 import { airtelShopScope } from "@/lib/airtel-shop-scope";
-import { catalogueScope, catalogueKey, makeCatalogueSnapshot, readCatalogueSnapshot, filterCatalogue } from "@/lib/offline-catalogue";
+import { catalogueScope, catalogueKey, makeCatalogueSnapshot, readCatalogueSnapshot, filterCatalogue, type CatalogueSnapshot } from "@/lib/offline-catalogue";
+import { prepareOfflineCash, offlineCashStockAllowed } from "@/lib/offline-cash-preparation";
 import {sameOutboxScope,validOutboxPayload,canonicalCashProof,classifyOutboxResponse,eligibleOutbox,type CashOutboxScope} from "@/lib/cash-outbox";
 import {LockKeyhole} from 'lucide-react';
 import {clearSession,getToken,getCsrfToken} from '@/lib/secure-session';
@@ -167,6 +168,8 @@ const paymentOptions = [
 function POSContent() {
   const [products, setProducts] = useState<Product[]>([]);
   const [offlineCatalogue, setOfflineCatalogue] = useState<{ expiresAt: number } | null>(null);
+  const liveCatalogueRef = useRef<{ token: string; snapshot: CatalogueSnapshot } | null>(null);
+  const cashCapabilityRef = useRef<{ token: string; verifiedAt: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [emptyCatalogue, setEmptyCatalogue] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -784,7 +787,10 @@ function POSContent() {
         setProducts(normalized);
         if (scope && Array.isArray(data) && !q && tab === 'all') {
           const snapshot = makeCatalogueSnapshot(scope, normalized, expiry);
-          if (snapshot) void db.metadata.put({ key: catalogueKey(scope), shopId, value: JSON.stringify(snapshot), updatedAt: snapshot.savedAt }).catch(() => {});
+          if (snapshot) {
+            liveCatalogueRef.current = { token, snapshot };
+            void db.metadata.put({ key: catalogueKey(scope), shopId, value: JSON.stringify(snapshot), updatedAt: snapshot.savedAt }).catch(() => {});
+          }
         }
         // Cache products with shopId for multi-tenant isolation
         if (typeof window !== "undefined" && shopId) {
@@ -844,6 +850,7 @@ function POSContent() {
     setOrderType('standard');
     setApiSupportsQuoteIntegrity(false);
     setCashOutboxCapability(null);
+    cashCapabilityRef.current = null;
     const load = async () => {
       if (!shopId || !token) return;
       const base = config.apiUrl;
@@ -872,7 +879,7 @@ function POSContent() {
       } catch { /* old/offline API: omit the unsupported field */ }
       if (controller.signal.aborted) return;
       setSettings({ ...scope, data });
-      void fetchSetting('/sales/cash-outbox-availability').then(async res=>{const body=res.ok?await res.json():null;if(!controller.signal.aborted&&body?.available===true)setCashOutboxCapability(token);}).catch(()=>{});
+      void fetchSetting('/sales/cash-outbox-availability').then(async res=>{const body=res.ok?await res.json():null;if(!controller.signal.aborted&&body?.available===true){setCashOutboxCapability(token);cashCapabilityRef.current={token,verifiedAt:Date.now()};}}).catch(()=>{});
 
       void fetchSetting(`${path}/business-type-config`).then(async (res) => {
         const bt = res.ok ? await res.json() : null;
@@ -1035,9 +1042,11 @@ function POSContent() {
   });
   const stockCheckoutBlocked = stockReviewLines.length > 0 || !!currentStockReview?.checking;
 
-  const refreshCatalogue = () => setCatalogueRevision((revision) => revision + 1);
+  const refreshCatalogue = () => { liveCatalogueRef.current = null; setCatalogueRevision((revision) => revision + 1); };
   useEffect(() => {
     const reconnect = () => {
+      liveCatalogueRef.current = null;
+      cashCapabilityRef.current = null;
       setCatalogueRevision(n => n + 1);
       setSettingsRequest(n => n + 1);
     };
@@ -1047,6 +1056,8 @@ function POSContent() {
   useEffect(() => {
     setProducts([]);
     setOfflineCatalogue(null);
+    liveCatalogueRef.current = null;
+    cashCapabilityRef.current = null;
   }, [shopId, user?.sub, currentBranch?._id, token]);
   useEffect(() => {
     if (!offlineCatalogue) return;
@@ -1290,6 +1301,21 @@ function POSContent() {
     allowAlphanumeric: true,
   });
 
+  // Only already-open, recently verified owner registers may queue simple cash sales.
+  // No cached credential or persisted catalogue can bootstrap this authority.
+  const getOfflineCashPreparation = () => {
+    const live = liveCatalogueRef.current, capability = cashCapabilityRef.current;
+    if (!token || getToken() !== token || !outboxScope || !settingsReady || !apiSupportsQuoteIntegrity ||
+      cashOutboxCapability !== token || live?.token !== token || capability?.token !== token ||
+      user?.role !== 'admin' || shop?.status !== 'active' || selectedCustomer || customerName.trim() ||
+      orderNotes.trim() || loyaltyPointsToRedeem || cartItems.some(i => !!i.discount) ||
+      orderType !== 'standard' || tableNumber || pendingOrderId || airtelAttempt.current?.submitted) return null;
+    try {
+      const preparation = prepareOfflineCash(outboxScope,live.snapshot,decodeWorkspaceClaims(token),capability.verifiedAt);
+      return preparation && offlineCashStockAllowed(preparation,outboxScope,cartItems,[]) ? preparation : null;
+    } catch { return null; }
+  };
+  const offlineCashBlockedMessage = 'Offline cash checkout needs a recently verified owner register and current saved stock. Reconnect before taking payment.';
   // New checkout flow: clicking checkout opens payment method selection
   const handleCheckout = (): boolean => {
     if (lockTransition.current || customerDialogOpen || isCheckingOut) return false;
@@ -1302,6 +1328,7 @@ function POSContent() {
       toast({ type: 'info', title: 'Cart is empty', message: 'Add items before checkout' });
       return false;
     }
+    if (navigator.onLine === false && !getOfflineCashPreparation()) { setCheckoutError(offlineCashBlockedMessage); return false; }
     if (stockCheckoutBlocked || !settingsReady) {
       if (typeof window !== 'undefined' && window.innerWidth < 1024) setShowMobileCart(true);
       return false;
@@ -1416,6 +1443,10 @@ function POSContent() {
   // Called when user selects a payment method from the modal
   const handlePaymentMethodConfirm = async (paymentMethod: string, cashAmountTendered?: number, referenceOrPhone?: string) => {
     setShowPaymentMethodModal(false);
+    if (navigator.onLine === false && (paymentMethod !== "cash" || !getOfflineCashPreparation())) {
+      setCheckoutError(paymentMethod === "cash" ? offlineCashBlockedMessage : "This payment method requires an internet connection.");
+      return;
+    }
     if (!settingsReady || !checkoutQuote || checkoutQuote.total !== payable) {
       toast({ type: 'error', ...checkoutIssue(new PosCheckoutError(409, { code: 'POS_QUOTE_CHANGED' })) });
       return;
@@ -1836,9 +1867,13 @@ function POSContent() {
         payload.cashierId=cashScope.userId;
         payload.isOffline=navigator.onLine===false;
         // Commit immutable intent before any network submission.
-        claimedCash=await persistCashOutbox(cashScope,payload);
+        const preparation = payload.isOffline ? getOfflineCashPreparation() : undefined;
+        if (payload.isOffline && !preparation) { setCheckoutError(offlineCashBlockedMessage); resetCheckout(); return; }
+        try { claimedCash=await persistCashOutbox(cashScope,payload,preparation ?? undefined); }
+        catch (error) { if (payload.isOffline) { resetCheckout(); setCheckoutError("Cash sale not saved. Keep the cart and review any cash already received; reconnect before retrying."); return; } throw error; }
         if(getToken()!==token||outboxScopeRef.current!==cashScope||!navigator.onLine)throw new PosCheckoutError(0);
       }
+      if (navigator.onLine === false && !claimedCash) { resetCheckout(); setCheckoutError("Sale not submitted. Reconnect before taking payment."); return; }
       const res = await fetch(`${config.apiUrl}/sales/checkout`, {
         method: "POST",
         headers: {
