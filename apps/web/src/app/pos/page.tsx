@@ -67,6 +67,8 @@ import { parsePOSScanPayload } from "@/lib/pos-scan-payload";
 import { RECEIPT_STYLE_ENDPOINT, RECEIPT_STYLE_UPDATED, type ReceiptStyle } from "@/lib/retail-receipt";
 import { ReceiptModal } from "@/components/receipt-modal";
 import { ReceiptData } from "@/lib/receipt-generator";
+import { provisionalCashReceipt, type ProvisionalCashReceipt } from "@/lib/provisional-cash-receipt";
+import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogHeader } from "@smartduka/ui";
 import { useKeyboardShortcuts, POS_SHORTCUTS } from "@/hooks/use-keyboard-shortcuts";
 import { usePOSKeyboardShortcuts } from "@/hooks/use-pos-keyboard-shortcuts";
 import { useFavoriteProducts } from "@/hooks/use-favorite-products";
@@ -196,6 +198,7 @@ function POSContent() {
   const [cashierId, setCashierId] = useState("local-cashier");
   const [cashierName, setCashierName] = useState("Offline Cashier");
   const [pendingOrders, setPendingOrders] = useState<PendingOrderRow[]>([]);
+  const [localReceipt, setLocalReceipt] = useState<{token:string;receipt:ProvisionalCashReceipt} | null>(null);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [lastReceipt, setLastReceipt] = useState<{ shopId: string; receipt: ReceiptData } | null>(null);
   const [currentTime, setCurrentTime] = useState<string>("");
@@ -1059,6 +1062,7 @@ function POSContent() {
   useEffect(() => {
     setProducts([]);
     setOfflineCatalogue(null);
+    setLocalReceipt(null);
     liveCatalogueRef.current = null;
     cashCapabilityRef.current = null;
   }, [shopId, user?.sub, currentBranch?._id, token]);
@@ -1306,6 +1310,19 @@ function POSContent() {
 
   // Only already-open, recently verified owner registers may queue simple cash sales.
   // No cached credential or persisted catalogue can bootstrap this authority.
+  const openProvisionalReceipt = async (id: number) => {
+    const scope = outboxScope;
+    if (!scope || !token || getToken() !== token) return;
+    try {
+      const row = await db.pendingOrders.get(id);
+      if (getToken() !== token || outboxScopeRef.current !== scope) return;
+      const receipt = row && provisionalCashReceipt(row,scope);
+      if (receipt) setLocalReceipt({token,receipt});
+      else toast({type:"info",title:"Provisional receipt unavailable",message:"Check the current order or reconciliation status. Older queued sales may not have a saved currency."});
+    } catch {
+      toast({type:"error",title:"Could not read local sale",message:"Do not clear app data. Reconnect and review pending sales."});
+    }
+  };
   const getOfflineCashPreparation = () => {
     const live = liveCatalogueRef.current, capability = cashCapabilityRef.current;
     if (!token || getToken() !== token || !outboxScope || !settingsReady || !apiSupportsQuoteIntegrity ||
@@ -1886,7 +1903,7 @@ function POSContent() {
         // Commit immutable intent before any network submission.
         const preparation = payload.isOffline ? getOfflineCashPreparation() : undefined;
         if (payload.isOffline && !preparation) { setCheckoutError(offlineCashBlockedMessage); resetCheckout(); return; }
-        try { claimedCash=await persistCashOutbox(cashScope,payload,preparation ?? undefined); }
+        try { claimedCash=await persistCashOutbox(cashScope,payload,preparation ?? undefined,shop?.currency); }
         catch (error) { if (payload.isOffline) { resetCheckout(); setCheckoutError("Cash sale not saved. Keep the cart and review any cash already received; reconnect before retrying."); return; } throw error; }
         if(getToken()!==token||outboxScopeRef.current!==cashScope||!navigator.onLine)throw new PosCheckoutError(0);
       }
@@ -2041,6 +2058,7 @@ function POSContent() {
           setSelectedPaymentMethod(null);setCheckoutQuote(null);setShowPaymentConfirmation(false);setIsCheckoutMode(false);
           clearCheckoutIdempotencyKey();setFeedbackType(null);setAmountTendered(0);
           setCheckoutMessage(result.state==='queued'?'Cash sale saved locally — awaiting server confirmation. Do not collect cash again.':'Cash sale preserved — reconciliation required. Do not collect cash again.');
+          if (claimedCash.id != null) void openProvisionalReceipt(claimedCash.id);
           refreshPendingCount();
         }
         return;
@@ -2736,6 +2754,7 @@ function POSContent() {
                         </div>
                         <p className="text-muted-foreground">{order.outbox?.state==='review'||(order.outbox?.attempts??0)>=12?'Reconciliation required':order.outbox?.state==='sending'?'Awaiting server confirmation':'Queued for automatic sync'}</p>
                         <p className="text-xs text-muted-foreground">{order.outbox?.reason}</p>
+                        {order.id != null && order.outbox?.receiptCurrency && <Button type="button" size="sm" variant="outline" className="mt-2 min-h-10" onClick={() => void openProvisionalReceipt(order.id!)}>Provisional receipt</Button>}
 
                       </div>
                     ))}
@@ -2756,6 +2775,26 @@ function POSContent() {
         onScan={handleBarcodeScanned}
       />
 
+      {localReceipt && token && localReceipt.token===token && outboxScope && (
+        <Dialog open onOpenChange={open=>{if(!open)setLocalReceipt(null);}}>
+          <DialogContent className="flex max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg flex-col overflow-hidden">
+            <DialogHeader>
+              <DialogTitle>Provisional cash receipt</DialogTitle>
+              <DialogDescription>Saved locally. Not a final receipt or tax invoice.</DialogDescription>
+            </DialogHeader>
+            <pre className="min-h-0 overflow-auto whitespace-pre-wrap break-words rounded-lg border bg-muted/30 p-3 text-xs">{localReceipt.receipt.text}</pre>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={()=>{
+                if(getToken()!==token)return;
+                const url=URL.createObjectURL(new Blob([localReceipt.receipt.text],{type:'text/plain;charset=utf-8'}));
+                const a=document.createElement('a');a.href=url;a.download=localReceipt.receipt.reference+'.txt';a.click();
+                window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+              }}>Download text</Button>
+              <Button onClick={()=>setLocalReceipt(null)}>Done</Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
       <ReceiptModal
         isOpen={showReceiptPreview}
         onClose={() => {
