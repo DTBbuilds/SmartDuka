@@ -4,7 +4,7 @@
 export const OFFLINE_GRANT_MAX_AGE_MS = 15 * 60 * 1000;
 export type OfflineGrantScope = {
   shopId:string; userId:string; branchId:string; sessionId:string; deviceId:string;
-  credentialId:string; catalogueDigest:string;
+  credentialId:string; credentialKeyDigest:string; catalogueDigest:string;
 };
 export type OfflineGrant = OfflineGrantScope & {
   version:1; audience:'smartduka-offline-pos'; role:'admin'; purpose:'cash-only';
@@ -13,12 +13,12 @@ export type OfflineGrant = OfflineGrantScope & {
 const id=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=128;
 const base64url=(v:unknown,max:number):v is string=>typeof v==='string'&&v.length>0&&v.length<=max&&/^[A-Za-z0-9_-]+$/.test(v);
 const decode=(s:string)=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
-const fields=['shopId','userId','branchId','sessionId','deviceId','credentialId','catalogueDigest'] as const;
+const fields=['shopId','userId','branchId','sessionId','deviceId','credentialId','credentialKeyDigest','catalogueDigest'] as const;
 function validScope(s:unknown):s is OfflineGrantScope {
   const g=s as OfflineGrantScope;
   return !!g&&id(g.shopId)&&id(g.userId)&&typeof g.branchId==='string'&&g.branchId.length<=128&&
     id(g.sessionId)&&/^[a-f0-9]{32}$/.test(g.deviceId)&&base64url(g.credentialId,1024)&&
-    /^[a-f0-9]{64}$/.test(g.catalogueDigest);
+    /^[a-f0-9]{64}$/.test(g.credentialKeyDigest)&&/^[a-f0-9]{64}$/.test(g.catalogueDigest);
 }
 export async function verifyOfflineGrant(
   envelope:unknown, pinnedVerificationKey:CryptoKey, expected:OfflineGrantScope, now=Date.now()
