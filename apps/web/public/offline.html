@@ -1,56 +1,40 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SmartDuka - Offline</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      background: #f8fafc;
-      color: #1e293b;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      min-height: 100vh;
-      padding: 1rem;
-    }
-    .container {
-      text-align: center;
-      max-width: 400px;
-    }
-    .icon {
-      font-size: 4rem;
-      margin-bottom: 1rem;
-    }
-    h1 {
-      font-size: 1.5rem;
-      margin-bottom: 0.5rem;
-    }
-    p {
-      color: #64748b;
-      margin-bottom: 1.5rem;
-      line-height: 1.5;
-    }
-    button {
-      background: #f97316;
-      color: #fff;
-      border: none;
-      padding: 0.75rem 1.5rem;
-      border-radius: 0.5rem;
-      font-size: 1rem;
-      cursor: pointer;
-    }
-    button:hover { background: #ea580c; }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f56a0b">
+<title>SmartDuka | Connection unavailable</title>
+<style>
+:root{color-scheme:light dark;font-family:system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#f8fafc;color:#182230}
+main{max-width:420px;width:100%;padding:28px;border:1px solid #e2e8f0;border-radius:20px;background:white}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:20px}
+.logo{width:44px;height:44px;background:#f56a0b;border-radius:12px;display:grid;place-items:center;color:white}
+h1{font-size:24px;line-height:1.2;margin:24px 0 12px}
+p{line-height:1.6;color:#475569}
+.note{padding:14px;border:1px solid #e2e8f0;border-radius:12px;font-size:14px}
+button{display:block;width:100%;border:0;border-radius:12px;background:#c54a00;color:#fff;font:inherit;font-weight:700;padding:14px;cursor:pointer;margin-top:20px}
+button:focus-visible{outline:3px solid #f56a0b;outline-offset:4px}
+@media(prefers-color-scheme:dark){body{background:#18181b;color:#fafafa}main{background:#27272a;border-color:#3f3f46}p{color:#d4d4d8}.note{border-color:#52525b}}
+</style>
 </head>
 <body>
-  <div class="container">
-    <div class="icon">📡</div>
-    <h1>You're Offline</h1>
-    <p>It looks like you've lost your internet connection. Please check your network and try again.</p>
-    <button onclick="window.location.reload()">Retry</button>
-  </div>
+<main>
+<div class="brand"><span class="logo" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h3l3 12h11l3-9H6"/><circle cx="9" cy="20" r="1"/><circle cx="19" cy="20" r="1"/></svg></span>SmartDuka</div>
+<h1>Connection unavailable</h1>
+<p>SmartDuka couldn't open this workspace. Reconnect to the internet and try again.</p>
+<div class="note"><strong>Protect your sales</strong><p style="margin:6px 0 0">This screen does not erase locally queued sales. Do not clear app data or reinstall if you have sales waiting to sync. If POS is already open in another tab, keep it open.</p></div>
+<button type="button" onclick="location.reload()">Try again</button>
+<p role="status" id="connection-status" style="font-size:13px;margin-bottom:0">Waiting for a connection.</p>
+</main>
+<script>
+const status = document.getElementById('connection-status');
+function updateStatus(){status.textContent=navigator.onLine?'Network detected. Tap Try again to reconnect.':'Waiting for a connection.';}
+window.addEventListener('online', updateStatus);
+window.addEventListener('offline', updateStatus);
+updateStatus();
+</script>
 </body>
 </html>
