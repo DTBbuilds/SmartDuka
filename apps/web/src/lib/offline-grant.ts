@@ -37,9 +37,10 @@ export async function verifyOfflineGrant(
     if(!authenticated)return null;
     const g=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(decode(parts[0])));
     if(!validScope(g)||fields.some(k=>g[k]!==expected[k]))return null;
-    if(g.version!==1||g.audience!=='smartduka-offline-pos'||g.role!=='admin'||g.purpose!=='cash-only'||
-      !Number.isSafeInteger(g.issuedAt)||!Number.isSafeInteger(g.expiresAt)||g.issuedAt>now||
-      g.expiresAt<=now||g.expiresAt-g.issuedAt>OFFLINE_GRANT_MAX_AGE_MS)return null;
-    return g;
+    const grant = g as OfflineGrant;
+    if(grant.version!==1||grant.audience!=='smartduka-offline-pos'||grant.role!=='admin'||grant.purpose!=='cash-only'||
+      !Number.isSafeInteger(grant.issuedAt)||!Number.isSafeInteger(grant.expiresAt)||grant.issuedAt>now||
+      grant.expiresAt<=now||grant.expiresAt-grant.issuedAt>OFFLINE_GRANT_MAX_AGE_MS)return null;
+    return grant;
   }catch{return null;}
 }
