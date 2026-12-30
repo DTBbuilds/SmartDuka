@@ -10,6 +10,8 @@ import { TokenService } from './token.service';
 import { OAuthExchangeService } from './services/oauth-exchange.service';
 import { OfflineDeviceChallengeService } from './services/offline-device-challenge.service';
 import { OfflineDeviceRegistryService } from './services/offline-device-registry.service';
+import { OfflineDeviceRegistrationService } from './services/offline-device-registration.service';
+import { OfflineRegistrationChallenge, OfflineRegistrationChallengeSchema } from './schemas/offline-registration-challenge.schema';
 import { OfflineDeviceCredential, OfflineDeviceCredentialSchema } from './schemas/offline-device-credential.schema';
 import { OfflineDeviceChallenge, OfflineDeviceChallengeSchema } from './schemas/offline-device-challenge.schema';
 import { OAuthExchangeTicket, OAuthExchangeTicketSchema, OAuthState, OAuthStateSchema } from './schemas/oauth-exchange-ticket.schema';
@@ -88,6 +90,7 @@ import { PinRateLimitGuard } from './guards/pin-rate-limit.guard';
     { name: OAuthState.name, schema: OAuthStateSchema },
     { name: OfflineDeviceChallenge.name, schema: OfflineDeviceChallengeSchema },
     { name: OfflineDeviceCredential.name, schema: OfflineDeviceCredentialSchema },
+    { name: OfflineRegistrationChallenge.name, schema: OfflineRegistrationChallengeSchema },
   ]),
     JwtModule.registerAsync({
       inject: [ConfigService],
@@ -100,6 +103,7 @@ import { PinRateLimitGuard } from './guards/pin-rate-limit.guard';
   providers: [
     OfflineDeviceChallengeService,
     OfflineDeviceRegistryService,
+    OfflineDeviceRegistrationService,
     AuthService,
     TokenService,
     OAuthExchangeService,
