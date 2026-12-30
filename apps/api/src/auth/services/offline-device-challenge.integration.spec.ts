@@ -1,4 +1,5 @@
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
+import { issueOfflineGrant, type OfflineIssuanceEvidence } from './offline-grant-issuer';
 import { createConnection, Connection, Model } from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { OfflineDeviceChallenge, OfflineDeviceChallengeDocument, OfflineDeviceChallengeSchema } from '../schemas/offline-device-challenge.schema';
@@ -58,6 +59,30 @@ describe('offline challenge single-use ledger (disposable MongoDB)',()=>{
     const issued=(await service.issue(scope))!;
     const attacker=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
     expect(await service.consumeAndVerify(scope,issued.challenge,assertion(issued.challenge,{},5,'www.smartduka.org',attacker.privateKey),attacker.publicKey.export({format:'der',type:'spki'}))).toBeNull();
+    expect(await service.consumeAndVerify(scope,issued.challenge,assertion(issued.challenge),spki)).toBeNull();
+  });
+  it('passes consumed verified evidence to the issuer and produces a verifiable scoped grant',async()=>{
+    const issued=(await service.issue(scope))!;
+    const proof=await service.consumeAndVerify(scope,issued.challenge,assertion(issued.challenge),spki);
+    expect(proof).not.toBeNull();
+    const now=proof!.verifiedAt;
+    const issuer=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+    // Disposable authoritative-record fixture. The live evidence loader and
+    // enrolment / reauthentication endpoints remain intentionally absent.
+    const evidence:OfflineIssuanceEvidence={
+      user:{id:scope.userId,shopId:scope.shopId,role:'admin',status:'active',emailVerified:true,branchId:scope.branchId},
+      shop:{id:scope.shopId,ownerId:scope.userId,status:'active',deleted:false,flagged:false},
+      session:{id:scope.sessionId,userId:scope.userId,shopId:scope.shopId,deviceId:scope.deviceId,active:true,locked:false,expiresAt:now+120000},
+      credential:{id:scope.credentialId,userId:scope.userId,shopId:scope.shopId,deviceId:scope.deviceId,publicKeySpki:spki,active:true,userVerified:true,backupEligible:false,verifiedAt:proof!.verifiedAt},
+      catalogue:{shopId:scope.shopId,branchId:scope.branchId,serialized:Buffer.from('fixture catalogue'),generatedAt:now,expiresAt:now+600000},
+      reauthenticatedAt:now,
+    };
+    const envelope=issueOfflineGrant(evidence,{enabled:true,privateKeyPem:issuer.privateKey.export({format:'pem',type:'pkcs8'}).toString(),
+      pinnedPublicKeyDigest:hash(issuer.publicKey.export({format:'der',type:'spki'})).toString('hex')},now)!;
+    expect(envelope).toBeTruthy();
+    const [payload,signature]=envelope.split('.');
+    expect(verify('sha256',Buffer.from(payload,'ascii'),{key:issuer.publicKey,dsaEncoding:'ieee-p1363'},Buffer.from(signature,'base64url'))).toBe(true);
+    expect(JSON.parse(Buffer.from(payload,'base64url').toString())).toMatchObject({...scope,role:'admin',purpose:'cash-only',expiresAt:now+120000});
     expect(await service.consumeAndVerify(scope,issued.challenge,assertion(issued.challenge),spki)).toBeNull();
   });
   it('rejects an empty or noncanonical scope before issuing a challenge',async()=>{
