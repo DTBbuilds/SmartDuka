@@ -1,0 +1,19 @@
+# SD-OFFLINE-POS-002C — offline cold start security boundary
+
+Status: provisional cash receipt implementation and signed-grant verifier committed; cold-start activation NOT READY.
+
+The offline recovery document is public and contains no shop data. A cached JWT, a decoded role, an installed app, or a cached catalogue is not an offline login grant. The offline grant verifier is intentionally not called by a public route or by the checkout authority. No production signing keys, grant issuance endpoints, or enablement configuration have been added.
+
+## Required cold-start acceptance
+- Online enrolment with fresh owner authentication and a user-verifying device credential; explicit owner opt-in.
+- API issuance only for an active authorised shop, user, branch and eligible device; server-selected catalogue digest, cash-only authority, bounded 15-minute expiration, asymmetric signing key held only by the API.
+- Build-pinned verification key and key rotation; never trust a public key provided by a cached envelope.
+- Fresh local user-presence/user-verification proof on reopening, bound to the enrolled credential and exact signed scope. Verify a fresh challenge, RP ID, origin and authenticator flags. A valid grant alone is insufficient.
+- Protect local catalogue confidentiality and pending-sale visibility on shared devices. Explicit logout, switch, lock, or invalid scope must fail closed. Offline revocation cannot be instantaneous; bound the window and revalidate on reconnect.
+- Do not extend access by changing device clocks or renewing a grant offline. Establish a conservative clock rollback policy; fail closed on uncertain time. Native Android and installed browser paths require separate real-device acceptance.
+- Keep offline payment capability cash-only, with quote integrity, original currency, stock reservations and server-authoritative reconciliation. Do not mark a queued sale as confirmed, tax-compliant or a provider-settled transaction.
+- No cashier cold-start or shift bypass; a separate shift continuity policy and tests are required.
+- Browser acceptance: first online enrolment, close browser, restart while offline, local credential verification, correct scoped catalogue, expiry and wrong-user/branch/device tests, logout, queue exactly once, reconnect, canonical order proof. No production data used.
+
+## Receipts
+New cash intents carry receipt currency in local-only outbox metadata. It is not sent as a new field to the checkout API. A provisional receipt is generated only for an existing durable scoped record, and explicitly labels pending/reconciliation status. Old records without a known original currency are not guessed. The original sale and idempotency key are preserved. A final receipt requires server confirmation.
