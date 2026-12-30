@@ -8,6 +8,8 @@ import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { TokenService } from './token.service';
 import { OAuthExchangeService } from './services/oauth-exchange.service';
+import { OfflineDeviceChallengeService } from './services/offline-device-challenge.service';
+import { OfflineDeviceChallenge, OfflineDeviceChallengeSchema } from './schemas/offline-device-challenge.schema';
 import { OAuthExchangeTicket, OAuthExchangeTicketSchema, OAuthState, OAuthStateSchema } from './schemas/oauth-exchange-ticket.schema';
 import { OtpService } from './services/otp.service';
 import { DeviceFingerprintService } from './services/device-fingerprint.service';
@@ -82,6 +84,7 @@ import { PinRateLimitGuard } from './guards/pin-rate-limit.guard';
       },
     { name: OAuthExchangeTicket.name, schema: OAuthExchangeTicketSchema },
     { name: OAuthState.name, schema: OAuthStateSchema },
+    { name: OfflineDeviceChallenge.name, schema: OfflineDeviceChallengeSchema },
   ]),
     JwtModule.registerAsync({
       inject: [ConfigService],
@@ -92,6 +95,7 @@ import { PinRateLimitGuard } from './guards/pin-rate-limit.guard';
     }),
   ],
   providers: [
+    OfflineDeviceChallengeService,
     AuthService,
     TokenService,
     OAuthExchangeService,
