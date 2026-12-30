@@ -29,7 +29,8 @@ self.addEventListener('fetch', event => {
       /^\/(api(?:\/|$)|_next(?:\/|$))/.test(url.pathname)) return;
   event.respondWith((async () => {
     try {
-      return await fetch(request);
+      // Do not let the browser HTTP cache resurrect protected workspace HTML.
+      return await fetch(request, { cache: 'no-store' });
     } catch {
       const cache = await caches.open(OFFLINE_CACHE);
       const fallback = await cache.match(OFFLINE_FALLBACK);
