@@ -26,6 +26,13 @@ function SystemMonitors() {
   useMobileKeyboard();
 
   useEffect(() => {
+    // Register on every online entry route, not only after opening POS.
+    // Never unregister the worker or clear IndexedDB during an update.
+    if ('serviceWorker' in navigator && window.isSecureContext) {
+      void navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' })
+        .catch(() => { console.warn('SmartDuka offline preparation unavailable'); });
+    }
+
     // Initialize connection monitoring
     connectionMonitor.startMonitoring();
     

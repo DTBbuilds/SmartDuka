@@ -705,10 +705,7 @@ function POSContent() {
     loadCurrentShift();
   }, [token, user]);
 
-  useEffect(()=>{
-    if(typeof window==='undefined'||!('serviceWorker' in navigator))return;
-    navigator.serviceWorker.register('/sw.js').catch(()=>{});
-  },[]);
+
 
 
   useEffect(() => {
