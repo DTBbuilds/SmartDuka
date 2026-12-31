@@ -170,6 +170,7 @@ const paymentOptions = [
 function POSContent() {
   const [products, setProducts] = useState<Product[]>([]);
   const [offlineCatalogue, setOfflineCatalogue] = useState<{ expiresAt: number } | null>(null);
+  const [offlinePreparedUntil, setOfflinePreparedUntil] = useState<number | null>(null);
   const liveCatalogueRef = useRef<{ token: string; snapshot: CatalogueSnapshot } | null>(null);
   const cashCapabilityRef = useRef<{ token: string; verifiedAt: number } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -786,6 +787,7 @@ function POSContent() {
         }));
         if (controller.signal.aborted || getToken() !== token) return;
         setOfflineCatalogue(null);
+        setOfflinePreparedUntil(null);
         setEmptyCatalogue(Array.isArray(data) && data.length === 0 && !q && tab === "all");
         setProducts(normalized);
         if (scope && Array.isArray(data) && !q && tab === 'all') {
@@ -820,6 +822,23 @@ function POSContent() {
         if (controller.signal.aborted || getToken() !== token) return;
         // Never treat a server rejection as permission to use local data.
         if (scope && e instanceof TypeError && navigator.onLine === false) {
+          // Only live, in-memory owner preparation permits offline selling.
+          // Search/category changes must not accidentally downgrade that register
+          // to the persisted, display-only catalogue. Never restore authority
+          // from IndexedDB, even if the stored catalogue is identical.
+          const live = liveCatalogueRef.current, capability = cashCapabilityRef.current;
+          try {
+            const prepared = live?.token === token && capability?.token === token &&
+              prepareOfflineCash(scope, live.snapshot, decodeWorkspaceClaims(token), capability.verifiedAt);
+            if (prepared) {
+              setOfflineCatalogue(null);
+              setOfflinePreparedUntil(prepared.expiresAt);
+              setProducts(filterCatalogue(prepared.catalogue, q, tab));
+              setEmptyCatalogue(false);
+              return;
+            }
+          } catch { /* no valid live preparation */ }
+          setOfflinePreparedUntil(null);
           try {
             const stored = await db.metadata.get(catalogueKey(scope));
             const snapshot = readCatalogueSnapshot(stored?.value, scope);
@@ -835,6 +854,7 @@ function POSContent() {
         // An explicit server rejection or failed online refresh invalidates the
         // in-memory stock evidence; never fall back to it for offline checkout.
         liveCatalogueRef.current = null;
+        setOfflinePreparedUntil(null);
         setProducts([]);
         setError('Unable to load products. Reconnect and try again.');
       } finally {
@@ -1053,19 +1073,32 @@ function POSContent() {
     const reconnect = () => {
       liveCatalogueRef.current = null;
       cashCapabilityRef.current = null;
+      setOfflinePreparedUntil(null);
       setCatalogueRevision(n => n + 1);
       setSettingsRequest(n => n + 1);
     };
+    const disconnect = () => setCatalogueRevision(n => n + 1);
     window.addEventListener('online', reconnect);
-    return () => window.removeEventListener('online', reconnect);
+    window.addEventListener('offline', disconnect);
+    return () => { window.removeEventListener('online', reconnect); window.removeEventListener('offline', disconnect); };
   }, []);
   useEffect(() => {
     setProducts([]);
     setOfflineCatalogue(null);
+    setOfflinePreparedUntil(null);
     setLocalReceipt(null);
     liveCatalogueRef.current = null;
     cashCapabilityRef.current = null;
   }, [shopId, user?.sub, currentBranch?._id, token]);
+  useEffect(() => {
+    if (offlinePreparedUntil === null) return;
+    const timer = window.setTimeout(() => {
+      liveCatalogueRef.current = null;
+      setOfflinePreparedUntil(null);
+      setCatalogueRevision(n => n + 1);
+    }, Math.max(0, offlinePreparedUntil - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [offlinePreparedUntil]);
   useEffect(() => {
     if (!offlineCatalogue) return;
     const timer = window.setTimeout(() => {
@@ -2537,6 +2570,7 @@ function POSContent() {
         </div>
       </header>
       <ToastContainer toasts={toasts} onDismiss={dismiss} inlineOnMobile />
+      {offlinePreparedUntil !== null && <div role="status" className="border-b border-orange-300 bg-orange-50 px-3 py-2 text-sm text-orange-900 dark:bg-orange-950 dark:text-orange-100">Offline register — cash only, subject to saved stock and checkout verification. Sales require server confirmation after reconnecting. Keep this register open.</div>}
       {offlineCatalogue && <div role="status" className="border-b border-orange-300 bg-orange-50 px-3 py-2 text-sm text-orange-900 dark:bg-orange-950 dark:text-orange-100">Saved catalogue — stock and prices may be out of date. Viewing only until reconnected.</div>}
       {draftAvailable&&<div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/50 px-3 py-2 text-sm"><span className="flex-1">An unfinished cart is available. Confirm current prices and stock before resuming.</span><Button size="sm" disabled={lockBusy||cartItems.length>0} onClick={()=>void restoreRegisterDraft()}>Review and restore</Button><Button size="sm" variant="outline" disabled={lockBusy} onClick={()=>{sessionStorage.removeItem(REGISTER_DRAFT_KEY);setDraftAvailable(false);}}>Discard draft</Button></div>}
       {lockBusy&&<div className="fixed inset-0 z-[1000] flex items-center justify-center bg-background/95" role="status" aria-live="polite"><div className="rounded-xl border bg-card p-6 text-center shadow-sm"><LockKeyhole className="mx-auto mb-3 h-8 w-8 text-primary"/>Securing register workspace…</div></div>}
