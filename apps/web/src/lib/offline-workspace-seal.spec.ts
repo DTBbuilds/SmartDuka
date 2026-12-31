@@ -19,9 +19,11 @@ describe('sealed offline workspace storage',()=>{
   it('seals catalogue with unique IVs and opens only the authenticated bytes',async()=>{
     const a=(await sealOfflineWorkspace(context(),catalogue))!;
     const b=(await sealOfflineWorkspace(context(),catalogue))!;
-    expect(a.iv).not.toEqual(b.iv);
-    expect(a.ciphertext).not.toEqual(catalogue);
-    expect(await openOfflineWorkspace(context(),a)).toEqual(catalogue);
+    expect(Buffer.from(a.iv).toString('hex')).not.toBe(Buffer.from(b.iv).toString('hex'));
+    expect(Buffer.from(a.ciphertext).toString('hex')).not.toBe(Buffer.from(catalogue).toString('hex'));
+    const opened=await openOfflineWorkspace(context(),a);
+    expect(opened).not.toBeNull();
+    expect(Buffer.from(opened!).toString('hex')).toBe(Buffer.from(catalogue).toString('hex'));
   });
   it('rejects wrong key material, ciphertext modification and wrong tenant',async()=>{
     const sealed=(await sealOfflineWorkspace(context(),catalogue))!;
