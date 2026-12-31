@@ -6,11 +6,12 @@ describe('offline workspace device adapter boundary',()=>{
   it('uses deterministic, domain-separated 32-byte input for the exact credential scope',async()=>{
     const first=await offlineWorkspacePrfInput(scope);
     expect(first.byteLength).toBe(32);
-    expect(await offlineWorkspacePrfInput({...scope})).toEqual(first);
+    const hex=(buffer:ArrayBuffer)=>Buffer.from(buffer).toString('hex');
+    expect(hex(await offlineWorkspacePrfInput({...scope}))).toBe(hex(first));
     for(const change of [{shopId:'other'},{userId:'other'},{branchId:'other'},{sessionId:'other'},{deviceId:'b'.repeat(32)},{credentialId:'other'},{credentialKeyDigest:'f'.repeat(64)}]){
-      expect(await offlineWorkspacePrfInput({...scope,...change})).not.toEqual(first);
+      expect(hex(await offlineWorkspacePrfInput({...scope,...change}))).not.toBe(hex(first));
     }
-    expect(await offlineWorkspacePrfInput({...scope,catalogueDigest:'f'.repeat(64)})).toEqual(first);
+    expect(hex(await offlineWorkspacePrfInput({...scope,catalogueDigest:'f'.repeat(64)}))).toBe(hex(first));
   });
   it('cannot expose or seal workspace data outside a secure browser ceremony',async()=>{
     const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']) as CryptoKeyPair;
