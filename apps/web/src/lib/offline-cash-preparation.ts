@@ -16,7 +16,7 @@ export function prepareOfflineCash(
   scope: CashOutboxScope, catalogue: CatalogueSnapshot, claims: any,
   capabilityAt: number, now = Date.now()
 ): OfflineCashPreparation | null {
-  if (!claims || claims.role !== 'admin' || claims.shopId !== scope.shopId ||
+  if (!Number.isSafeInteger(now) || now < 0 || !claims || claims.role !== 'admin' || claims.shopId !== scope.shopId ||
       claims.sub !== scope.userId || String(claims.branchId ?? '') !== scope.branchId ||
       typeof claims.sessionId !== 'string' || !claims.sessionId ||
       claims.sessionId !== catalogue.scope.sessionId || catalogue.scope.shopId !== scope.shopId ||
@@ -30,7 +30,8 @@ export function prepareOfflineCash(
 }
 export function offlineCashStockAllowed(preparation: OfflineCashPreparation, scope: CashOutboxScope,
   items: PendingOrder['payload']['items'], pending: PendingOrder[], now = Date.now()): boolean {
-  if (preparation.expiresAt <= now || preparation.preparedAt > now ||
+  if (!Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(preparation.expiresAt) ||
+      !Number.isSafeInteger(preparation.preparedAt) || preparation.expiresAt <= now || preparation.preparedAt > now ||
       preparation.scope.shopId !== scope.shopId || preparation.scope.userId !== scope.userId ||
       preparation.scope.branchId !== scope.branchId || !Array.isArray(items) || !items.length || items.length > 100) return false;
   const requested = new Map<string, number>();
@@ -45,9 +46,14 @@ export function offlineCashStockAllowed(preparation: OfflineCashPreparation, sco
   // Legacy or unknown scope is not evidence that stock is available.
   for (const row of pending) {
     if (row.shopId !== scope.shopId) continue;
-    for (const item of row.payload?.items ?? []) {
+    // A damaged same-shop record may represent reserved stock. Do not
+    // silently interpret missing or malformed line items as zero demand.
+    const lines = row.payload?.items;
+    if (!Array.isArray(lines) || !lines.length) return false;
+    for (const item of lines) {
+      if (!item || typeof item.productId !== 'string' || !item.productId ||
+          !Number.isSafeInteger(item.quantity) || item.quantity <= 0) return false;
       if (!requested.has(item.productId)) continue;
-      if (!Number.isSafeInteger(item.quantity) || item.quantity <= 0) return false;
       requested.set(item.productId,requested.get(item.productId)!+item.quantity);
     }
   }
