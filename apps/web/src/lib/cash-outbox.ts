@@ -1,7 +1,7 @@
 import type {PendingOrder} from './db';
 export type CashOutboxScope={shopId:string;userId:string;branchId:string};
 export type OutboxState='queued'|'sending'|'review';
-export type OutboxMeta={version:1;userId:string;branchId:string;state:OutboxState;attempts:number;nextAttemptAt:number;leaseToken?:string;leaseUntil?:number;reason?:string};
+export type OutboxMeta={version:1;userId:string;branchId:string;state:OutboxState;attempts:number;nextAttemptAt:number;leaseToken?:string;leaseUntil?:number;reason?:string;receiptCurrency?:string};
 const validId=(x:unknown):x is string=>typeof x==='string'&&x.length>0&&x.length<=128;
 const keyOk=(x:unknown)=>typeof x==='string'&&/^[A-Za-z0-9_.:-]{8,128}$/.test(x);
 const cents=(x:number)=>Math.round(x*100);

@@ -1,4 +1,6 @@
 import Dexie, { Table } from 'dexie';
+import { offlineCashStockAllowed, type OfflineCashPreparation } from './offline-cash-preparation';
+import { validReceiptCurrency } from './provisional-cash-receipt';
 import {sameOutboxScope,validOutboxPayload,eligibleOutbox,canonicalCashProof,nextOutboxAttempt,type CashOutboxScope,type OutboxMeta} from './cash-outbox';
 
 export interface StoredProduct {
@@ -196,13 +198,14 @@ export async function clearSessionDataPreservingPendingOrders(): Promise<void> {
 /** Initial persistence and claim are one IndexedDB transaction across tabs.
  * No network call occurs until the immutable cash intent has been committed.
  */
-export async function persistCashOutbox(scope:CashOutboxScope,payload:PendingOrder['payload']){
+export async function persistCashOutbox(scope:CashOutboxScope,payload:PendingOrder['payload'],preparation?:OfflineCashPreparation,receiptCurrency?:string){
  if(!validOutboxPayload(payload,scope))throw Error('Unsupported cash outbox payload');
  return db.transaction('rw',db.pendingOrders,async()=>{
   const rows=await db.pendingOrders.where('shopId').equals(scope.shopId).toArray();
   if(rows.some(r=>r.payload?.idempotencyKey===payload.idempotencyKey))throw Error('Existing cash sale requires review');
+  if(payload.isOffline&&(!preparation||!offlineCashStockAllowed(preparation,scope,payload.items,rows)))throw Error('Offline cash readiness or local stock could not be confirmed. Reconnect before taking payment.');
   const now=Date.now(),leaseToken=crypto.randomUUID();
-  const row:PendingOrder={shopId:scope.shopId,createdAt:now,payload,outbox:{version:1,userId:scope.userId,branchId:scope.branchId,state:'sending',attempts:1,nextAttemptAt:now,leaseToken,leaseUntil:now+120000}};
+  const row:PendingOrder={shopId:scope.shopId,createdAt:now,payload,outbox:{version:1,userId:scope.userId,branchId:scope.branchId,state:'sending',attempts:1,nextAttemptAt:now,leaseToken,leaseUntil:now+120000,...(validReceiptCurrency(receiptCurrency)?{receiptCurrency}:{})}};
   row.id=await db.pendingOrders.add(row);
   return row;
  });
