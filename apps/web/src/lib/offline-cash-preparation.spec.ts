@@ -28,6 +28,22 @@ describe('offline cash preparation and stock admission', () => {
     expect(offlineCashStockAllowed(prep(),scope,items(4),[pending(2)],now)).toBe(false);
     expect(offlineCashStockAllowed(prep(),scope,items(5),[pending(5,'other')],now)).toBe(true);
   });
+  it('fails closed when unresolved same-shop stock evidence is damaged',()=>{
+    const missing={shopId:scope.shopId,payload:{}} as unknown as PendingOrder;
+    const empty={shopId:scope.shopId,payload:{items:[]}} as unknown as PendingOrder;
+    const invalid={shopId:scope.shopId,payload:{items:[{productId:'other',quantity:NaN}]}} as unknown as PendingOrder;
+    expect(offlineCashStockAllowed(prep(),scope,items(1),[missing],now)).toBe(false);
+    expect(offlineCashStockAllowed(prep(),scope,items(1),[empty],now)).toBe(false);
+    expect(offlineCashStockAllowed(prep(),scope,items(1),[invalid],now)).toBe(false);
+    expect(offlineCashStockAllowed(prep(),scope,items(1),[{...missing,shopId:'other'}],now)).toBe(true);
+  });
+  it('refuses invalid clocks at preparation and stock admission',()=>{
+    for (const clock of [NaN,Infinity,-1,now+0.5]) {
+      expect(prepareOfflineCash(scope,catalogue,claims,now,clock)).toBeNull();
+      expect(offlineCashStockAllowed(prep(),scope,items(1),[],clock)).toBe(false);
+    }
+    expect(offlineCashStockAllowed({...prep(),expiresAt:NaN},scope,items(1),[],now)).toBe(false);
+  });
   it('refuses stale or mismatched preparation',()=>{
     expect(offlineCashStockAllowed(prep(),scope,items(1),[],now+OFFLINE_CASH_WINDOW_MS)).toBe(false);
     expect(offlineCashStockAllowed(prep(),{...scope,branchId:'other'},items(1),[],now)).toBe(false);
